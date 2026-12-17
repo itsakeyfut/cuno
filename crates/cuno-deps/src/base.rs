@@ -1,7 +1,7 @@
-//! Bases from Git: fetched into the cache as a Git dependency is, the
-//! commit recorded in the `Cuno.lock` beside the `Cuno.toml` that names it
-//! and used until `cuno update` (`docs/en/specs/manifest.md`, "Fetching and
-//! recording").
+//! Bases from Git. A base is fetched into the cache as a Git dependency
+//! is; its commit is recorded in the `Cuno.lock` beside the `Cuno.toml`
+//! that names it, and used until `cuno update`
+//! (`docs/en/specs/manifest.md`, "Fetching and recording").
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,8 @@ use crate::cache::{Cache, Network, Wanted};
 use crate::lock::{self, Lock, LockedBase};
 use crate::{LOCKFILE, LockMode, needs_update};
 
-/// Gives the file of a base from Git, fetching it as the command may.
+/// Provides the file of a base from Git, fetching it when the command
+/// allows.
 pub struct GitBases<'a> {
     /// The cuno home, or why there is none.
     home: Result<PathBuf, String>,
@@ -22,16 +23,17 @@ pub struct GitBases<'a> {
     lock: LockMode,
     /// `cuno update`: the commit recorded is resolved again.
     forget: bool,
-    /// Only a commit recorded is used, never one resolved: for a base
-    /// another project names, whose `Cuno.lock` is not this command's.
+    /// Only a recorded commit is used, never a newly resolved one: set for a
+    /// base that another project names, since that project's `Cuno.lock` is
+    /// not this command's.
     recorded_only: bool,
-    /// The directories whose `Cuno.toml` named a base it gave.
+    /// The directories whose `Cuno.toml` named a base this reader provided.
     asked: RefCell<Vec<PathBuf>>,
     env: &'a Env,
     runner: Box<dyn Runner + 'a>,
     host: HostOs,
     cwd: &'a Path,
-    /// Where fetching is told about, for the command to show.
+    /// Where messages about fetching go, for the command to show.
     shell: RefCell<Shell>,
 }
 
@@ -165,7 +167,7 @@ impl BaseFiles for GitBases<'_> {
 }
 
 impl GitBases<'_> {
-    /// The shell it told about fetching, given back.
+    /// Returns the shell that received the messages about fetching.
     pub fn into_shell(self) -> Shell {
         self.shell.into_inner()
     }
@@ -175,9 +177,9 @@ impl GitBases<'_> {
         self.asked.borrow().clone()
     }
 
-    /// `error` from fetching, its help said as this reader's user can
-    /// follow it: a base is chosen again by `cuno update` with no name, and
-    /// `cuno doctor`, which fetches nothing, points at `cuno fetch`.
+    /// `error` from fetching, with its help rewritten so that this reader's
+    /// user can follow it: a base is chosen again by `cuno update` with no
+    /// name, and `cuno doctor`, which fetches nothing, points at `cuno fetch`.
     fn told(&self, mut error: ConfigError) -> ConfigError {
         if (error.help.as_deref()).is_some_and(|h| h.starts_with("run cuno update base")) {
             error.help = Some("run cuno update if the change is expected".to_owned());
@@ -197,9 +199,10 @@ impl GitBases<'_> {
     }
 }
 
-/// Removes the base `Cuno.lock` in `dir` records, when its `Cuno.toml`
-/// names none any more (`docs/en/specs/manifest.md`, "Fetching and
-/// recording"); `--locked` refuses, and a lock only read is left.
+/// Removes the base recorded in `dir`'s `Cuno.lock` when its `Cuno.toml`
+/// no longer names one (`docs/en/specs/manifest.md`, "Fetching and
+/// recording"). `--locked` refuses this, and a lock that is only read is
+/// left unchanged.
 pub fn forget_base(dir: &Path, lock: LockMode, cwd: &Path) -> Result<(), ConfigError> {
     let Some((old, _)) = lock::read(dir, cwd)? else {
         return Ok(());

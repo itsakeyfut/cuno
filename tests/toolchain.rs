@@ -33,8 +33,13 @@ fn line<'a>(run: &'a Run, name: &str) -> &'a str {
 /// under `-q`, with the compiler selection picks marked with why, and no
 /// other line marked.
 ///
-/// Mutation: print the list to stderr or as status lines, leave a kind
-/// out, reorder them, or mark another kind; this test fails.
+/// Mutations:
+/// - print the list to stderr or as status lines
+/// - leave a kind out
+/// - reorder them
+/// - mark another kind
+///
+/// Each of these makes this test fail.
 #[test]
 // It selects MSVC, which only Windows has.
 #[cfg(windows)]

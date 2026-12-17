@@ -38,15 +38,15 @@ pub enum Vcs {
     None,
 }
 
-/// What stops `cuno new`. Every one is exit code 2 but a name the build
-/// would refuse and a file that cannot be written, which are the setup's
-/// (`commands.md`, "`cuno new <path>`").
+/// What stops `cuno new`. Every variant is exit code 2 except a name the
+/// build would refuse and a file that cannot be written, which are setup
+/// errors (`commands.md`, "`cuno new <path>`").
 #[derive(Debug)]
 pub enum NewError {
-    /// A name the default executable of a package that is not `--lib`
-    /// cannot have: one of the directories a build makes beside the
-    /// executables, in any case, which the build refuses as the project's
-    /// setup.
+    /// A name that the default executable of a non-`--lib` package cannot
+    /// have: the name of one of the directories a build creates beside the
+    /// executables, in any case. The build refuses it as a project setup
+    /// error.
     ProfileDirName {
         /// The name.
         name: String,
@@ -55,16 +55,16 @@ pub enum NewError {
         /// Whether it came from the directory's name rather than `--name`.
         from_directory: bool,
     },
-    /// A name Windows keeps for devices (`con`, `nul`, ...).
+    /// A name Windows reserves for devices (`con`, `nul`, ...).
     ReservedName {
         /// The name.
         name: String,
     },
-    /// A name the code `--lib` writes cannot carry.
+    /// A name that cannot be used in the code `--lib` writes.
     NotALibraryName {
         /// The name.
         name: String,
-        /// Why, as the message ends.
+        /// Why, as the end of the message.
         why: &'static str,
     },
     /// A package name the rule does not allow.
@@ -78,7 +78,7 @@ pub enum NewError {
     /// refused as every path argument is (`commands.md`, "`cuno new
     /// <path>`").
     DriveRelative(crate::DriveRelativePath),
-    /// The destination is already there.
+    /// The destination already exists.
     Exists {
         /// The destination as the user gave it, which the message shows.
         path: PathBuf,
@@ -135,7 +135,8 @@ impl CunoError for NewError {
             | NewError::NotALibraryName { .. }
             | NewError::Exists { .. }
             | NewError::UnknownStandard { .. }
-            // A name refused as the other names `new` refuses are.
+            // This name is refused the same way as the other names `new`
+            // refuses.
             | NewError::ProfileDirName { .. } => ExitClass::Usage,
             NewError::DriveRelative(error) => error.exit_class(),
             NewError::Write { .. } => ExitClass::Setup,
@@ -170,7 +171,7 @@ impl CunoError for NewError {
 
     fn helps(&self) -> Vec<String> {
         let mut helps: Vec<String> = self.help().into_iter().collect();
-        // A name taken from the directory: say how to give another.
+        // A name taken from the directory: explain how to give another.
         if let NewError::InvalidName {
             from_directory: true,
             ..
@@ -186,7 +187,7 @@ impl CunoError for NewError {
     }
 }
 
-/// Whether `name` is one Windows keeps for devices, in any case, which
+/// Whether `name` is one Windows reserves for devices, in any case, which
 /// cannot name a file or directory there (`commands.md`, "`cuno new
 /// <path>`").
 pub fn reserved_name(name: &str) -> bool {
@@ -199,11 +200,12 @@ pub fn reserved_name(name: &str) -> bool {
     ["con", "prn", "aux", "nul"].contains(&lower.as_str()) || numbered("com") || numbered("lpt")
 }
 
-/// Why `name` cannot name a library package, if it cannot: the code `--lib`
-/// writes uses it as a C++ namespace, a C prefix and a file name, so it must
-/// not be a keyword of C or C++, the standard library's namespace, a macro
-/// cuno or the standard library defines, cuno's own, `main`, which would
-/// make the source an entry file, or give an identifier C and C++ reserve (`commands.md`, "Files generated with
+/// Why `name` cannot name a library package, if it cannot. The code `--lib`
+/// writes uses the name as a C++ namespace, a C prefix and a file name, so
+/// it must not be a keyword of C or C++, the standard library's namespace,
+/// a macro cuno or the standard library defines, cuno's own name, or `main`
+/// (which would make the source an entry file), and must not produce an
+/// identifier C and C++ reserve (`commands.md`, "Files generated with
 /// `--lib`").
 pub fn not_a_library_name(name: &str) -> Option<&'static str> {
     // C23 and C++23, the alternative operator names included.
@@ -304,8 +306,8 @@ pub fn not_a_library_name(name: &str) -> Option<&'static str> {
         "xor",
         "xor_eq",
     ];
-    // What a source sees defined: cuno's, and the standard headers' that
-    // the samples and the test runtime include.
+    // The macros a source sees defined: cuno's, and those of the standard
+    // headers that the samples and the test runtime include.
     const MACROS: &[&str] = &[
         "NDEBUG", "assert", "errno", "NULL", "EOF", "stdin", "stdout", "stderr", "offsetof",
         "setjmp", "va_arg", "va_copy", "va_end", "va_start",
@@ -339,9 +341,10 @@ pub fn standard_option(std: Option<&str>) -> Result<Option<Standard>, NewError> 
     .transpose()
 }
 
-/// `git init` in `dir`, run as every git cuno runs (`commands.md`, "`cuno
-/// new <path>`"): whether `dir` is now a repository. When git is missing or
-/// fails, a warning says why and the package is left without one.
+/// Runs `git init` in `dir`, as every git command cuno runs is run
+/// (`commands.md`, "`cuno new <path>`"), and returns whether `dir` is now a
+/// repository. When git is missing or fails, a warning says why and the
+/// package is left without a repository.
 fn git_init(dir: &Path, env: &Env, host: cuno_toolchain::HostOs, shell: &mut Shell) -> bool {
     let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
     let Some(git) = cuno_deps::Git::find(env, host, &runner) else {
@@ -357,26 +360,26 @@ fn git_init(dir: &Path, env: &Env, host: cuno_toolchain::HostOs, shell: &mut She
     }
 }
 
-/// Whether `dir` lies in a Git repository: a `.git` in it or above it.
+/// Whether `dir` is inside a Git repository: a `.git` in it or above it.
 pub fn inside_repository(dir: &Path) -> bool {
     dir.ancestors().any(|d| d.join(".git").exists())
 }
 
 /// The files of a new package named `name` in `standard`, which also
-/// chooses its language, by their path in the package (`commands.md`,
-/// "Generated files"), or of a library package with `lib` ("Files
-/// generated with `--lib`"). The sample's tests are the macro API's in
-/// every standard (`testing.md`, "Writing tests: macro API"). With `compiler`, the manifest chooses it in
-/// `[toolchain]`; without, it names none, since `Cuno.toml` is shared and
-/// a compiler found here is this machine's (`commands.md`, "`cuno new
-/// <path>`").
+/// chooses its language, keyed by their path in the package (`commands.md`,
+/// "Generated files"); with `lib`, those of a library package ("Files
+/// generated with `--lib`"). The sample's tests use the macro API in every
+/// standard (`testing.md`, "Writing tests: macro API"). With `compiler`,
+/// the manifest sets it in `[toolchain]`. Without it, the manifest names
+/// none, since `Cuno.toml` is shared and a compiler found here is specific
+/// to this machine (`commands.md`, "`cuno new <path>`").
 pub fn files(
     name: &str,
     standard: Standard,
     lib: bool,
     compiler: Option<CompilerKind>,
 ) -> Vec<(String, String)> {
-    // The standard under its language's key, which also makes the
+    // The standard goes under its language's key, which also sets the
     // package's language (`docs/en/specs/manifest.md`, "`[package]`").
     let lang = standard.lang();
     let mut manifest = format!(
@@ -402,8 +405,8 @@ pub fn files(
         files.extend(library_files(name, standard, ext));
         return files;
     }
-    // Every standard named, so a new one has to choose its samples:
-    // `std::println` needs C++23. The tests are the macro API's in every
+    // Every standard is listed, so a new one must choose its samples:
+    // `std::println` needs C++23. The tests use the macro API in every
     // standard (`docs/en/specs/testing.md`, "Requirements for A").
     let (calc, main, header) = match standard {
         Standard::Cxx17 | Standard::Cxx20 => (
@@ -428,12 +431,12 @@ pub fn files(
     files
 }
 
-/// The files `--lib` writes besides the manifest, as the language writes a
-/// library (`commands.md`, "Files generated with `--lib`"): a public header
-/// under `include/<name>/`, its source and an integration test, both reading
-/// it as `<name>/<name>.h` as a dependent would. C++ puts `add` in a
-/// namespace named after the package; C declares it `extern "C"`, so a C++
-/// package can link it.
+/// The files `--lib` writes besides the manifest, laid out the usual way
+/// for a library in the language (`commands.md`, "Files generated with
+/// `--lib`"): a public header under `include/<name>/`, its source, and an
+/// integration test. Both include it as `<name>/<name>.h`, as a dependent
+/// would. C++ puts `add` in a namespace named after the package; C declares
+/// it `extern "C"`, so a C++ package can link it.
 fn library_files(name: &str, standard: Standard, ext: &str) -> Vec<(String, String)> {
     let api = cuno_manifest::api_macro(name);
     // For `my-lib`: the identifier `my_lib` (C++'s namespace, C's prefix),
@@ -448,7 +451,7 @@ fn library_files(name: &str, standard: Standard, ext: &str) -> Vec<(String, Stri
             .replace("@API@", &api)
             .replace("@GUARD@", &guard)
     };
-    // Every standard named, as in `files`.
+    // Every standard is listed, as in `files`.
     let (header, source, tests) = match standard {
         Standard::Cxx17 | Standard::Cxx20 | Standard::Cxx23 => (
             include_str!("../templates/cxx/lib/lib.h.in"),
@@ -471,9 +474,10 @@ fn library_files(name: &str, standard: Standard, ext: &str) -> Vec<(String, Stri
 /// The `.gitignore` of a package under Git.
 const GITIGNORE: &str = include_str!("../templates/gitignore");
 
-/// Makes the package `args` describe, `args.path` taken from `cwd`. Every
-/// refusal comes before anything is written; a file that cannot be written
-/// half way stops it there, leaving what was made for the user to see.
+/// Creates the package `args` describes, with `args.path` relative to
+/// `cwd`. Every refusal happens before anything is written. A file that
+/// cannot be written stops the command there, leaving what was created for
+/// the user to inspect.
 pub fn new(
     args: NewArgs,
     cwd: &Path,
@@ -481,7 +485,8 @@ pub fn new(
     env: &Env,
     shell: &mut Shell,
 ) -> Result<(), NewError> {
-    // `..` resolved, so the directories above it are the ones it will be in.
+    // `..` is resolved, so the directories above it are the ones it will be
+    // in.
     let dir = cuno_core::paths::lexical(
         &crate::argument_path(&args.path, cwd).map_err(NewError::DriveRelative)?,
     );
@@ -503,8 +508,8 @@ pub fn new(
     if reserved_name(&name) {
         return Err(NewError::ReservedName { name });
     }
-    // A library has no default executable to collide (`commands.md`,
-    // "`cuno new <path>`").
+    // A library has no default executable whose name could collide
+    // (`commands.md`, "`cuno new <path>`").
     if !args.lib
         && let Some(dir) = cuno_build::layout::profile_dir_named(&name)
     {
@@ -534,18 +539,20 @@ pub fn new(
             reason: e.to_string(),
         })
     };
-    // Looked for before the package's own directory exists, so it never
-    // counts as the repository it is in.
+    // Checked before the package's own directory exists, so the package's
+    // own repository is never mistaken for the one it is in.
     let in_repository = inside_repository(&dir);
     for (relative, content) in files(&name, standard, args.lib, args.compiler) {
         write(&relative, &content)?;
     }
-    // `commands.md`, "`cuno new <path>`": a `.gitignore` goes with a
-    // repository, the package's own or the one it is in; with no repository (no
-    // git, or `git init` failing), neither is made, and a warning says why.
+    // `commands.md`, "`cuno new <path>`": a `.gitignore` is created only
+    // with a repository, the package's own or the one it is in. With no
+    // repository (no git, or `git init` failing), neither is created, and a
+    // warning says why.
     if args.vcs == Vcs::Git {
         if in_repository {
-            // No repository of its own: it is part of the one it is in.
+            // No repository of its own: the package is part of the one it
+            // is in.
             write(".gitignore", GITIGNORE)?;
         } else {
             if git_init(&dir, env, host, shell) {
@@ -557,8 +564,8 @@ pub fn new(
     Ok(())
 }
 
-/// The options of `cuno init`: those of `cuno new`, the path being an
-/// existing directory, the current one by default.
+/// The options of `cuno init`: those of `cuno new`, except that the path is
+/// an existing directory, the current one by default.
 #[derive(Debug)]
 pub struct InitArgs {
     /// The directory, as given: relative to the current directory, or
@@ -578,9 +585,9 @@ pub struct InitArgs {
     pub compiler: Option<CompilerKind>,
 }
 
-/// What stops `cuno init`, besides what stops `cuno new`. Every one is exit
-/// code 2, and comes before anything is written (`commands.md`, "`cuno init
-/// [path]`").
+/// What stops `cuno init`, besides what stops `cuno new`. Every variant is
+/// exit code 2, and is detected before anything is written (`commands.md`,
+/// "`cuno init [path]`").
 #[derive(Debug)]
 pub enum InitError {
     /// Nothing is at the path.
@@ -593,22 +600,22 @@ pub enum InitError {
         /// As the user gave it.
         path: PathBuf,
     },
-    /// The directory is a package already.
+    /// The directory is already a package.
     AlreadyPackage {
         /// As the user gave it.
         path: PathBuf,
     },
-    /// Sources, none of them in `src/`.
+    /// There are sources, but none of them in `src/`.
     SourcesElsewhere {
         /// The first few, from the directory, with `/`.
         found: Vec<String>,
         /// How many more there are.
         more: usize,
     },
-    /// Sources in `src/`, and nothing that becomes an executable.
+    /// There are sources in `src/`, but none that becomes an executable.
     NoExecutable,
-    /// Something is where a file it would write, or a directory above one,
-    /// goes.
+    /// Something is already where a file it would write, or a directory
+    /// above one, would go.
     Exists {
         /// From the directory, with `/`.
         path: String,
@@ -622,7 +629,7 @@ pub enum InitError {
     Unimportable {
         /// The file.
         file: &'static str,
-        /// What the YAML reader said.
+        /// The YAML reader's message.
         reason: String,
     },
 }
@@ -689,13 +696,13 @@ impl CunoError for InitError {
 /// How many sources a message names before it counts the rest.
 const SHOWN_SOURCES: usize = 5;
 
-/// The sources in `dir` outside `src/`, by their path from it with `/`. The
-/// package body comes from `src/` alone, so what is here only matters as
-/// sources a template must not be written beside; what cuno makes (the
-/// top-level `target/`), hidden directories (`.git/`, `.cuno/`), links and
-/// other packages (a directory with its own `Cuno.toml`) are not looked in.
-/// The top-level `src/` is the build's walk's, so it is left out here; it
-/// and `target/` are told as the file system tells names apart (`case`)
+/// The sources in `dir` outside `src/`, by their path from `dir` with `/`.
+/// The package body comes only from `src/`, so these matter only as sources
+/// a template must not be written beside. cuno's own output (the top-level
+/// `target/`), hidden directories (`.git/`, `.cuno/`), links and other
+/// packages (a directory with its own `Cuno.toml`) are not searched. The
+/// top-level `src/` is walked by the build, so it is skipped here; it and
+/// `target/` are matched by name using the file system's case rule (`case`)
 /// (`docs/en/specs/commands.md`, "`cuno init [path]`").
 fn sources_outside_src(dir: &Path, case: cuno_core::NameCase) -> Vec<String> {
     fn walk(dir: &Path, from: &str, case: cuno_core::NameCase, out: &mut Vec<String>) {
@@ -737,18 +744,18 @@ fn sources_outside_src(dir: &Path, case: cuno_core::NameCase) -> Vec<String> {
 /// What becomes of the `.gitignore` at `path`, decided before anything is
 /// written.
 enum Gitignore {
-    /// None there: cuno's is made.
+    /// None exists: cuno's is created.
     Make,
     /// These lines go at its end.
     Add(String),
-    /// It has every line already.
+    /// It already has every line.
     Keep,
 }
 
-/// What `.gitignore` at `path` needs: made when there is none, or given the
-/// lines of cuno's it lacks, in its own line ending, after its last line;
-/// its lines and a byte order mark stay as they are. Why it cannot be added
-/// to, otherwise.
+/// What the `.gitignore` at `path` needs: created when there is none, or
+/// else given the lines of cuno's it lacks, in its own line ending, after
+/// its last line; its existing lines and a byte order mark stay as they
+/// are. Otherwise, why it cannot be added to.
 fn plan_gitignore(path: &Path) -> Result<Gitignore, String> {
     if cuno_tools::write::absent(path).is_ok() {
         return Ok(Gitignore::Make);
@@ -778,8 +785,8 @@ fn plan_gitignore(path: &Path) -> Result<Gitignore, String> {
 }
 
 /// Where `relative`, a file `cuno init` writes in `dir`, is blocked: the
-/// first of the directories above it that is something other than a
-/// directory, or the file itself when anything is there.
+/// first directory above it that is something other than a directory, or
+/// the file itself when anything exists there.
 fn blocked(dir: &Path, relative: &str) -> Option<String> {
     let parts: Vec<&str> = relative.split('/').collect();
     for end in 1..=parts.len() {
@@ -789,8 +796,8 @@ fn blocked(dir: &Path, relative: &str) -> Option<String> {
         let in_the_way = if last {
             cuno_tools::write::absent(&path).is_err()
         } else {
-            // A directory above it may be there, as it is; a link or a file
-            // may not.
+            // A directory above it may already exist as a directory; a link
+            // or a file in its place may not.
             std::fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_dir())
         };
         if in_the_way {
@@ -800,10 +807,11 @@ fn blocked(dir: &Path, relative: &str) -> Option<String> {
     None
 }
 
-/// Makes the existing directory `args` describe into a package, `args.path`
-/// taken from `cwd`: `Cuno.toml`, the sample when there are no sources, and
-/// the `.gitignore` lines cuno needs. Every refusal comes before anything
-/// is written (`docs/en/specs/commands.md`, "`cuno init [path]`").
+/// Turns the existing directory `args` describes into a package, with
+/// `args.path` relative to `cwd`: writes `Cuno.toml`, the sample when there
+/// are no sources, and the `.gitignore` lines cuno needs. Every refusal
+/// happens before anything is written (`docs/en/specs/commands.md`, "`cuno
+/// init [path]`").
 pub fn init(
     args: InitArgs,
     cwd: &Path,
@@ -864,13 +872,14 @@ pub fn init(
         return Err(Box::new(NewError::NotALibraryName { name, why }));
     }
 
-    // `src/` by the build's own walk, so that init and the build never
-    // disagree on what is there, and with its errors: `src/` that is
-    // another package, or a directory in it that cannot be read, stops init
-    // here, before anything else is judged. The walk reads the manifest only
-    // for the package's `path` dependencies, which a manifest not yet
-    // written has none of, so `[package]` alone serves; its warnings are
-    // the build's to give. The rest of the directory by init's own walk.
+    // `src/` is walked by the build's own walk, so that init and the build
+    // never disagree on what is there, and with its errors: a `src/` that
+    // is another package, or a directory in it that cannot be read, stops
+    // init here, before anything else is checked. The walk reads the
+    // manifest only for the package's `path` dependencies, and a manifest
+    // not yet written has none, so `[package]` alone is enough; reporting
+    // its warnings is left to the build. The rest of the directory is
+    // walked by init's own walk.
     let probe = cuno_manifest::parse_manifest(
         &format!(
             "[package]
@@ -897,8 +906,9 @@ version = \"0.1.0\"
             found: elsewhere.into_iter().take(SHOWN_SOURCES).collect(),
         }));
     }
-    // The language of the sources there are, when not given: C++ if any is
-    // C++, C if all are C, and C++ with none, as for `cuno new`.
+    // When the language is not given, it comes from the sources there: C++
+    // if any is C++, C if all are C, and C++ when there are none, as for
+    // `cuno new`.
     let lang = args.std.map(Standard::lang).or_else(|| {
         (!in_src.is_empty()).then(|| {
             let cxx = in_src
@@ -911,14 +921,16 @@ version = \"0.1.0\"
     let standard = args.std.unwrap_or(lang.default_standard());
     let mut written = files(&name, standard, args.lib, args.compiler);
     if !in_src.is_empty() {
-        // Only the manifest: the sources are the user's. Whether they make
-        // an executable is the build's own rule, asked of the manifest to be.
+        // Only the manifest is written: the sources belong to the user.
+        // Whether they make an executable is decided by the build's own
+        // rule, applied to the manifest about to be written.
         written.truncate(1);
         let manifest =
             cuno_manifest::parse_manifest(&written[0].1, &dir.join(cuno_manifest::MANIFEST), &dir)
                 .map_err(|e| Box::new(e) as Box<dyn CunoError>)?
                 .value;
-        // The manifest written has no rules, so the body is what is there.
+        // The manifest written has no rules, so the body is what is already
+        // there.
         let classified = cuno_build::sources::classify(
             &dir,
             &manifest,
@@ -934,7 +946,7 @@ version = \"0.1.0\"
             Err(error) => return Err(Box::new(error)),
         }
     }
-    // A hand-written `.clang-format` / `.clang-tidy`, taken into
+    // A hand-written `.clang-format` / `.clang-tidy` is imported into
     // Cuno.toml once and replaced with cuno's (`docs/en/specs/commands.md`,
     // "`cuno init [path]`").
     type Import = fn(&str) -> Result<cuno_tools::import::Imported, cuno_tools::import::ImportError>;
@@ -959,7 +971,8 @@ version = \"0.1.0\"
             imported.push((file, table, taken.refused));
         }
     }
-    // Read back as any Cuno.toml is: what it writes the build reads.
+    // Read back as any Cuno.toml is, so the build can read what init
+    // writes.
     let manifest =
         cuno_manifest::parse_manifest(&written[0].1, &dir.join(cuno_manifest::MANIFEST), &dir)
             .map_err(|e| Box::new(e) as Box<dyn CunoError>)?
@@ -1024,7 +1037,7 @@ version = \"0.1.0\"
                 None => shell.warning(format!("{what} in {file} is not taken in")),
             }
         }
-        // Its content is in Cuno.toml now; cuno's own takes its place.
+        // Its content is now in Cuno.toml, and cuno's own file replaces it.
         let path = dir.join(file);
         std::fs::remove_file(&path).map_err(|e| failed(path, e))?;
         shell.status("Imported", format!("{file} into [{table}]"));
@@ -1079,9 +1092,9 @@ mod tests {
         assert!(!none.contains("[toolchain]"), "{none}");
     }
 
-    /// The manifest names the package, version 0.1.0 and its standard
-    /// under its language's key, and nothing else; every C++ standard gets
-    /// the macro API's sample.
+    /// The manifest names the package, version 0.1.0 and its standard under
+    /// its language's key, and nothing else; every C++ standard gets the
+    /// macro API sample.
     ///
     /// Mutation: write anything else into `Cuno.toml`, give a C++ standard
     /// another test API's sample, or drop either branch of the C++23
@@ -1101,14 +1114,14 @@ mod tests {
             names,
             ["Cuno.toml", "src/main.cpp", "src/calc.h", "src/calc.cpp"]
         );
-        // The macro API in every standard.
+        // The macro API is used in every standard.
         for standard in [Standard::Cxx17, Standard::Cxx20, Standard::Cxx23] {
             let calc = &files("app", standard, false, None)[3].1;
             assert!(calc.contains("<cuno/test.h>"), "{calc}");
         }
-        // The sample prints as its standard would: `std::cout` with '\n'
-        // (never `std::endl`, which flushes each line) before C++23,
-        // `std::println` from it.
+        // The sample prints in its standard's style: `std::cout` with '\n'
+        // (never `std::endl`, which flushes each line) before C++23, and
+        // `std::println` from C++23 on.
         for standard in [Standard::Cxx17, Standard::Cxx20] {
             let main = &files("app", standard, false, None)[1].1;
             assert!(
@@ -1120,8 +1133,8 @@ mod tests {
                 "{main}"
             );
         }
-        // C++23 shows `std::println`, and falls back to `std::format` with
-        // `std::cout` where the standard library has none (`commands.md`,
+        // C++23 uses `std::println`, and falls back to `std::format` with
+        // `std::cout` where the standard library lacks it (`commands.md`,
         // "`cuno new <path>`").
         let main = &files("app", Standard::Cxx23, false, None)[1].1;
         assert!(
@@ -1143,17 +1156,22 @@ mod tests {
 
     /// A library package is `[lib] kind = "static"`, a public header under
     /// `include/<name>/` declaring with `<NAME>_API`, the sample's source
-    /// reading it as `<name>/<name>.h`, and an integration test reading only
-    /// that header in the macro test API; no `main` (the file
-    /// list holds it). C++ puts `add` in the namespace `my_lib`; C names it
-    /// `my_lib_add` and declares it `extern "C"` for a C++ package that uses
-    /// it.
+    /// including it as `<name>/<name>.h`, and an integration test that
+    /// includes only that header and uses the macro test API; there is no
+    /// `main` (the file list holds it). C++ puts `add` in the namespace
+    /// `my_lib`; C names it `my_lib_add` and declares it `extern "C"` for a
+    /// C++ package that uses it.
     ///
-    /// Mutation: leave out `[lib]` in either language, write a `main`, put
-    /// the header in `src/`, leave `<NAME>_API` off the declaration, include
-    /// the header by another name or not at all, give any C++ standard
-    /// another test API than the macro one, or drop the namespace, the C
-    /// prefix or `extern "C"`; this test fails.
+    /// Mutations:
+    /// - leave out `[lib]` in either language
+    /// - write a `main`
+    /// - put the header in `src/`
+    /// - leave `<NAME>_API` off the declaration
+    /// - include the header by another name or not at all
+    /// - give any C++ standard a test API other than the macro one
+    /// - drop the namespace, the C prefix or `extern "C"`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_library_package_has_a_public_header_and_no_main() {
         let cxx = files("my-lib", Standard::Cxx20, true, None);
@@ -1219,13 +1237,17 @@ mod tests {
         }
     }
 
-    /// A name the code `--lib` writes cannot carry is refused, with why;
-    /// any other valid name is not, and without `--lib` none of these is
-    /// refused.
+    /// A name that cannot be used in the code `--lib` writes is refused,
+    /// with the reason; any other valid name is accepted, and without
+    /// `--lib` none of these is refused.
     ///
-    /// Mutation: drop any of the six rules, compare `main` or the `cuno`
-    /// prefix with case, `std` without, or refuse without `--lib`; this
-    /// test fails.
+    /// Mutations:
+    /// - drop any of the six rules
+    /// - compare `main` or the `cuno` prefix case-sensitively
+    /// - compare `std` case-insensitively
+    /// - refuse without `--lib`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_library_name_must_survive_the_code_it_names() {
         for (name, why) in [
@@ -1316,10 +1338,10 @@ mod tests {
     }
 
     /// Windows' device names are refused in any case; names that only start
-    /// like one are not.
+    /// like one are accepted.
     ///
-    /// Mutation: compare with case, drop a family, or refuse `com0` or
-    /// `console`; this test fails.
+    /// Mutation: compare case-sensitively, drop a family, or refuse `com0`
+    /// or `console`; this test fails.
     #[test]
     fn device_names_are_reserved() {
         for name in ["con", "PRN", "Aux", "nul", "com1", "COM9", "lpt5"] {
@@ -1373,11 +1395,12 @@ mod tests {
         assert_eq!(write.exit_class(), ExitClass::Setup);
     }
 
-    /// Where names differ by case, `cuno init` in a directory holding the
-    /// manifest in another case gives the error finding the project gives,
-    /// and writes nothing.
+    /// On a file system where names that differ in case are different
+    /// files, `cuno init` in a directory holding the manifest in another
+    /// case reports the same error the project reports, and writes nothing.
     ///
-    /// Mutation: take it as no manifest, or as `Cuno.toml`; this test fails.
+    /// Mutation: treat it as no manifest, or as `Cuno.toml`; this test
+    /// fails.
     #[test]
     fn init_refuses_a_manifest_in_another_case() {
         let dir = tempfile::tempdir().unwrap();

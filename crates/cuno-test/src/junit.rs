@@ -11,8 +11,8 @@ pub struct Suite {
     pub name: String,
     /// The tests that ran, in the order they ended.
     pub cases: Vec<Case>,
-    /// Why its tests could not be listed, when they could not: a suite of
-    /// no case with one error.
+    /// Why its tests could not be listed, when they could not: written as a
+    /// suite with no test case and one error.
     pub error: Option<String>,
 }
 
@@ -27,13 +27,13 @@ pub struct Case {
     pub seconds: f64,
     /// How it went.
     pub result: CaseResult,
-    /// What it wrote to standard output, kept for a failure alone.
+    /// What it wrote to standard output, kept only for a failure.
     pub stdout: String,
-    /// What it wrote to standard error, kept for a failure alone.
+    /// What it wrote to standard error, kept only for a failure.
     pub stderr: String,
 }
 
-/// How one test went, as JUnit tells it.
+/// How one test went, in JUnit's terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaseResult {
     /// It passed, or stopped as it expected to.
@@ -214,12 +214,19 @@ mod tests {
     ///
     /// A report of no test still reads `time="0.000"`, never `-0.000`.
     ///
-    /// Mutation: drop the failure or error element, count a skip as a
-    /// failure or an error as one, miscount a suite, drop or misformat a
-    /// time, write the name as the classname, leave `<`, `"`, a tab, a line
-    /// break or a CR unescaped, keep a control character or U+FFFE, drop
-    /// U+D7FF, U+E000, U+FFFD or U+10000, drop standard error, or sum the
-    /// times as `f64::sum` does; this test fails.
+    /// Mutations:
+    /// - drop the failure or error element
+    /// - count a skip as a failure, or an error as a failure
+    /// - miscount a suite
+    /// - drop or misformat a time
+    /// - write the name as the classname
+    /// - leave `<`, `"`, a tab, a line break or a CR unescaped
+    /// - keep a control character or U+FFFE
+    /// - drop U+D7FF, U+E000, U+FFFD or U+10000
+    /// - drop standard error
+    /// - sum the times as `f64::sum` does
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_report_holds_each_result_and_parses() {
         let suites = [

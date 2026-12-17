@@ -1,7 +1,7 @@
 //! What every command that compiles does before it compiles: find the
 //! compilers and tools, then, for the selected compiler, resolve the
 //! environment it runs in. `cuno doctor` and the build commands both call
-//! these, so they diagnose and build with the same answers.
+//! these, so they diagnose and build with the same results.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ pub struct Detected {
 impl Detected {
     /// Why `kind` was not searched for, when its search failed (a
     /// configured path with no file there). A new compiler does not compile
-    /// until it says where its search's error is kept.
+    /// until this match names where its search's error is kept.
     pub fn search_error(&self, kind: CompilerKind) -> Option<&ToolchainError> {
         match kind {
             CompilerKind::Msvc => self.installs.as_ref().err(),
@@ -61,7 +61,7 @@ impl Detected {
     /// Whether `kind` was searched for, so an empty result means it was
     /// not found. A search that failed (a configured path with no file,
     /// already reported) looked for nothing. Visual Studio is always
-    /// searched; whether it was found is selection's answer.
+    /// searched; whether it was found is for selection to decide.
     pub fn looked_for(&self, kind: CompilerKind) -> bool {
         match kind {
             CompilerKind::Msvc => true,
@@ -82,9 +82,9 @@ pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runne
         HostOs::Linux | HostOs::Macos | HostOs::Other(_) => Ok(Vec::new()),
     };
     let found = installs.as_deref().unwrap_or(&[]);
-    // Without what clang reads options from, which would change what its
-    // `--version` and `/?` say (`docs/en/specs/toolchain.md`, "How it is
-    // resolved").
+    // Without the variables clang reads options from, which would change
+    // what its `--version` and `/?` print (`docs/en/specs/toolchain.md`,
+    // "How it is resolved").
     let llvm = find_llvm_tools(
         &child_env(env, Child::Compiler).env,
         host,
@@ -111,8 +111,8 @@ pub struct Prepared {
     pub user_path: Option<OsString>,
     /// The Windows SDK, when a toolset is used.
     pub sdk: Option<WindowsSdk>,
-    /// The variables a compiler is not given ([`Child::warned`]) that were set and are left out of
-    /// `env`, for the build to warn about.
+    /// The variables a compiler is not given ([`Child::warned`]) that were
+    /// set and are left out of `env`, for the build to warn about.
     pub ignored: Vec<&'static str>,
     /// What GCC builds with besides its command line, when GCC is used.
     pub gcc: Option<crate::gcc::Install>,
@@ -122,16 +122,17 @@ pub struct Prepared {
     pub driver_include: Vec<PathBuf>,
     /// On macOS, what besides those identifies a command: the compiler's
     /// first `--version` line, the SDK's version and
-    /// `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS"); empty elsewhere.
+    /// `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS");
+    /// empty elsewhere.
     pub macos_identity: Vec<OsString>,
 }
 
 impl Prepared {
     /// The include directories the compiler searches for the system and
     /// standard headers: the resolved `INCLUDE`, in order, when the
-    /// environment was prepared for an MSVC toolset; GCC's own, as it told
-    /// them, for GCC; a Linux Clang's own, as it told them; else none,
-    /// whatever the process's own `INCLUDE` says.
+    /// environment was prepared for an MSVC toolset; GCC's own, as it listed
+    /// them, for GCC; a Linux Clang's own, as it listed them; else none,
+    /// whatever the process's own `INCLUDE` holds.
     /// The one place an MSVC environment's include path is read, so a
     /// compiler with no toolset never takes it as its include path
     /// (compile_commands.json, the build records, clang-tidy).
@@ -147,9 +148,10 @@ impl Prepared {
     /// compiler's `version`, the variables of the environment that decide
     /// which headers and libraries it reads, for GCC the runtime files it
     /// links into every program, and for a Linux Clang the directories it
-    /// searches for system headers, which a newer libstdc++ changes with
-    /// neither Clang's version nor the arguments changing, as an updated
-    /// SDK changes `INCLUDE` (`build.md`, "Deciding what changed").
+    /// searches for system headers. A newer libstdc++ changes those
+    /// directories while neither Clang's version nor the arguments change,
+    /// just as an updated SDK changes `INCLUDE` (`build.md`, "Deciding what
+    /// changed").
     pub fn identity(&self, version: &str) -> Vec<OsString> {
         let var = |name| self.env.get(name).unwrap_or_default().to_owned();
         let mut out = vec![
@@ -185,8 +187,9 @@ fn macos_sdk(env: Env, host: HostOs, run: &dyn Runner) -> Result<Env, ToolchainE
             output: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
     }
-    // What it named, quoted, when that is no SDK cuno can use. A macOS
-    // path, absolute when it starts with `/`, whatever system asks.
+    // Quote what xcrun named when it is not an SDK cuno can use. It is a
+    // macOS path, so it is absolute when it starts with `/`, whichever
+    // system runs this.
     if !sdk.starts_with('/') {
         return Err(ToolchainError::NoMacosSdk {
             output: format!("it printed {sdk:?}, not an absolute path"),
@@ -199,9 +202,9 @@ fn macos_sdk(env: Env, host: HostOs, run: &dyn Runner) -> Result<Env, ToolchainE
 /// first `--version` line, which carries Apple's build number where the
 /// version stays the same (`Apple clang version 16.0.0
 /// (clang-1600.0.26.6)`), the version of the SDK `env`'s `SDKROOT` names,
-/// and `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS"). What a program cannot be asked is left empty: the build then
-/// fails or succeeds as it would, and the identity is still the same each
-/// time.
+/// and `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS").
+/// A value that cannot be queried is left empty: the build then fails or
+/// succeeds as it would, and the identity is still the same each time.
 fn macos_identity(
     compiler: &Path,
     host: HostOs,
@@ -236,7 +239,8 @@ fn macos_identity(
 /// `TEMP`, else `USERPROFILE`), set as `TMP` and `TEMP` by its short name
 /// when it is not ASCII and has an ASCII one: GCC's linker and the tools
 /// it runs open it in the ANSI code page (`docs/en/specs/toolchain.md`,
-/// "MinGW (GCC)"). As it is otherwise; the build refuses what is left.
+/// "MinGW (GCC)"). Otherwise `env` is returned unchanged, and the build
+/// refuses a path that is still not ASCII.
 fn ascii_temp(env: Env) -> Env {
     let Some(temp) = crate::short_path::temp_dir(&env) else {
         return env;
@@ -535,7 +539,7 @@ mod tests {
 
     /// With a toolset, the SDK is found and both are applied to the
     /// environment; without one, the environment is as given and there is
-    /// no SDK; with no SDK, the error says so.
+    /// no SDK; with no SDK, it is an error.
     ///
     /// Mutation: skip the SDK, return the environment unresolved, or require
     /// a toolset; this test fails.
@@ -629,7 +633,7 @@ ignoring nonexistent directory "/include"
 End of search list.
 "#;
 
-    /// Answers `-E -v` as a Linux Clang would, and only when run in its own
+    /// Responds to `-E -v` as a Linux Clang would, and only when run in its own
     /// directory with its messages untranslated; `fails` makes it exit with
     /// an error, and `stderr` replaces what it writes.
     struct LinuxClang {
@@ -680,11 +684,11 @@ End of search list.
 
     /// A Clang building for Linux is asked where its system headers are,
     /// and they are its include directories, in its order with `..`
-    /// resolved, so the build's records see them; a Clang that cannot say
-    /// is an error naming it. On Windows nothing is asked.
+    /// resolved, so the build's records see them; a Clang that cannot list
+    /// them is an error naming it. On Windows Clang is not queried.
     ///
-    /// Mutation: leave the Linux arm with no include directories, ask a
-    /// Windows Clang, or take a failed answer as an empty list; this test
+    /// Mutation: leave the Linux arm with no include directories, query a
+    /// Windows Clang, or take a failed query as an empty list; this test
     /// fails.
     #[test]
     fn a_linux_clang_lists_its_own_system_headers() {
@@ -831,7 +835,7 @@ End of search list.
     /// be read from is an error naming it, not a Clang with no system
     /// headers, whose records would then miss every one.
     ///
-    /// Mutation: take an unreadable answer as an empty list; this test
+    /// Mutation: take unreadable output as an empty list; this test
     /// fails.
     #[test]
     fn a_zero_exit_with_no_search_list_is_an_error() {
@@ -855,7 +859,7 @@ End of search list.
         );
     }
 
-    /// Answers as a GCC whose libraries are in `libs` would, and only when
+    /// Responds as a GCC whose libraries are in `libs` would, and only when
     /// run in its own directory with its messages untranslated.
     struct Answers {
         libs: PathBuf,
@@ -910,10 +914,15 @@ End of search list.
     /// system ones, and its runtime files found in its library directories
     /// identify its commands.
     ///
-    /// Mutation: give GCC the environment unchanged, put its directory on
-    /// another compiler's `PATH`, leave its include directories out, keep
-    /// the `..`, or leave a runtime file (`libstdc++exp.a` among them) out
-    /// of the identity; this test fails.
+    /// Mutations:
+    /// - give GCC the environment unchanged
+    /// - put its directory on another compiler's `PATH`
+    /// - leave its include directories out
+    /// - keep the `..`
+    /// - leave a runtime file (`libstdc++exp.a` among them) out of the
+    ///   identity
+    ///
+    /// Each makes this test fail.
     #[test]
     fn gcc_finds_its_own_dlls() {
         let path = |dirs: &[&str]| std::env::join_paths(dirs).unwrap();
@@ -1027,7 +1036,7 @@ End of search list.
         );
     }
 
-    /// Answers vswhere, cl.exe and clang from canned output.
+    /// Stands in for vswhere, cl.exe and clang with canned output.
     struct Canned(Vec<(&'static str, Vec<u8>)>);
     impl Runner for Canned {
         fn run(&self, program: &Path, _a: &[&OsStr], _e: &Env) -> std::io::Result<crate::Output> {
@@ -1134,7 +1143,7 @@ End of search list.
     /// CMake too: CMake's cleaning ([`Child::Cmake`]) runs on the prepared
     /// environment and leaves out the families CMake reads (`*_ROOT`,
     /// `*_DIR`, `CMAKE_*`), so a toolset's variable named like one would be
-    /// lost from recipe builds without a word (`docs/en/specs/
+    /// silently lost from recipe builds (`docs/en/specs/
     /// dependencies.md`, "Building").
     ///
     /// Mutation: have preparing set a variable CMake's cleaning removes
@@ -1179,7 +1188,7 @@ End of search list.
     /// A search that did not run, or failed, looked for nothing, so doctor
     /// prints no line for it; Visual Studio is always looked for.
     ///
-    /// Mutation: answer true for GCC when it was not searched, or for LLVM
+    /// Mutation: return true for GCC when it was not searched, or for LLVM
     /// when its search failed; this test fails.
     #[test]
     fn only_a_search_that_ran_and_succeeded_looked_for_anything() {
@@ -1261,7 +1270,7 @@ End of search list.
         assert!(prepared.identity("16.0.0").ends_with(&want));
     }
 
-    /// An SDK path xcrun names that is not absolute is no SDK, and the
+    /// An SDK path xcrun names that is not absolute is not an SDK, and the
     /// error quotes what it printed; one that is becomes `SDKROOT`
     /// (`toolchain.md`, "macOS").
     ///

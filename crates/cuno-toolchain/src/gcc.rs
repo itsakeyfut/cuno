@@ -15,7 +15,7 @@ use cuno_core::child::{Child, child_env};
 
 /// The MSYS2 directories searched on Windows after `PATH`, in order: the
 /// UCRT64 environment, then MINGW64 (whose GCC is found, and refused for
-/// its C runtime, so the error can say why).
+/// its C runtime, so the error can report why).
 const MSYS2_DIRS: [&str; 2] = [r"C:\msys64\ucrt64\bin", r"C:\msys64\mingw64\bin"];
 
 /// Where a copy of GCC was found.
@@ -34,7 +34,7 @@ pub enum Origin {
 pub struct Gcc {
     /// `gcc`; its `g++` is the one in the same directory.
     pub path: PathBuf,
-    /// What running it told.
+    /// What running it reported.
     pub probe: Probe,
     /// Where it was found.
     pub origin: Origin,
@@ -55,7 +55,8 @@ impl Gcc {
     }
 }
 
-/// What running a copy of GCC told, each from output no locale changes
+/// What running a copy of GCC reported, each part read from output that
+/// no locale changes
 /// (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Probe {
@@ -95,7 +96,8 @@ pub fn find_gcc(
     find_in(env, host, explicit, &msys2, run)
 }
 
-/// [`find_gcc`] with MSYS2's directories given, so a test can stand them in.
+/// [`find_gcc`] with MSYS2's directories given, so a test can substitute
+/// its own.
 fn find_in(
     env: &Env,
     host: HostOs,
@@ -190,9 +192,9 @@ fn probe(path: &Path, host: HostOs, run: &dyn Runner, env: &Env) -> Probe {
     let full = ask(path, &["-dumpfullversion"], run, env);
     let banner = ask(path, &["--version"], run, env).unwrap_or_default();
     let first = banner.lines().next().unwrap_or_default();
-    // Clang named `gcc` answers `-dumpfullversion` with nothing, which
-    // would read as a GCC that printed no version, and the version a
-    // Clang that answered it would give is Clang's; its banner says what
+    // Clang named `gcc` prints nothing for `-dumpfullversion`, which
+    // would read as a GCC that printed no version, and a Clang that
+    // did print one would give Clang's version. Its banner shows what
     // it is either way (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
     if first.contains("clang version") {
         return Probe::Clang;
@@ -207,11 +209,11 @@ fn probe(path: &Path, host: HostOs, run: &dyn Runner, env: &Env) -> Probe {
     let target = ask(path, &["-dumpmachine"], run, env)
         .map(|t| t.trim().to_owned())
         .filter(|t| !t.is_empty());
-    // Whether the C runtime is UCRT is MinGW's question, asked on Windows
-    // only: a Linux GCC has no `_mingw.h`, and asked to include it would
-    // fail to preprocess and be judged unable to run. Selection there reads
-    // the target and the version alone (`docs/en/specs/toolchain.md`,
-    // "Linux").
+    // Whether the C runtime is UCRT matters only for MinGW, so it is
+    // checked on Windows only. A Linux GCC has no `_mingw.h`; told to
+    // include it, it would fail to preprocess and be judged unable to run.
+    // Selection there reads the target and the version alone
+    // (`docs/en/specs/toolchain.md`, "Linux").
     let (empty_input, mingw): (&str, &[&str]) = match host {
         HostOs::Windows => ("NUL", &["-include", "_mingw.h"]),
         HostOs::Linux | HostOs::Macos | HostOs::Other(_) => ("/dev/null", &[]),
@@ -385,13 +387,18 @@ mod tests {
     use crate::Output;
     use cuno_core::NameCase;
 
-    /// Answers as the GCC in each directory would, by the directory's name:
-    /// `v<major>` is `<major>.2.0`, UCRT, MinGW; `msvcrt` lacks `_UCRT`;
-    /// as a real one, any of them gives `_UCRT` only from `-include
-    /// _mingw.h`, run with its own directory first on `PATH`;
-    /// `exp` and `pre` are snapshots; `linux` targets Linux; `nover` gives
-    /// no version; `nomachine` fails `-dumpmachine`; `blank` prints an empty
-    /// target; `nocc1` cannot preprocess; `broken` fails everything.
+    /// Responds as the GCC in each directory would, by the directory's name:
+    /// - `v<major>` is `<major>.2.0`, UCRT, MinGW.
+    /// - `msvcrt` lacks `_UCRT`.
+    /// - Like a real GCC, any of them defines `_UCRT` only with `-include
+    ///   _mingw.h`, run with its own directory first on `PATH`.
+    /// - `exp` and `pre` are snapshots.
+    /// - `linux` targets Linux.
+    /// - `nover` gives no version.
+    /// - `nomachine` fails `-dumpmachine`.
+    /// - `blank` prints an empty target.
+    /// - `nocc1` cannot preprocess.
+    /// - `broken` fails everything.
     struct ByDir;
 
     impl Runner for ByDir {
@@ -496,10 +503,15 @@ mod tests {
     /// is `-dumpfullversion`'s, never a number in the banner; a UCRT GCC
     /// whose directory is not first on `PATH` is still found to be UCRT.
     ///
-    /// Mutation: search `PATH` before the configured path, compare paths as
-    /// written, read the version from the banner, check `_UCRT` without
-    /// `-include _mingw.h`, run GCC with the caller's `PATH`, or run it in
-    /// the project (whose `_mingw.h` shadows GCC's); this test fails.
+    /// Mutations:
+    /// - search `PATH` before the configured path
+    /// - compare paths as written
+    /// - read the version from the banner
+    /// - check `_UCRT` without `-include _mingw.h`
+    /// - run GCC with the caller's `PATH`
+    /// - run it in the project (whose `_mingw.h` shadows GCC's)
+    ///
+    /// Each makes this test fail.
     #[test]
     fn copies_are_found_in_order_once_each() {
         let root = tempfile::tempdir().unwrap();
@@ -543,10 +555,17 @@ mod tests {
     /// and a GCC that cannot preprocess (failed, not MSVCRT) are each
     /// recorded as such, not dropped.
     ///
-    /// Mutation: miss `experimental` or `prerelease`, keep an empty target,
-    /// ignore `-dumpmachine` failing, record no version as failed, take
-    /// `_UCRTX` for `_UCRT`, require a space after `_UCRT`, record a GCC that
-    /// cannot preprocess as MSVCRT, or leave a copy out; this test fails.
+    /// Mutations:
+    /// - miss `experimental` or `prerelease`
+    /// - keep an empty target
+    /// - ignore `-dumpmachine` failing
+    /// - record no version as failed
+    /// - take `_UCRTX` for `_UCRT`
+    /// - require a space after `_UCRT`
+    /// - record a GCC that cannot preprocess as MSVCRT
+    /// - leave a copy out
+    ///
+    /// Each makes this test fail.
     #[test]
     fn what_each_copy_is_is_recorded() {
         let root = tempfile::tempdir().unwrap();
@@ -607,9 +626,9 @@ mod tests {
     /// A `CPATH` holding another `_mingw.h` would make the UCRT check read
     /// it; detection runs GCC without the variables the build leaves out,
     /// so it judges the GCC the build runs. The runner records every
-    /// question GCC was asked while one of them reached it.
+    /// command GCC ran while one of those variables reached it.
     ///
-    /// Mutation: keep the variables in `env_for`, or ask any one question
+    /// Mutation: keep the variables in `env_for`, or run any one command
     /// (`--version`, `-dumpmachine`, ...) in the environment detection was
     /// given; this test fails.
     #[test]
@@ -660,14 +679,14 @@ mod tests {
         }
     }
 
-    /// Detection and the questions about the install give GCC an empty
+    /// Detection and the queries about the install give GCC an empty
     /// input: `NUL` on Windows, `/dev/null` on any other host.
     ///
     /// Mutation: give `probe` or `install` `/dev/null` on Windows or `NUL`
     /// elsewhere; this test fails.
     #[test]
     fn gcc_reads_the_host_s_empty_input() {
-        /// Records the last argument of each question that reads an input.
+        /// Records the last argument of each command that reads an input.
         struct Inputs(std::cell::RefCell<Vec<String>>);
 
         impl Runner for Inputs {
@@ -707,16 +726,16 @@ mod tests {
         }
     }
 
-    /// A GCC on Linux is not asked for `_mingw.h`, which it does not have
-    /// (asked, it fails to preprocess, as Ubuntu's GCC 13 does), yet is
-    /// still asked to preprocess, so one that cannot is not taken as one
+    /// A GCC on Linux is not told to include `_mingw.h`, which it does not
+    /// have (told to, it fails to preprocess, as Ubuntu's GCC 13 does). It
+    /// is still run to preprocess, so one that cannot is not taken as one
     /// that runs.
     ///
-    /// Mutation: ask a Linux GCC for `_mingw.h`, or stop asking it to
+    /// Mutation: make a Linux GCC include `_mingw.h`, or stop running it to
     /// preprocess; this test fails.
     #[test]
     fn a_linux_gcc_is_not_asked_for_mingw_h() {
-        /// Answers as Ubuntu 24.04's GCC 13: no `_mingw.h`; `cc1` missing
+        /// Responds as Ubuntu 24.04's GCC 13: no `_mingw.h`; `cc1` missing
         /// in a directory named `nocc1`.
         struct Ubuntu;
 
@@ -764,14 +783,14 @@ mod tests {
     }
 
     /// A `gcc` that is Clang (a `gcc -> clang` link) is found to be Clang,
-    /// whether it answers `-dumpfullversion` with nothing, as Ubuntu's
-    /// Clang 18 does, or with a version of its own.
+    /// whether it prints nothing for `-dumpfullversion`, as Ubuntu's
+    /// Clang 18 does, or a version of its own.
     ///
     /// Mutation: stop reading `--version` for `clang version`, or read it
     /// only once `-dumpfullversion` gave a version; this test fails.
     #[test]
     fn a_gcc_that_is_clang_is_found_to_be_clang() {
-        /// Answers as Ubuntu 24.04's Clang 18 named `gcc`; in a directory
+        /// Responds as Ubuntu 24.04's Clang 18 named `gcc`; in a directory
         /// named `answers`, one that prints a version for
         /// `-dumpfullversion`.
         struct ClangAsGcc;
@@ -885,9 +904,13 @@ mod tests {
     /// given, UCRT64 first; elsewhere they are not searched. `g++` is the
     /// one beside the `gcc`.
     ///
-    /// Mutation: search MSYS2 before `PATH`, swap the two MSYS2
-    /// directories, search them off Windows, or look for `g++` elsewhere;
-    /// this test fails.
+    /// Mutations:
+    /// - search MSYS2 before `PATH`
+    /// - swap the two MSYS2 directories
+    /// - search them off Windows
+    /// - look for `g++` elsewhere
+    ///
+    /// Each makes this test fail.
     #[test]
     fn msys2_comes_after_path_and_g_plus_plus_is_beside_gcc() {
         assert_eq!(
@@ -934,8 +957,13 @@ mod tests {
     /// resolved, the lines around it (`ignoring ...`, the `"..."` list)
     /// left out; output without the end of the list reads as none.
     ///
-    /// Mutation: take the `#include "..."` list, stop before the last
-    /// directory, keep a `..`, or read an unended list; this test fails.
+    /// Mutations:
+    /// - take the `#include "..."` list
+    /// - stop before the last directory
+    /// - keep a `..`
+    /// - read a list that has no end marker
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_search_list_is_read_from_gcc_and_clang_on_linux() {
         let gcc_13 = r#"Using built-in specs.

@@ -55,7 +55,7 @@ pub(crate) struct Installed {
 const DISTRIBUTION_LIB_DIRS: [&str; 2] = ["lib/x86_64-linux-gnu", "lib64"];
 
 /// [`installed`], with `distribution` the root of a distribution's
-/// packages, `/usr` but in tests.
+/// packages: `/usr`, except in tests.
 fn installed_in(
     name: &str,
     system: &recipe::System,
@@ -69,10 +69,10 @@ fn installed_in(
     let named = env.get(variable).filter(|v| !v.is_empty());
     let root = match named {
         Some(root) => {
-            // Relative, from where cuno was run, as the compiles do not run
-            // there; one that depends on the current drive is refused, as
-            // every other path is (`dependencies.md`, "System libraries
-            // (Vulkan SDK, etc.)").
+            // A relative path is taken from where cuno was run, since the
+            // compiles do not run there. One that depends on the current drive
+            // is refused, as every other such path is (`dependencies.md`,
+            // "System libraries (Vulkan SDK, etc.)").
             let value = Path::new(root);
             let joined = cuno_manifest::resolve_path(value, cwd).map_err(|_| {
                 (
@@ -99,8 +99,8 @@ fn installed_in(
         }
         None => match host {
             cuno_core::HostOs::Linux => distribution.to_path_buf(),
-            // macOS has no place of the system's own for them, and Homebrew's
-            // is not taken for one (`dependencies.md`, "System libraries
+            // macOS has no system location for them, and Homebrew's is not
+            // treated as one (`dependencies.md`, "System libraries
             // (Vulkan SDK, etc.)").
             cuno_core::HostOs::Windows | cuno_core::HostOs::Macos | cuno_core::HostOs::Other(_) => {
                 return Err((
@@ -110,7 +110,8 @@ fn installed_in(
             }
         },
     };
-    // Before the version: a header is read from the header directory.
+    // Checked before the version, which is read from a header in the
+    // header directory.
     for dir in [&system.include, &system.lib] {
         if !root.join(dir).is_dir() {
             return Err((
@@ -203,12 +204,12 @@ fn version_in(text: &str) -> Option<semver::Version> {
 
 /// The version the macro `name` defines in the header `text`: a string
 /// like `"1.4.341"`, or a call like `VK_MAKE_API_VERSION(0, 1, 4, X)`
-/// whose last three arguments are the version, an argument that is a
-/// macro being the number that header defines it as
+/// whose last three arguments are the version, where an argument that is
+/// a macro stands for the number that header defines it as
 /// (`dependencies.md`, "System libraries (Vulkan SDK, etc.)"). A
-/// `#define` in a comment is not read, and a macro defined more than once
-/// (under `#if` and `#else`, or again after `#undef`) is not one value:
-/// none of them is taken for it.
+/// `#define` in a comment is not read. A macro defined more than once
+/// (under `#if` and `#else`, or again after `#undef`) has no single
+/// value, so none of its definitions is used.
 fn header_version(text: &str, name: &str) -> Option<semver::Version> {
     let text = without_comments(text);
     // Each object-like `#define`, its value; `None` for a name defined
@@ -339,10 +340,14 @@ mod tests {
     /// directories (`dependencies.md`, "System libraries (Vulkan SDK,
     /// etc.)").
     ///
-    /// Mutation: take fewer than three parts, accept a sign or a letter,
-    /// read a relative variable as it is, skip the directories' check, or
-    /// join a drive-relative variable to the current directory; this test
-    /// fails.
+    /// Mutations:
+    /// - take fewer than three parts
+    /// - accept a sign or a letter
+    /// - read a relative variable as it is
+    /// - skip the directories' check
+    /// - join a drive-relative variable to the current directory
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_installation_s_version_is_its_directory_s_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -463,16 +468,21 @@ mod tests {
     }
 
     /// `version = "header"` reads the macro's string, or the last three
-    /// arguments of a `VK_MAKE_API_VERSION`-like call, an argument that is
-    /// a macro being read from the header's own `#define`, as Vulkan's
+    /// arguments of a `VK_MAKE_API_VERSION`-like call; an argument that is
+    /// a macro is read from the header's own `#define`, as Vulkan's
     /// `vulkan_core.h` writes them (`dependencies.md`, "System libraries
     /// (Vulkan SDK, etc.)").
     ///
-    /// Mutation: read the wrong argument (the first three), skip the macro
-    /// lookup (take the name as it is), take a commented-out or
-    /// function-like define, keep a trailing `//` comment, read a `/*` in
-    /// a string as a comment, refuse a `U`/`L`/`UL`/`ULL` suffix or the
-    /// parentheses, or leave a continued line unjoined; this test fails.
+    /// Mutations:
+    /// - read the wrong arguments (the first three)
+    /// - skip the macro lookup (take the name as it is)
+    /// - take a commented-out or function-like define
+    /// - keep a trailing `//` comment
+    /// - read a `/*` in a string as a comment
+    /// - refuse a `U`/`L`/`UL`/`ULL` suffix or the parentheses
+    /// - leave a continued line unjoined
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_header_version_is_the_macro_s_value() {
         let dir = tempfile::tempdir().unwrap();
@@ -498,7 +508,7 @@ mod tests {
                 "/*\n#define V_VERSION \"9.9.9\"\n*/\n#define V_VERSION \"1.2.4\"\n",
                 "1.2.4",
             ),
-            // A comment's opening in a string is not one.
+            // A comment opener inside a string does not start a comment.
             (
                 "#define V_GLOB \"x/*.h\"\n#define V_VERSION \"1.2.5\"\n",
                 "1.2.5",
@@ -533,15 +543,19 @@ mod tests {
 
     /// A header that is missing, lacks the macro, gives a value that is
     /// not a version, or defines the macro (or a macro it reads) more than
-    /// once, is the error that names the header; a missing one says to
-    /// install the library or set its variable (`dependencies.md`, "System
-    /// libraries (Vulkan SDK, etc.)").
+    /// once, is an error that names the header. For a missing header, the
+    /// help says to install the library or set its variable
+    /// (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
     ///
-    /// Mutation: read a version from any of them, take the first (or the
-    /// last) of two definitions, read a `#define` in a comment over lines,
-    /// accept two pairs of parentheses, name the installation rather than
-    /// the header, or give a missing header an empty help; this test
-    /// fails.
+    /// Mutations:
+    /// - read a version from any of them
+    /// - take the first (or the last) of two definitions
+    /// - read a `#define` in a comment over lines
+    /// - accept two pairs of parentheses
+    /// - name the installation rather than the header
+    /// - give a missing header an empty help
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_unreadable_header_is_the_version_error() {
         let dir = tempfile::tempdir().unwrap();
@@ -597,21 +611,26 @@ mod tests {
     }
 
     /// Under a distribution's root (the variable unset, on Linux) the
-    /// libraries are looked for in `lib` and in the distributions'
-    /// directories that exist, so that a `libv.so` in
-    /// `lib/x86_64-linux-gnu` is in the package's `lib-dirs`, where the
-    /// build record's `libraries()` finds and compares it (guarded in
-    /// cuno-build by `a_link_reads_the_libraries_found_in_lib_dirs`); an
-    /// installation the variable names searches `lib` alone, and is loaded
-    /// from it at run time, where a distribution's root is left to the
-    /// system's own search (`dependencies.md`, "System libraries (Vulkan
+    /// libraries are looked for in `lib` and in those of the distributions'
+    /// directories that exist. A `libv.so` in `lib/x86_64-linux-gnu` is
+    /// therefore in the package's `lib-dirs`, where the build record's
+    /// `libraries()` finds and compares it (guarded in cuno-build by
+    /// `a_link_reads_the_libraries_found_in_lib_dirs`). For an installation
+    /// the variable names, only `lib` is searched, and the library is loaded
+    /// from it at run time; under a distribution's root, loading is left to
+    /// the system's own search (`dependencies.md`, "System libraries (Vulkan
     /// SDK, etc.)").
     ///
-    /// Mutation: search `lib` alone under the distribution's root, leave
-    /// out `lib64`, add a directory that does not exist, list a recipe's
-    /// `lib` twice when it is one of them, or add them for a named
-    /// installation; give the distribution's root run directories, or the
-    /// named installation none; this test fails.
+    /// Mutations:
+    /// - search only `lib` under the distribution's root
+    /// - leave out `lib64`
+    /// - add a directory that does not exist
+    /// - list a recipe's `lib` twice when it is one of them
+    /// - add the distributions' directories for a named installation
+    /// - give the distribution's root run directories
+    /// - give the named installation no run directories
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_distribution_s_library_directories_are_searched() {
         let dir = tempfile::tempdir().unwrap();
@@ -681,11 +700,11 @@ mod tests {
     }
 
     /// A distribution's `include` (`/usr/include`, the variable unset or
-    /// naming it) is no header directory of the package: the compiler
-    /// searches it already, and `-isystem /usr/include` breaks the C++
-    /// library's `#include_next <stdlib.h>`; a directory under it, or
-    /// another installation's, is (`dependencies.md`, "System libraries
-    /// (Vulkan SDK, etc.)"). The build of a C++ program against the real
+    /// naming it) is not used as a header directory of the package: the
+    /// compiler searches it already, and `-isystem /usr/include` breaks the
+    /// C++ library's `#include_next <stdlib.h>`. A directory under it, or
+    /// another installation's `include`, is used (`dependencies.md`, "System
+    /// libraries (Vulkan SDK, etc.)"). The build of a C++ program against the real
     /// `/usr` is guarded by `tests/recipes.rs`'
     /// `a_library_under_usr_leaves_the_cxx_headers_working`.
     ///
@@ -722,12 +741,12 @@ mod tests {
     }
 
     /// With the variable unset, Linux looks in `/usr`, where a
-    /// distribution's packages install; Windows and macOS say it is not set
-    /// (`dependencies.md`, "System libraries (Vulkan SDK, etc.)"). The
-    /// header directory is one no system has, so that `/usr` is named on
-    /// either host.
+    /// distribution's packages install; on Windows and macOS the error says
+    /// it is not set (`dependencies.md`, "System libraries (Vulkan SDK,
+    /// etc.)"). The header directory is one no system has, so that the Linux
+    /// case fails and names `/usr` whichever host runs the test.
     ///
-    /// Mutation: say the variable is not set on Linux too, or look in `/usr`
+    /// Mutation: report the variable as not set on Linux too, or look in `/usr`
     /// on Windows or macOS; this test fails.
     #[test]
     fn linux_looks_in_usr_when_the_variable_is_unset() {

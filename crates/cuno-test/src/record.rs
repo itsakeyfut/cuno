@@ -18,7 +18,7 @@ pub struct Registration {
     /// Whether it came through the macro API (`cuno/test.h`).
     pub macro_api: bool,
     /// The translation unit it was registered from, numbered from 1; 0 for
-    /// the macro API, which does not say.
+    /// the macro API, which does not report it.
     pub unit: u32,
 }
 
@@ -33,7 +33,7 @@ pub struct Failure {
     pub message: String,
 }
 
-/// How a test ended, as its result file says.
+/// How a test ended, as its result file reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ending {
     /// It ran to its end (`done`).
@@ -45,7 +45,7 @@ pub enum Ending {
     Unfinished,
 }
 
-/// What one test's result file says.
+/// What one test's result file reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     /// Every failed check, in order.
@@ -126,8 +126,8 @@ pub fn registrations(text: &str) -> Result<Vec<Registration>, BadRecord> {
         .collect()
 }
 
-/// The report of an `--exact` result file; `None` for no file, which is
-/// a test that did not finish.
+/// The report of an `--exact` result file; `None` for no file, which means
+/// the test did not finish.
 pub fn report(text: Option<&str>) -> Result<Report, BadRecord> {
     let mut report = Report {
         failures: Vec::new(),
@@ -154,8 +154,9 @@ pub fn report(text: Option<&str>) -> Result<Report, BadRecord> {
 }
 
 /// The part of a result file of several tests (`--exact` given more than
-/// once) that is test `name`'s: the lines after its `start` record, up to
-/// the next; `None` when it has none, a test that never started.
+/// once) that belongs to test `name`: the lines after its `start` record,
+/// up to the next one. `None` when it has no `start`, meaning the test
+/// never started.
 pub fn part_of(text: &str, name: &str) -> Option<String> {
     let mut part: Option<String> = None;
     for line in text.lines().filter(|line| !line.is_empty()) {
@@ -204,8 +205,8 @@ mod tests {
         );
     }
 
-    /// Every field of a `test` record is read, escapes undone, and the API
-    /// told apart.
+    /// Every field of a `test` record is read, escapes are undone, and the
+    /// two APIs are distinguished.
     ///
     /// Mutation: swap two fields, drop an escape, or read `macro` as
     /// `modern`; this test fails.
@@ -236,8 +237,8 @@ mod tests {
         assert!(registrations("test\ta\tb.c\t1\tmacro\t0\tx\n").is_err());
     }
 
-    /// A test's `crash` record is the text it expects, empty or not, the
-    /// last one standing; without one it expects to end normally.
+    /// A test's `crash` record is the text it expects, empty or not; the
+    /// last record wins. Without one, the test expects to end normally.
     ///
     /// Mutation: read the record as none, keep the first of two, or read an
     /// empty text as none; this test fails.
@@ -259,8 +260,8 @@ mod tests {
     /// A record cuno does not know is an error naming it, not something
     /// skipped.
     ///
-    /// Mutation: skip unknown records, accept a line number that is not
-    /// one, or accept a registration without its unit; this test fails.
+    /// Mutation: skip unknown records, accept a line number that is not a
+    /// number, or accept a registration without its unit; this test fails.
     #[test]
     fn an_unknown_record_is_refused() {
         assert_eq!(
@@ -275,7 +276,7 @@ mod tests {
     }
 
     /// Failures, infos and the ending are read in order; a file with no
-    /// ending, or no file, is a test that did not finish.
+    /// ending, or no file, means the test did not finish.
     ///
     /// Mutation: take a missing ending as done, read `skip` as done, or
     /// drop an escape; this test fails.
@@ -307,12 +308,16 @@ mod tests {
     }
 
     /// Every escape is undone, every failure and info is kept in order,
-    /// blank lines are nothing, and a failure with no line number is a
+    /// blank lines are ignored, and a failure with no line number is a
     /// record cuno cannot read.
     ///
-    /// Mutation: undo `\r` as anything else, keep only the last failure or
-    /// info or reverse them, refuse a blank line, or accept a failure's bad
-    /// line number; this test fails.
+    /// Mutations:
+    /// - undo `\r` as anything else
+    /// - keep only the last failure or info, or reverse them
+    /// - refuse a blank line
+    /// - accept a failure's bad line number
+    ///
+    /// Each makes this test fail.
     #[test]
     fn records_are_read_whole_and_in_order() {
         let r = report(Some(

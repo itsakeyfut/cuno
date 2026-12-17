@@ -1,6 +1,6 @@
 //! Running benchmark executables and reporting their timings: each
-//! benchmark in a process of its own, one at a time, in name order, its
-//! samples read from its result file and summed up as a median and a
+//! benchmark runs in its own process, one at a time, in name order; its
+//! samples are read from its result file and summarized as a median and a
 //! spread (`docs/en/specs/testing.md`, "Benchmarks").
 
 use std::ffi::OsString;
@@ -49,7 +49,7 @@ pub struct BenchRun<'a> {
     pub scratch_command: &'a str,
     /// What starts the executables.
     pub launcher: &'a dyn Launcher,
-    /// How the host compares names, for places shown from the root.
+    /// How the host compares names, for paths shown relative to the root.
     pub case: NameCase,
 }
 
@@ -115,7 +115,7 @@ pub fn grouped(nanoseconds: f64) -> String {
     out
 }
 
-/// What one benchmark's records say.
+/// What one benchmark's records report.
 #[derive(Debug, PartialEq)]
 enum Outcome {
     /// It measured.
@@ -210,7 +210,7 @@ pub fn run(r: &BenchRun<'_>, shell: &mut Shell) -> BenchSummary {
     summary
 }
 
-/// A listing that failed: what to say, the process's output, and help.
+/// A listing that failed: the message, the process's output, and help.
 type ListFailure = (String, Option<ProcessOutput>, Option<&'static str>);
 
 /// The names of `bench`'s benchmarks the filter keeps, in name order. A
@@ -297,7 +297,8 @@ fn list(
 
 /// Runs `names` of `exe` one at a time and prints their lines, failures and
 /// result.
-// Each argument answers its own question; a struct would only rename them.
+// Each argument is a separate input; bundling them in a struct would only
+// rename them.
 #[allow(clippy::too_many_arguments)]
 fn run_executable(
     r: &BenchRun<'_>,
@@ -444,9 +445,9 @@ mod tests {
         assert_eq!(grouped(1234567.0), "1,234,567");
     }
 
-    /// A result measured only when it ends with `done` and holds samples;
-    /// an `error` record is the reason; no file, or no `done`, is a
-    /// benchmark that did not finish.
+    /// A result counts as measured only when it ends with `done` and holds
+    /// samples. An `error` record gives the reason. No file, or no `done`,
+    /// means the benchmark did not finish.
     ///
     /// Mutation: take samples without `done`; ignore `error`; this test
     /// fails.

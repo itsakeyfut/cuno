@@ -182,15 +182,20 @@ support::per_compiler! {
     /// package with a shared dependency runs its tests, with the user's
     /// `PATH` kept; compile_commands.json gives each dependency its macro.
     ///
-    /// Mutation: leave a dependency's public headers off the include path,
-    /// give a shared dependency an empty `<NAME>_API` or a static or
-    /// header-only one `dllimport`, link the dependencies in the other order
-    /// (GCC), leave the libraries or a dependency's `links` out of the link
-    /// or the links unwaited, build a dependency's executables or build them
-    /// for `cuno check`, link a package of C with a C++ library by `gcc`
-    /// (GCC), write a dependency's paths from its own directory (GCC), or
-    /// leave the DLLs' directory or the user's own `PATH` off the tests';
-    /// this test fails.
+    /// Mutations:
+    /// - leave a dependency's public headers off the include path
+    /// - give a shared dependency an empty `<NAME>_API`
+    /// - give a static or header-only dependency `dllimport`
+    /// - link the dependencies in the other order (GCC)
+    /// - leave the libraries or a dependency's `links` out of the link
+    /// - leave the links unwaited
+    /// - build a dependency's executables, or build them for `cuno check`
+    /// - link a package of C with a C++ library by `gcc` (GCC)
+    /// - write a dependency's paths from its own directory (GCC)
+    /// - leave the DLLs' directory or the user's own `PATH` off the tests'
+    ///   `PATH`
+    ///
+    /// Each of these makes this test fail.
     dependencies_build_together = together,
     [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
@@ -256,9 +261,13 @@ fn together(name: &str, compiler: Compiler) {
 /// a package printed last time comes under that package's line
 /// (commands.md, "`cuno build` / `cuno check`").
 ///
-/// Mutation: print only the project's line, give an up-to-date
-/// dependency a line, drop a dependency's source, or print a replayed
-/// warning as soon as any package's line is out; this test fails.
+/// Mutations:
+/// - print only the project's line
+/// - give an up-to-date dependency a line
+/// - drop a dependency's source
+/// - print a replayed warning as soon as any package's line is out
+///
+/// Each of these makes this test fail.
 #[test]
 fn each_compiled_package_has_its_own_line() {
     let Some(&(name, _)) = COMPILERS
@@ -349,9 +358,14 @@ fn each_compiled_package_has_its_own_line() {
 /// 3), one that does not compile (named), and one whose setting the root
 /// overrides (a warning).
 ///
-/// Mutation: swallow a resolution error, resolve none for `lint` or
-/// `doctor`, print no warning, check no dependency's `[toolchain.version]`,
-/// or name the root for a dependency's failed compile; this test fails.
+/// Mutations:
+/// - swallow a resolution error
+/// - resolve none for `lint` or `doctor`
+/// - print no warning
+/// - check no dependency's `[toolchain.version]`
+/// - name the root for a dependency's failed compile
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_graph_s_problems_reach_the_user() {
     if require(COMPILER.1, Language::C, "x.c", "x.exe").is_none() {
@@ -526,9 +540,14 @@ version = \"1.0.0\"
 /// none stops it
 /// (`docs/en/specs/dependencies.md`, "Linking").
 ///
-/// Mutation: warn of a shared LGPL library, of `GPL OR MIT`, or of one
-/// with no license, leave the license off `cuno tree`, or stop the build;
-/// this test fails.
+/// Mutations:
+/// - warn of a shared LGPL library
+/// - warn of `GPL OR MIT`
+/// - warn of a library with no license
+/// - leave the license off `cuno tree`
+/// - stop the build
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_dependency_s_license_is_shown_and_warned_about() {
     let Some((compiler, _)) = [
@@ -610,9 +629,10 @@ fn a_dependency_s_license_is_shown_and_warned_about() {
     for expected in [
         "warning: `lgstatic` is under LGPL-2.1-or-later and is linked statically; distributing the program carries obligations under that license\nhelp: check what LGPL-2.1-or-later asks of a program that links it statically\n",
         "warning: `gpl` is under GPL-3.0-only, which extends to a program distributed with it\nhelp: check what GPL-3.0-only asks of a program that links it\n",
-        // Every choice asks something: the lesser, LGPL linked statically.
+        // Every choice carries obligations: the lesser one, LGPL linked
+        // statically, is reported.
         "warning: `both` is under LGPL-2.1-only OR GPL-3.0-only and is linked statically;",
-        // Not an SPDX expression: said so, escaped.
+        // Not an SPDX expression: reported as such, with the text escaped.
         "warning: cannot read the license of `odd` (MIT\\x1b[2J\\x0aerror: injected) as an SPDX expression\nhelp: check what it asks of a program yourself\n",
     ] {
         assert!(

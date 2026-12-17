@@ -91,8 +91,8 @@ pub enum LockedSource {
     },
 }
 
-/// The format version a lock holding a recipe dependency is written as; one
-/// holding none stays 1, which an older cuno still reads
+/// The format version written for a lock that holds a recipe dependency;
+/// a lock that holds none stays at version 1, which an older cuno still reads
 /// (`docs/en/specs/dependencies.md`, "`Cuno.lock`").
 const INDEX_VERSION: i64 = 2;
 
@@ -233,7 +233,7 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
     };
     let raw: RawLock = toml::from_str(&text).map_err(|e| unreadable(&file, cwd, e.message()))?;
     // A key added to the format raises its version (`dependencies.md`,
-    // "`Cuno.lock`"), so a newer lock is told apart from a broken one, and
+    // "`Cuno.lock`"), so that a newer lock is told apart from a broken one, and
     // what it records is not thrown away.
     if raw.version > BASE_VERSION {
         return Err(ConfigError {
@@ -262,7 +262,7 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
             || p.rev.is_some()
             || p.branch.is_some();
         let source = if p.system == Some(true) {
-            // A key of version 3's, alone.
+            // A key added in version 3, written alone.
             let alone = raw.version >= SYSTEM_VERSION
                 && p.index.is_none()
                 && p.url.is_none()
@@ -281,7 +281,8 @@ pub fn read(root: &Path, cwd: &Path) -> Result<Option<(Lock, String)>, ConfigErr
             }
             LockedSource::System
         } else if let Some(index) = p.index {
-            // A key of version 2's, with only the archive's digest beside it.
+            // A key added in version 2, with only the archive's digest beside
+            // it.
             let alone =
                 raw.version >= INDEX_VERSION && p.url.is_none() && p.path.is_none() && !git_keys;
             let digest = p.sha256.as_deref().and_then(Sha256Digest::parse);
@@ -519,15 +520,23 @@ mod tests {
         assert_eq!(read(&dir.path().join("none"), dir.path()).unwrap(), None);
     }
 
-    /// A lock cuno cannot read is an error with the spec's help; one a
-    /// newer cuno wrote says so, and does not say to remove it.
+    /// A lock cuno cannot read is an error with the spec's help. For a lock
+    /// a newer cuno wrote, the error says so and does not say to remove it.
     ///
-    /// Mutation: accept another `version`, a lock that is not TOML, a key
-    /// cuno does not know, a `git` without its `commit`, a `commit` of
-    /// another length or not hexadecimal, or two references; a `url`
-    /// without its `sha256`, a `sha256` of another length, not hexadecimal
-    /// or without a `url`, or a `url` with Git's keys; or treat a newer lock
-    /// as a broken one; this test fails.
+    /// Mutations:
+    /// - accept another `version`
+    /// - accept a lock that is not TOML
+    /// - accept a key cuno does not know
+    /// - accept a `git` without its `commit`
+    /// - accept a `commit` of another length or not hexadecimal
+    /// - accept two references
+    /// - accept a `url` without its `sha256`
+    /// - accept a `sha256` of another length, not hexadecimal or without a
+    ///   `url`
+    /// - accept a `url` with Git's keys
+    /// - treat a newer lock as a broken one
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_lock_cuno_cannot_read_is_an_error() {
         let full = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";

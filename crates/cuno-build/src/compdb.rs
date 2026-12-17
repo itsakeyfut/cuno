@@ -13,18 +13,18 @@ use crate::graph::{Graph, StepKind};
 pub const FILE: &str = "compile_commands.json";
 
 /// Writes `<root>/compile_commands.json` from `graph`: one entry per
-/// compile, none for a link. The graph is the one `build.md`, "Output",
-/// fixes (the `dev` profile with `CUNO_TEST` defined), whatever is being
-/// built.
+/// compile, none for a link. The graph is the one that `build.md`,
+/// "Output", specifies (the `dev` profile with `CUNO_TEST` defined),
+/// whatever is being built.
 ///
-/// The file is written beside and renamed over the old one, so a reader
-/// never sees half of it, and not at all when it would not change, so an
-/// editor watching it does not analyse everything again after every
-/// build. A write that fails leaves no partial file behind; the caller
-/// warns and the build goes on (`build.md`, "Output"). The partial file is
-/// named after this process, so two builds at once never take each
-/// other's, and is only ever made new: nothing already at a name (a link a
-/// project put there, to a file outside it) is written through.
+/// The file is written next to the old one and renamed over it, so a
+/// reader never sees half of it. It is not written at all when it would not
+/// change, so an editor watching it does not analyse everything again after
+/// every build. A write that fails leaves no partial file behind; the
+/// caller warns and the build goes on (`build.md`, "Output"). The partial
+/// file is named after this process, so two concurrent builds never use
+/// each other's. It is always created new, so nothing already at that name
+/// (a link a project put there, to a file outside it) is written through.
 pub fn write(root: &Path, graph: &Graph, context: ToolContext<'_>) -> io::Result<()> {
     let text =
         serde_json::to_string_pretty(&entries(root, graph, context)).map_err(io::Error::other)?;
@@ -52,8 +52,8 @@ fn partial_name(root: &Path) -> std::path::PathBuf {
     root.join(format!("{FILE}.{}.partial", std::process::id()))
 }
 
-/// The entries, apart from writing them, so they can be tested without a
-/// file. Each command is what [`for_clang_tools`] makes of the compile.
+/// Builds the entries separately from writing them, so they can be tested
+/// without a file. Each command is what [`for_clang_tools`] makes of the compile.
 fn entries(root: &Path, graph: &Graph, context: ToolContext<'_>) -> Value {
     let entries: Vec<Value> = graph
         .steps
@@ -105,9 +105,9 @@ mod tests {
     use std::ffi::OsString;
     use std::path::PathBuf;
 
-    /// A compile of `source` with `kind`: its arguments `/c`, `extra` and
-    /// the source, and its dependency arguments apart, as `graph::plan`
-    /// makes them.
+    /// A compile of `source` with `kind`. Its arguments are `/c`, `extra`
+    /// and the source, and its dependency arguments are kept separate, as
+    /// `graph::plan` makes them.
     fn compile(kind: CompilerKind, source: &str, extra: &[&str]) -> Step {
         let object = PathBuf::from(format!("C:/p/target/debug/obj/app/{source}.obj"));
         let headers = match kind.dependencies() {
@@ -150,11 +150,17 @@ mod tests {
 
     /// Each compile is an entry, with its source, object and command but
     /// not its dependency file, then `INCLUDE` after the tool's own headers
-    /// in the compiler's syntax and the MSVC version; a link is not.
+    /// in the compiler's syntax and the MSVC version; a link is not an
+    /// entry.
     ///
-    /// Mutation: write the links too, drop `output`, keep the dependency
-    /// arguments, drop the include directories or the version, write them
-    /// with `-isystem` or in the other syntax; this test fails.
+    /// Mutations:
+    /// - write the links too
+    /// - drop `output`
+    /// - keep the dependency arguments
+    /// - drop the include directories or the version
+    /// - write them with `-isystem` or in the other syntax
+    ///
+    /// Each makes this test fail.
     #[test]
     fn every_compile_and_no_link_with_what_resolves_it() {
         let include = [
@@ -269,9 +275,9 @@ mod tests {
         assert!(!arguments(&value[0]).contains(&"/GL"));
     }
 
-    /// A compile's dependency arguments, the build's own bookkeeping, are
-    /// not in its entry, and its own arguments all are, in order, the last
-    /// included.
+    /// A compile's dependency arguments, which are the build's own
+    /// bookkeeping, are left out of its entry. All its other arguments are
+    /// in the entry, in order, the last one included.
     ///
     /// Mutation: write the arguments a step runs with (`run_args`) rather
     /// than `args`, or drop the last argument; this test fails.

@@ -1,27 +1,28 @@
-//! A hand-written `.clang-format` or `.clang-tidy` taken into `Cuno.toml`
-//! once, when `cuno init` makes a directory a package: its settings as the
-//! `[fmt]` or `[lint]` table that gives the same result, and what cannot be
-//! taken in, named (`docs/en/specs/commands.md`, "`cuno init [path]`").
+//! A hand-written `.clang-format` or `.clang-tidy` imported into
+//! `Cuno.toml` once, when `cuno init` makes a directory a package: its
+//! settings become the `[fmt]` or `[lint]` table that gives the same
+//! result, and every setting that cannot be imported is named
+//! (`docs/en/specs/commands.md`, "`cuno init [path]`").
 
 use std::fmt;
 
 use yaml_rust2::{Yaml, YamlLoader};
 
-/// A file taken in.
+/// An imported file.
 #[derive(Debug, Default, PartialEq)]
 pub struct Imported {
     /// The `[fmt]` or `[lint]` table to write.
     pub table: toml::Table,
-    /// What was not taken in, in the order the file has it.
+    /// What was not imported, in the order the file has it.
     pub refused: Vec<Refused>,
 }
 
-/// A setting not taken in.
+/// A setting that was not imported.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Refused {
     /// The setting, as the file names it.
     pub what: String,
-    /// Why, when its name does not say.
+    /// Why, when its name does not make that clear.
     pub why: Option<String>,
 }
 
@@ -44,7 +45,7 @@ impl Imported {
 /// A file that is not YAML.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ImportError {
-    /// What the YAML reader said, its line included.
+    /// The YAML reader's message, its line included.
     pub reason: String,
 }
 
@@ -67,10 +68,11 @@ const STYLES: [(&str, i64); 7] = [
 ];
 
 /// `text`, a `.clang-format`, as `[fmt]`: `BasedOnStyle` as `style` (`llvm`
-/// when absent, as clang-format), `IndentWidth`, `ColumnLimit` and the two
-/// `UseTab` values `[fmt]` has, everything else in `[fmt.clang-format]` as
-/// written. Of documents split by `Language`, the C++ one is taken, over
-/// the first one without a `Language` as clang-format reads it.
+/// when absent, as in clang-format), `IndentWidth`, `ColumnLimit` and the
+/// two `UseTab` values `[fmt]` has; everything else goes in
+/// `[fmt.clang-format]` as written. Of documents split by `Language`, the
+/// C++ one is used, on top of the first one without a `Language`, as
+/// clang-format reads them.
 pub fn import_clang_format(text: &str) -> Result<Imported, ImportError> {
     let docs = load(text)?;
     let mut imported = Imported::default();
@@ -166,17 +168,17 @@ pub fn import_clang_format(text: &str) -> Result<Imported, ImportError> {
 type Pattern = (bool, String);
 
 /// Where cuno's `.clang-tidy` puts `pattern` among the others: wildcards
-/// by the length before `*`, names last, and of one place, a check turned
-/// off first (`tidy::clang_tidy_config`).
+/// ordered by the length before `*`, plain names last, and at the same
+/// position a check turned off first (`tidy::clang_tidy_config`).
 fn place((off, name): &Pattern) -> (usize, bool) {
     (name.find('*').unwrap_or(usize::MAX), !off)
 }
 
-/// `text`, a `.clang-tidy`, as `[lint]`: `preset = "none"`, `Checks`'
-/// patterns in `allow` (those starting `-`) and `warn`, `WarningsAsErrors`'
-/// in `deny` instead of `warn`, `CheckOptions` in `check-options`. What
-/// cuno would read otherwise than clang-tidy, and every other key, is not
-/// taken.
+/// `text`, a `.clang-tidy`, as `[lint]`: `preset = "none"`, `Checks`
+/// patterns in `allow` (those starting with `-`) and `warn`,
+/// `WarningsAsErrors` patterns in `deny` instead of `warn`, and
+/// `CheckOptions` in `check-options`. A setting cuno would read differently
+/// from clang-tidy, and every other key, is not imported.
 pub fn import_clang_tidy(text: &str) -> Result<Imported, ImportError> {
     let docs = load(text)?;
     let mut imported = Imported::default();
@@ -215,10 +217,12 @@ pub fn import_clang_tidy(text: &str) -> Result<Imported, ImportError> {
             None => imported.refuse(format!("the key {key:?}"), Some("it is not text")),
         }
     }
-    // clang-tidy lets the last pattern that matches a check decide; cuno
-    // orders them by how wide they are. Of two of the other sign it would
-    // put the other way round, the earlier is left out when the later
-    // covers it whole (clang-tidy reads it so), and the later otherwise.
+    // clang-tidy lets the last pattern that matches a check decide, but
+    // cuno orders the patterns by how wide they are. Take two overlapping
+    // patterns of opposite sign that cuno would put in the reverse order.
+    // When the later pattern covers the earlier one completely, the earlier
+    // one has no effect in clang-tidy and is dropped. Otherwise the later
+    // one is dropped.
     let mut dropped = vec![false; checks.len()];
     for i in 0..checks.len() {
         for j in i + 1..checks.len() {
@@ -255,14 +259,14 @@ pub fn import_clang_tidy(text: &str) -> Result<Imported, ImportError> {
             if *off { "-" } else { "" }
         );
         if *off {
-            // A check exempted from errors cuno cannot say apart from the
-            // pattern that made it one.
+            // cuno has no way to exempt a check from errors, so an
+            // exemption that overlaps a pattern in use is refused.
             if deny.iter().chain(&warn).any(|d| overlap(d, pattern)) {
                 imported.refuse(shown, Some("cuno has no way to exempt a check from errors"));
             }
             continue;
         }
-        // Every warning the pattern covers whole is made an error.
+        // Every warning the pattern covers completely becomes an error.
         let (moved, kept): (Vec<String>, Vec<String>) =
             warn.drain(..).partition(|w| glob(pattern, w));
         warn = kept;
@@ -272,8 +276,9 @@ pub fn import_clang_tidy(text: &str) -> Result<Imported, ImportError> {
                 deny.push(m);
             }
         }
-        // Narrower than a check turned on: those checks are errors, unless
-        // a check turned off is among them.
+        // When the pattern is narrower than a pattern already turned on,
+        // the checks it covers become errors, unless it also covers a check
+        // turned off.
         let narrower = warn
             .iter()
             .chain(&deny)
@@ -315,16 +320,16 @@ pub fn import_clang_tidy(text: &str) -> Result<Imported, ImportError> {
     Ok(imported)
 }
 
-/// The largest file taken in: a style or a check list is a few kilobytes.
+/// The largest file imported: a style or a check list is a few kilobytes.
 const LARGEST: usize = 1024 * 1024;
 
 /// How deep tables and lists may nest: clang-format's deepest is two.
 const DEEPEST: usize = 32;
 
-/// The documents of `text`, or why it is not YAML or not taken in. A file
-/// from a repository cuno init is run in is not trusted: an alias, which
-/// a few lines can make expand without end, is refused, and so are a file
-/// too large or nested too deep to be a style or a check list.
+/// The documents of `text`, or why it is not YAML or cannot be imported. A
+/// file from a repository `cuno init` runs in is not trusted. An alias,
+/// which a few lines can make expand without end, is refused, and so is a
+/// file too large or nested too deep to be a style or a check list.
 fn load(text: &str) -> Result<Vec<Yaml>, ImportError> {
     let refused = |reason: &str| ImportError {
         reason: reason.to_owned(),
@@ -463,8 +468,9 @@ fn overlap(a: &str, b: &str) -> bool {
         (false, false) => a == b,
         (true, false) => glob(a, b),
         (false, true) => glob(b, a),
-        // Both run between a prefix and a suffix: any text can fill the
-        // rest of each, so they meet when those agree.
+        // Both are a prefix and a suffix with anything in between: any text
+        // can fill the middle of each, so they overlap when the prefixes
+        // and the suffixes are compatible.
         (true, true) => {
             let ends = |g: &str| {
                 (
@@ -532,9 +538,14 @@ mod tests {
     /// would refuse named (`docs/en/specs/commands.md`, "`cuno init
     /// [path]`").
     ///
-    /// Mutation: drop a key, keep a style absent as cuno's own, map
-    /// `UseTab` wrongly, pass `Language` through, or take another
-    /// language's document; this test fails.
+    /// Mutations:
+    /// - drop a key
+    /// - keep an absent style as cuno's own
+    /// - map `UseTab` wrongly
+    /// - pass `Language` through
+    /// - use another language's document
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_clang_format_maps_as_the_spec_says() {
         let imported = import_clang_format(
@@ -581,15 +592,19 @@ mod tests {
         assert!(import_clang_format("a: [b").is_err());
     }
 
-    /// Every style cuno names is taken in, case aside, and a tab cuno
-    /// writes for it is as wide as the style's own: 4 for Microsoft, 8 for
-    /// the rest. A `TabWidth` written is kept, `UseTab: Never` is
+    /// Every style cuno names is imported, whatever its case, and a tab
+    /// cuno writes for it is as wide as the style's own: 4 for Microsoft, 8
+    /// for the rest. A written `TabWidth` is kept, `UseTab: Never` becomes
     /// `use-tabs = false` with no tab width, and a width of 0 stays as
     /// written.
     ///
-    /// Mutation: change any style's name or tab width, write `TabWidth`
-    /// over the user's, write `use-tabs = true` for `Never`, or take a
-    /// width of 0 as cuno's; this test fails.
+    /// Mutations:
+    /// - change any style's name or tab width
+    /// - write `TabWidth` over the user's
+    /// - write `use-tabs = true` for `Never`
+    /// - treat a width of 0 as cuno's
+    ///
+    /// Each makes this test fail.
     #[test]
     fn each_style_maps_with_its_own_tab_width() {
         for (written, style, tab) in [
@@ -627,10 +642,10 @@ mod tests {
         );
     }
 
-    /// Documents are read as clang-format reads them: the C++ one over a
-    /// first one without `Language`, unless it names a style of its own;
-    /// the first alone when there is no C++ one; and an empty file as the
-    /// default style, with no `[fmt.clang-format]`.
+    /// Documents are read as clang-format reads them: the C++ one on top of
+    /// a first one without `Language`, unless the C++ one names its own
+    /// style; the first alone when there is no C++ one; and an empty file
+    /// as the default style, with no `[fmt.clang-format]`.
     ///
     /// Mutation: drop the first document, keep it under a C++ one with its
     /// own style, or write an empty `[fmt.clang-format]`; this test fails.
@@ -661,11 +676,15 @@ mod tests {
     }
 
     /// A value TOML cannot hold as written is named, nested or not, and a
-    /// byte order mark is not part of the first key.
+    /// byte order mark is not read as part of the first key.
     ///
-    /// Mutation: drop a null in a table or a list, write a number too
-    /// large as a real, keep a non-text key, or read the mark as part of a
-    /// key; this test fails.
+    /// Mutations:
+    /// - drop a null in a table or a list
+    /// - write a number too large as a real
+    /// - keep a key that is not text
+    /// - read the mark as part of a key
+    ///
+    /// Each makes this test fail.
     #[test]
     fn values_toml_cannot_hold_are_named() {
         let imported = import_clang_format(
@@ -690,15 +709,20 @@ mod tests {
     }
 
     /// `.clang-tidy`'s checks map onto `preset = "none"`, `allow` and
-    /// `warn`, `WarningsAsErrors` moving a warning to `deny` or adding a
-    /// narrower one there, `CheckOptions` by check; a pattern a later
-    /// broader one cancels, an error for a check never on, and every other
-    /// key are named (`docs/en/specs/commands.md`, "`cuno init [path]`").
+    /// `warn`. `WarningsAsErrors` moves a warning to `deny` or adds a
+    /// narrower pattern there, and `CheckOptions` are mapped per check. A
+    /// pattern that a later, broader one cancels, an error for a check that
+    /// is never on, and every other key are named
+    /// (`docs/en/specs/commands.md`, "`cuno init [path]`").
     ///
-    /// Mutation: keep `WarningsAsErrors`' checks in `warn`, split an
-    /// option's name at its first `.`, take a cancelled pattern, drop
-    /// `CheckOptions`, or keep a later document over the first; this test
-    /// fails.
+    /// Mutations:
+    /// - keep `WarningsAsErrors`' checks in `warn`
+    /// - split an option's name at its first `.`
+    /// - import a cancelled pattern
+    /// - drop `CheckOptions`
+    /// - use a later document instead of the first
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_clang_tidy_maps_as_the_spec_says() {
         let imported = import_clang_tidy(
@@ -741,10 +765,11 @@ mod tests {
         );
     }
 
-    /// Of two patterns of the other sign that cuno would order the other
-    /// way round, the earlier goes when the later covers it whole, as
-    /// clang-tidy reads it, and the later otherwise; patterns that keep
-    /// their order are both taken, and `-*` anywhere but first counts.
+    /// Of two patterns of opposite sign that cuno would put in the reverse
+    /// order, the earlier is dropped when the later covers it completely,
+    /// as clang-tidy reads it, and the later is dropped otherwise. Patterns
+    /// whose order cuno keeps are both imported, and `-*` anywhere but
+    /// first counts.
     ///
     /// Mutation: take both of a pair, drop the wrong one, or skip a later
     /// `-*`; this test fails.
@@ -776,15 +801,21 @@ mod tests {
         assert!(named(&off, "`bugprone-*` in `Checks`"));
     }
 
-    /// `WarningsAsErrors` makes every warning it covers whole an error, a
-    /// narrower pattern an error of its own unless a check turned off is
-    /// among it, and names a pattern that covers only part of one, a check
-    /// never on, and an exemption; a name that is not a check's, and
-    /// spaces and empty entries, are dealt with in both lists.
+    /// `WarningsAsErrors` makes every warning it covers completely an
+    /// error, and a narrower pattern an error of its own unless it covers a
+    /// check turned off. It names a pattern that covers only part of a
+    /// warning, a check that is never on, and an exemption. A name that is
+    /// not a check name, and spaces and empty entries, are handled in both
+    /// lists.
     ///
-    /// Mutation: move only the first warning, add a narrower pattern over
-    /// a check turned off, drop an exemption silently, take a bad name, or
-    /// keep an empty entry; this test fails.
+    /// Mutations:
+    /// - move only the first warning
+    /// - add a narrower pattern over a check turned off
+    /// - drop an exemption silently
+    /// - accept a bad name
+    /// - keep an empty entry
+    ///
+    /// Each makes this test fail.
     #[test]
     fn warnings_as_errors_take_every_check_they_cover() {
         let all =
@@ -814,9 +845,9 @@ mod tests {
         );
     }
 
-    /// A `CheckOptions` entry with no key, no check in its name, or a value
-    /// that is not a single one is named; a real number and a yes or no
-    /// are taken as written.
+    /// A `CheckOptions` entry with no key, with no check in its name, or
+    /// with a value that is not a single value is named; a real number and
+    /// a yes or no are imported as written.
     ///
     /// Mutation: drop any of the three refusals, or a kind of value; this
     /// test fails.
@@ -840,8 +871,9 @@ mod tests {
         assert_eq!(a["D"].as_bool(), Some(true));
     }
 
-    /// A clang-tidy glob matches across its middle parts in order and at
-    /// its end, and two globs meet when their prefixes and suffixes agree.
+    /// A clang-tidy glob matches its middle parts in order and its suffix
+    /// at the end, and two globs overlap when their prefixes and suffixes
+    /// are compatible.
     ///
     /// Mutation: skip a middle part, let the suffix overlap the prefix, or
     /// compare only prefixes; this test fails.
@@ -871,7 +903,8 @@ mod tests {
     }
 
     /// A file that uses an alias, is too large, or nests too deep is not
-    /// taken in: one from a repository could otherwise expand without end.
+    /// imported: a file from a repository could otherwise expand without
+    /// end.
     ///
     /// Mutation: follow aliases, or drop either bound; this test fails.
     #[test]

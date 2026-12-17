@@ -191,8 +191,13 @@ fn check_selects_gcc_by_default_and_clang_when_asked() {
 /// compiler (exit code 3), from `--compiler` and from `Cuno.toml` alike,
 /// with GCC and Clang there to fall back to.
 ///
-/// Mutation: fall back to GCC for `msvc` or `clang-cl`, or reword the
-/// error or its help; this test fails.
+/// Mutations:
+/// - fall back to GCC for `msvc`
+/// - fall back to GCC for `clang-cl`
+/// - reword the error
+/// - reword its help
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(target_os = "linux")]
 fn msvc_and_clang_cl_are_not_available() {

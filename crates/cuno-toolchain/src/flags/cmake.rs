@@ -1,8 +1,8 @@
 //! What CMake is told about a compiler, so that a library it builds from a
 //! recipe is built as cuno builds a package with that compiler
-//! (`docs/en/specs/dependencies.md`, "Building"). Each compiler's answer is
-//! here, beside the flags cuno gives it itself, so a new compiler answers
-//! once.
+//! (`docs/en/specs/dependencies.md`, "Building"). Each compiler's values are
+//! defined here, beside the flags cuno itself passes it, so a new compiler
+//! is handled in one place.
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,7 @@ use crate::compiler::CompilerKind;
 use crate::flags::Runtime;
 use crate::{BinaryFormat, Target, triple};
 
-/// A compiler as CMake is to use it.
+/// The compiler settings CMake is given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CMakeCompiler {
     /// `CMAKE_C_COMPILER`.
@@ -53,7 +53,8 @@ pub fn cmake_compiler(
     target: Target,
     runtime: Runtime,
 ) -> CMakeCompiler {
-    // Matches, so a new target or compiler has to say what CMake is told.
+    // Exhaustive matches, so a new target or compiler must define what CMake
+    // is told.
     let format = target.format();
     let msvc_runtime = match format {
         BinaryFormat::Coff => Some(match runtime {
@@ -136,8 +137,8 @@ pub fn cmake_sanitizers(
         (CompilerKind::Msvc, _) => Vec::new(),
         // CMake links clang-cl's objects with lld-link itself, not through
         // clang-cl, which would add AddressSanitizer's libraries by name and
-        // its thunk for the C runtime. UndefinedBehaviorSanitizer's the
-        // objects name themselves.
+        // its thunk for the C runtime. The objects name
+        // UndefinedBehaviorSanitizer's libraries themselves.
         (CompilerKind::ClangCl, BinaryFormat::Coff) if sanitizers.address => sanitizer_dir
             .map_or_else(Vec::new, |dir| {
                 let thunk = match runtime {
@@ -170,9 +171,13 @@ mod tests {
     /// Each compiler's C++ driver, target and runtime link flags, and the
     /// runtime's name for every compiler of the MSVC ABI.
     ///
-    /// Mutation: give clang its C driver for C++, give GCC no static
-    /// runtime, leave a target off clang or clang-cl, or swap the runtimes;
-    /// this test fails.
+    /// Mutations:
+    /// - give clang its C driver for C++
+    /// - give GCC no static runtime
+    /// - leave a target off clang or clang-cl
+    /// - swap the runtimes
+    ///
+    /// Each makes this test fail.
     #[test]
     fn each_compiler_tells_cmake_what_cuno_compiles_with() {
         let at = |name: &str| Path::new("C:/T").join(name);
@@ -221,8 +226,8 @@ mod tests {
     /// as on Linux, and GCC's is `g++` named as `gcc` is
     /// ([`CompilerKind::cxx_driver`]).
     ///
-    /// Mutation: name Windows Clang's C++ driver apart from `cxx_driver`
-    /// (the plain `clang++` beside it); this test fails.
+    /// Mutation: name Windows Clang's C++ driver without `cxx_driver` (the
+    /// plain `clang++` beside it); this test fails.
     #[test]
     fn cmake_s_cxx_driver_is_the_link_s() {
         let windows_clang = cmake_compiler(
@@ -302,10 +307,14 @@ mod tests {
     /// statically); every static library is position-independent; no MSVC
     /// runtime is named (`docs/en/specs/dependencies.md`, "Building").
     ///
-    /// Mutation: give Linux GCC `-static`, leave the static runtime off
-    /// either compiler, link it for `dynamic`, drop the position-independent
-    /// code on Linux or ask for it on Windows, or name an MSVC runtime on
-    /// Linux; this test fails.
+    /// Mutations:
+    /// - give Linux GCC `-static`
+    /// - leave the static runtime off either compiler
+    /// - link the static runtime for `dynamic`
+    /// - drop the position-independent code on Linux, or ask for it on Windows
+    /// - name an MSVC runtime on Linux
+    ///
+    /// Each makes this test fail.
     #[test]
     fn linux_links_the_runtime_as_cuno_does() {
         let linux = Target::native(crate::HostOs::Linux).unwrap();
@@ -354,18 +363,25 @@ mod tests {
         );
     }
 
-    /// A recipe's CMake is given the root package's sanitizers: the
-    /// compile flag for every compiler, address and undefined alike; at
-    /// link, nothing for MSVC, whose link finds the libraries itself;
-    /// AddressSanitizer's library and the thunk for the C runtime by name
-    /// for clang-cl, which CMake links with lld-link, and nothing for its
-    /// UndefinedBehaviorSanitizer alone, which its objects name; the
-    /// driver's flag for the drivers CMake links through, Apple's
-    /// included; nothing at all without sanitizers.
+    /// A recipe's CMake is given the root package's sanitizers. Every
+    /// compiler gets the compile flag, for address and undefined alike. At
+    /// link:
+    /// - MSVC gets nothing, because its link finds the libraries itself.
+    /// - clang-cl, which CMake links with lld-link, gets AddressSanitizer's
+    ///   library and the thunk for the C runtime by name, and nothing for
+    ///   UndefinedBehaviorSanitizer alone, whose libraries its objects name.
+    /// - The drivers CMake links through, Apple's included, get the
+    ///   driver's flag.
     ///
-    /// Mutation: drop a compiler's flags; pick the wrong thunk; give
-    /// clang-cl AddressSanitizer's libraries for undefined alone; give
-    /// Apple clang none; this test fails.
+    /// Without sanitizers, nothing is given at all.
+    ///
+    /// Mutations:
+    /// - drop a compiler's flags
+    /// - pick the wrong thunk
+    /// - give clang-cl AddressSanitizer's libraries for undefined alone
+    /// - give Apple clang none
+    ///
+    /// Each makes this test fail.
     #[test]
     fn recipes_take_the_sanitizers_as_each_compiler_links_them() {
         use crate::flags::Sanitizers;

@@ -1,8 +1,9 @@
 //! A rule's outputs copied beside the executables a build makes, for the
 //! program to read from its own directory (`docs/en/specs/build.md`,
-//! "Custom rules", `beside-executables`): which go where, settled when the
-//! build is planned, and copied once it has run, with what an earlier build
-//! copied and this one does not removed.
+//! "Custom rules", `beside-executables`). Which file goes where is decided
+//! when the build is planned. The files are copied after the build has run,
+//! and files that an earlier build copied and this one does not are
+//! removed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -43,12 +44,12 @@ fn is_cunos(relative: &str) -> bool {
 }
 
 /// What `graph`'s rule steps marked `beside-executables` copy into each
-/// directory: `targets` gives, for each directory, the packages whose rules
-/// it takes (a member's own, and its allowed dependencies'), and
-/// `gen_dir` the output directory of a package's rules. Refused before
-/// anything runs: two packages placing one path in one directory, and a
-/// path that is a file the build itself makes there (an executable, a DLL)
-/// or one cuno keeps for itself.
+/// directory. `targets` gives, for each directory, the packages whose rules
+/// copy into it (a member's own, and its allowed dependencies'), and
+/// `gen_dir` gives the output directory of a package's rules. Before
+/// anything runs, this refuses two packages placing one path in one
+/// directory, and a path that is a file the build itself makes there (an
+/// executable, a DLL) or one cuno keeps for itself.
 pub(crate) fn placements(
     graph: &Graph,
     targets: &[(PathBuf, Vec<String>)],
@@ -84,7 +85,8 @@ pub(crate) fn placements(
         .collect();
     let mut out = Vec::new();
     for (dir, packages) in by_dir(targets) {
-        // Who places each path in this directory, so a second is refused.
+        // The package that places each path in this directory, so that a
+        // second package placing it is refused.
         let mut placed: BTreeMap<&str, &str> = BTreeMap::new();
         for package in packages {
             let Some(files) = made.get(package) else {
@@ -120,8 +122,9 @@ pub(crate) fn placements(
     Ok(out)
 }
 
-/// `targets` by directory, each directory once with its packages each
-/// once: the members of a workspace share the directory of the programs.
+/// Groups `targets` by directory, each directory once and each of its
+/// packages once, as the members of a workspace share the directory of the
+/// programs.
 fn by_dir(targets: &[(PathBuf, Vec<String>)]) -> Vec<(&PathBuf, Vec<&str>)> {
     let mut out: Vec<(&PathBuf, Vec<&str>)> = Vec::new();
     for (dir, packages) in targets {
@@ -143,7 +146,7 @@ fn by_dir(targets: &[(PathBuf, Vec<String>)]) -> Vec<(&PathBuf, Vec<&str>)> {
 
 /// The entries of a list that can name a copy: a path below the directory
 /// (no `..`, no root, not empty). Anything else, a list written by hand or
-/// damaged, is passed over rather than followed out of the directory.
+/// damaged, is skipped rather than followed out of the directory.
 fn listed(list: &Path) -> Vec<String> {
     let below = |entry: &str| {
         !entry.is_empty()
@@ -161,13 +164,14 @@ fn listed(list: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Copies every placement's files into the directories of `targets`, after
-/// removing in each what an earlier build copied and none copies now: by a
-/// package placing there, one that is a target of the directory but places
-/// nothing now, or one `known` no longer knows (renamed, or a dependency
-/// dropped); a package `known` knows that this build did not target keeps
-/// its copies. Each placing package's list is written anew; a list of
-/// nothing is removed.
+/// Copies every placement's files into the directories of `targets`.
+/// First, in each directory, it removes what an earlier build copied and
+/// no package copies now. That is a copy made by a package that places
+/// files there now, by a package that targets the directory but places
+/// nothing now, or by a package that is no longer in `known` (renamed, or a
+/// dependency dropped). A package in `known` that this build did not target
+/// keeps its copies. Each placing package's list is rewritten, and an empty
+/// list is removed.
 pub(crate) fn place(
     targets: &[(PathBuf, Vec<String>)],
     placements: &[Placement],
@@ -235,8 +239,8 @@ mod tests {
         std::fs::write(path, text).unwrap();
     }
 
-    /// A list entry that leaves the directory, or names nothing, is passed
-    /// over: a list written by hand cannot make cuno remove a file outside
+    /// A list entry that leaves the directory, or names nothing, is
+    /// skipped: a list written by hand cannot make cuno remove a file outside
     /// it.
     ///
     /// Mutation: follow every entry; this test fails.
@@ -260,8 +264,8 @@ mod tests {
     /// A path moved from one package's rules to another's is copied by the
     /// second and not then removed as the first's stale copy; a file cuno
     /// did not list is left alone; a list of a package the project no
-    /// longer has is followed and removed, and one of a package not built
-    /// this time kept.
+    /// longer has is followed and removed, and the list of a package not
+    /// built this time is kept.
     ///
     /// Mutation: remove what no list names; keep an unknown package's
     /// list; drop a known package's copies not built this time; this test
@@ -272,8 +276,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("out");
         let made = dir.path().join("made.txt");
-        // Another size than the old copy's: written at once, the two may
-        // share a time.
+        // A different size from the old copy's: the two are written in
+        // quick succession and may share a time stamp.
         write(&made, "newer");
         write(&out.join("data/x.txt"), "old");
         write(&out.join(list_name("b")), "data/x.txt\n");

@@ -146,10 +146,14 @@ fn headings(file: &str) -> Option<Vec<String>> {
 /// Every citation in `src/`, `crates/` and `tests/` names a heading of the
 /// file it names.
 ///
-/// Mutation: rename a cited heading in `docs/en/specs/`, cite one that does
-/// not exist, leave a citation's closing quote out, or put its titles in
-/// parentheses after the file; this test fails, naming the file and line of
-/// each citation.
+/// Mutations:
+/// - rename a cited heading in `docs/en/specs/`
+/// - cite one that does not exist
+/// - leave a citation's closing quote out
+/// - put its titles in parentheses after the file
+///
+/// Each of these makes this test fail, naming the file and line of each
+/// citation.
 #[test]
 fn every_spec_citation_names_a_heading() {
     let mut files = Vec::new();

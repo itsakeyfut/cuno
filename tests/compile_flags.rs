@@ -274,8 +274,14 @@ fn every_standard_reaches_the_program() {
 /// program with each driver (GCC's C runtime is UCRT's DLL either way,
 /// which its headers say with `_DLL`).
 ///
-/// Mutation: drop `-fms-runtime-lib` for clang, `/MT`, `/GR-`, `-fno-rtti`,
-/// or `NDEBUG`; this test fails.
+/// Mutations: drop
+/// - `-fms-runtime-lib` for clang
+/// - `/MT`
+/// - `/GR-`
+/// - `-fno-rtti`
+/// - `NDEBUG`
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn runtime_rtti_and_assertions_reach_the_program() {
@@ -403,9 +409,15 @@ fn disabled_exceptions_and_rtti_are_refused_by_every_driver() {
 /// information (a `.pdb`, but for GCC, which keeps DWARF in the
 /// executable) and with LTO, and runs.
 ///
-/// Mutation: drop the library, `/ENTRY:mainCRTStartup`, the subsystem,
-/// `-mwindows`, `/DEBUG` or `-g` at link time, or `-fuse-ld=lld` for
-/// clang-cl with LTO; this test fails.
+/// Mutations: drop
+/// - the library
+/// - `/ENTRY:mainCRTStartup`
+/// - the subsystem
+/// - `-mwindows`
+/// - `/DEBUG` or `-g` at link time
+/// - `-fuse-ld=lld` for clang-cl with LTO
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn programs_link_and_run_with_every_setting() {
@@ -543,9 +555,13 @@ fn lib_dirs_and_link_flags_reach_the_linker() {
 /// import none of GCC's own DLLs under either runtime, so they start
 /// outside cuno.
 ///
-/// Mutation: leave the console subsystem unstated, link the dynamic C
-/// runtime for `runtime = "static"`, or leave GCC's runtime or
-/// `winpthread` dynamic; this test fails.
+/// Mutations:
+/// - leave the console subsystem unstated
+/// - link the dynamic C runtime for `runtime = "static"`
+/// - leave GCC's runtime dynamic
+/// - leave `winpthread` dynamic
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {

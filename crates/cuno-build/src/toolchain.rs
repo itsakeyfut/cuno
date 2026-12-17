@@ -41,8 +41,8 @@ fn boxed(e: impl CunoError + 'static) -> Box<dyn CunoError> {
 /// The compiler choices `member` builds with in `settings`: the user's,
 /// with the member's own `[toolchain]` in the project's place and the
 /// project's `.cuno/config.toml` choice kept. At a workspace's root no
-/// package is the project, so each member is asked as if it were
-/// (`docs/en/specs/manifest.md`, "What is shared"). Held by the workspace
+/// package is the project, so each member is treated as if it were
+/// (`docs/en/specs/manifest.md`, "What is shared"). Guarded by the workspace
 /// test `a_member_s_own_compiler_is_used_from_the_root`.
 pub fn member_choices(settings: &Settings, member: &ResolvedPackage) -> Choices {
     let mut choices = settings.compiler.clone();
@@ -53,8 +53,8 @@ pub fn member_choices(settings: &Settings, member: &ResolvedPackage) -> Choices 
     choices
 }
 
-/// The first member and, after it in order, the first whose compiler
-/// differs from its, by kind or by executable: each as its name and
+/// The first member and, after it in order, the first member whose
+/// compiler differs from the first's, by kind or by executable: each as its name and
 /// `<kind> <version>`, as `CommandError::DifferentCompilers` shows them.
 /// A workspace uses one compiler (`docs/en/specs/manifest.md`, "What is
 /// shared"). `None` when they all agree.
@@ -71,7 +71,7 @@ pub fn differing_compilers(selections: &[(String, Selected)]) -> Option<[(String
 
 /// Detects Visual Studio and the LLVM tools, and GCC when `gcc` is set,
 /// the copies `[toolchain.paths]` names first; none are named when the
-/// settings could not be read. GCC is asked for, not always searched,
+/// settings could not be read. GCC is searched for only on request,
 /// because finding it runs each copy (`docs/en/specs/toolchain.md`, "MinGW
 /// (GCC)"): a command passes `true` only when GCC is wanted, or when it
 /// shows every compiler.
@@ -88,7 +88,7 @@ pub fn detect(
         detected.gcc = Some(match host {
             // GCC is not available on macOS, where `/usr/bin/gcc` is Apple
             // Clang's shim, which opens an install dialog on a machine
-            // without Xcode's tools: none is run, and selection says why
+            // without Xcode's tools: none is run, and selection reports why
             // (`docs/en/specs/toolchain.md`, "macOS").
             HostOs::Macos => Ok(Vec::new()),
             HostOs::Windows | HostOs::Linux | HostOs::Other(_) => {
@@ -150,10 +150,11 @@ fn cxx_compilers(package: &ResolvedPackage, ready_for: ReadyFor) -> Vec<&Resolve
 }
 
 /// The probe's compiles: one with each set of C++ settings the build
-/// compiles with against the standard library, so each answers what that
-/// compile would, `_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` and the
+/// compiles with against the standard library, so each gives the result
+/// that compile would, `_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` and the
 /// flags included; none for a package that compiles no C++ (`toolchain.md`,
-/// "Minimum compiler versions"). Outside a project, the defaults'. The
+/// "Minimum compiler versions"). Outside a project, the defaults' settings
+/// are used. The
 /// probe compiles C++, so the flags are a C++ input's, never the test
 /// build's. `cwd` is where it runs only outside a project; in one, it runs
 /// in the root, as the build does.
@@ -201,7 +202,7 @@ pub fn probe_compiles(
 
 /// What `cuno doctor`'s clang-tidy check analyses: the probe as
 /// compile_commands.json would hold it, the settings `cuno lint` runs
-/// clang-tidy with (`editor_settings`), and what clang-tidy is told of
+/// clang-tidy with (`editor_settings`), and what clang-tidy is told about
 /// the compiler (`toolchain.md`, "Minimum compiler versions").
 pub struct TidyCompile {
     /// The resolved Windows environment.
@@ -215,15 +216,16 @@ pub struct TidyCompile {
 }
 
 impl TidyCompile {
-    /// What clang-tidy is told of the compiler, as compile_commands.json
-    /// tells it.
+    /// What clang-tidy is told about the compiler, as compile_commands.json
+    /// gives it.
     pub fn context(&self) -> ToolContext<'_> {
         ToolContext::of(&self.selected, &self.include, self.settings.target)
     }
 }
 
 /// The clang-tidy check's compile, or `None` for a C package, whose own
-/// code, all lint analyses, compiles against no C++ standard library, even
+/// code, which is all that lint analyses, compiles against no C++ standard
+/// library, even
 /// when a dependency's does (unlike [`probe_compiles`]); with
 /// compile_commands.json's settings and the `INCLUDE` and cl version it
 /// writes.
@@ -236,9 +238,9 @@ pub fn tidy_compile(
     bundled: &Path,
 ) -> Option<TidyCompile> {
     let project = package.map(|p| (p.root(), &p.manifest));
-    // The check asks the MSVC standard library, which GCC does not use.
+    // The check is about the MSVC standard library, which GCC does not use.
     // Lint analyses the package's own code alone (`dev-tools.md`, "Target
-    // files"), so a C package is passed over even with a C++ dependency,
+    // files"), so a C package is skipped even with a C++ dependency,
     // unlike the probe.
     if project.is_some_and(|(_, manifest)| manifest.package.lang == Lang::C)
         || !selected.kind.uses_msvc_stl(target)
@@ -255,7 +257,7 @@ pub fn tidy_compile(
 }
 
 /// Whether `chosen`, the clang-tidy selection picked, can analyse this
-/// package: its standard library check on `tidy`'s compile, in a scratch
+/// package: runs the standard library check on `tidy`'s compile, in a scratch
 /// directory under `temp` named for `command` (`doctor`, `lint`).
 /// `cuno doctor` reports the error and `cuno lint` stops on it
 /// (`docs/en/specs/toolchain.md`, "Minimum compiler versions").
@@ -284,9 +286,10 @@ pub fn tidy_ready(
 
 /// Runs the standard library probe of `selected`, in a scratch directory
 /// under `temp`, the temporary directory, whose name carries `command`
-/// (`build`, `doctor`). Ok, with nothing made, for a compiler it does not
-/// apply to (`cuno_toolchain::probe::applies` decides), so a caller need not
-/// ask first; doctor still does, to print `Accepted` only for one it checked.
+/// (`build`, `doctor`). Returns Ok, making nothing, for a compiler it does
+/// not apply to (`cuno_toolchain::probe::applies` decides), so a caller need
+/// not check first; doctor still checks, to print `Accepted` only for a
+/// compiler it probed.
 pub fn probe(
     selected: &Selected,
     compile: &ProbeCompile,
@@ -295,7 +298,7 @@ pub fn probe(
     command: &str,
     runner: &dyn Runner,
 ) -> Result<(), Box<dyn CunoError>> {
-    // Asked before the scratch directory is made: MSVC is not checked, so
+    // Checked before the scratch directory is made: MSVC is not checked, so
     // an unusable `TEMP` must not stop its build.
     if !stl::applies(selected, compile.settings.target) {
         return Ok(());
@@ -343,7 +346,7 @@ pub enum ReadyFor {
 }
 
 impl ReadyFor {
-    /// The command, as scratch directories are named.
+    /// The command's name, as used in scratch directory names.
     fn command(self) -> &'static str {
         match self {
             ReadyFor::Build => "build",
@@ -354,8 +357,8 @@ impl ReadyFor {
     }
 
     /// Whether every compiler is searched for, not only the one wanted
-    /// (`docs/en/specs/toolchain.md`, "MinGW (GCC)": GCC is run to be
-    /// found, so a build searches for it only when it is wanted).
+    /// (`docs/en/specs/toolchain.md`, "MinGW (GCC)": finding GCC runs it,
+    /// so a build searches for it only when it is wanted).
     fn looks_for_every_compiler(self) -> bool {
         match self {
             ReadyFor::Build | ReadyFor::Check | ReadyFor::Lint => false,
@@ -374,9 +377,9 @@ impl ReadyFor {
     }
 
     /// The dependencies of `package` the command compiles, direct or not,
-    /// in build order: every one for a build, and for doctor, which answers
-    /// for one; for a check and lint, which compile no dependency, only
-    /// those from the recipe index, which they build all the same
+    /// in build order: every one for a build, and for doctor, which checks
+    /// on a build's behalf; for a check and lint, which compile no
+    /// dependency, only those from the recipe index, which they build anyway
     /// (`toolchain.md`, "Minimum compiler versions"; `dependencies.md`,
     /// "Building"). Every check of a package a command compiles takes its
     /// packages from here.
@@ -391,7 +394,7 @@ impl ReadyFor {
     }
 }
 
-/// What [`steps`] tells as it goes: the build commands stop at the first
+/// What [`steps`] reports as it goes: the build commands stop at the first
 /// problem, `cuno doctor` prints each and goes on.
 pub trait Steps {
     /// What a step found: `Selected` (and the executable, with an empty
@@ -403,8 +406,8 @@ pub trait Steps {
     fn ignored(&mut self, name: &str);
     /// A step failed. `Break` ends [`steps`] with the error; `Continue`
     /// goes on with the steps that do not need the one that failed. [`ready`]
-    /// relies on its sink always answering `Break`: it has no `Ready` to
-    /// return after a problem it went on past.
+    /// relies on its sink always returning `Break`: it has no `Ready` to
+    /// return after continuing past a problem.
     fn problem(&mut self, error: Box<dyn CunoError>) -> ControlFlow<Box<dyn CunoError>>;
 }
 
@@ -438,7 +441,7 @@ pub struct Surveyed {
     /// msvc` as unusable.
     pub vs_reported: bool,
     /// The compiler, when it was selected and its environment prepared.
-    /// A problem the sink went on past in another step (the standard, the
+    /// A problem the sink continued past in another step (the standard, the
     /// probe) leaves it `Some`; one in selection or preparing leaves it
     /// `None`, and is always reported to the sink first.
     pub ready: Option<Ready>,
@@ -462,10 +465,10 @@ fn report(sink: &mut dyn Steps, error: Box<dyn CunoError>) -> Result<(), Box<dyn
 /// about what a compiler needs. `settings` is `None` when the
 /// configuration could not be read, and `choices` is then what does not
 /// come from a file. The probe runs in `cwd` outside a project, and its
-/// scratch directory is made under `temp`. `Err` only when the sink
-/// answered `Break`; with `Continue`, every problem has gone to the sink
+/// scratch directory is made under `temp`. Returns `Err` only when the sink
+/// returned `Break`; with `Continue`, every problem has gone to the sink
 /// and the result is `Ok`.
-// Each argument answers its own question; a struct would only rename them.
+// Each argument is a separate input; bundling them in a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub fn steps(
     ready_for: ReadyFor,
@@ -483,9 +486,10 @@ pub fn steps(
     sink: &mut dyn Steps,
 ) -> Result<Surveyed, Box<dyn CunoError>> {
     let project = package.map(|p| (p.root(), &p.manifest));
-    // The compiler asked for decides what it needs: one with no MSVC
+    // The requested compiler decides what it needs: one with no MSVC
     // toolset builds without Visual Studio, and GCC is searched only when
-    // it is wanted. A name cuno does not know is selection's error, below.
+    // it is wanted. A name cuno does not know is reported by selection,
+    // below.
     let wanted = choices.kind(host).ok().map(|(kind, _)| kind);
     let detected = detect(
         settings,
@@ -521,17 +525,17 @@ pub fn steps(
         Err(error) => {
             let vs_reported = matches!(error, ToolchainError::VisualStudioNotAt { .. });
             let vs_error = vs_reported || matches!(error, ToolchainError::NoVisualStudio);
-            // Already reported: no Visual Studio is what detection's
-            // failure means, and detection reported it, since selection
-            // asks for Visual Studio only for a compiler that uses a
-            // toolset, the case detection reports it for.
+            // Already reported: detection fails only when there is no
+            // Visual Studio, and it reported that. Selection requires
+            // Visual Studio only for a compiler that uses a toolset, which
+            // is the case detection reports the failure for.
             if !(surveyed.detected.installs.is_err()
                 && matches!(error, ToolchainError::NoVisualStudio))
             {
                 report(sink, boxed(error))?;
             }
             // Selection stops at Visual Studio before it looks at the copy
-            // of the compiler asked for, which has no `Info` line: a
+            // of the requested compiler, which has no `Info` line: a
             // configured one that cannot be used is reported here, or
             // nowhere.
             if vs_error
@@ -604,7 +608,7 @@ pub fn steps(
     // The probe compiles with the build's include path, so its command line
     // is the build's. The headers are written there only later, by the
     // build, and need not exist yet: the probe includes none of them, and a
-    // missing include directory is no error to any compiler. Without a cuno
+    // missing include directory is not an error for any compiler. Without a cuno
     // home there is no such path, and no probe.
     if let Some(bundled) = bundled_include(settings, env, host)
         && stl::applies(&selected, target)
@@ -632,8 +636,8 @@ pub fn steps(
         }
     }
     // A compiler with no check still writes in the temporary directory (cl
-    // stops with D8050 when it cannot), so the build asks whether it can
-    // before compiling, and says how to fix it in cuno's words, not the
+    // stops with D8050 when it cannot), so the build checks that it can
+    // before compiling, and reports how to fix it in cuno's words, not the
     // compiler's (`architecture.md`, "What goes in `cuno-core`").
     if ready_for.runs_the_compiler()
         && !stl::applies(&selected, target)
@@ -724,10 +728,10 @@ impl CunoError for InDependency {
     }
 }
 
-/// What `selected` refuses of the standards of `package`'s dependencies,
-/// direct or not, each named: their sources compile with their own
-/// standards, which the compiler has to take as the root's. A header-only
-/// dependency is passed over, since nothing compiles at its standard
+/// The standards of `package`'s dependencies, direct or not, that
+/// `selected` refuses, each named: their sources compile with their own
+/// standards, which the compiler has to accept as it does the root's. A
+/// header-only dependency is skipped, since nothing compiles at its standard
 /// (`toolchain.md`, "Language standards").
 fn dependency_standards(
     package: Option<&ResolvedPackage>,
@@ -738,7 +742,7 @@ fn dependency_standards(
         (dependency.manifest.lib.as_ref()).is_none_or(|lib| lib.kind != LibKind::HeaderOnly)
     };
     // What a build compiles, whatever the command: a standard no build can
-    // use is said by the command run first, a check's or a lint's too
+    // use is reported by whichever command runs first, a check or a lint too
     // (`toolchain.md`, "Language standards").
     package
         .map_or_else(Vec::new, |p| ReadyFor::Build.compiled_dependencies(p))
@@ -778,7 +782,7 @@ fn in_dependency(
 /// first problem, which is returned for the caller to report. Each
 /// variable left out of the environment is warned about as the build
 /// prepares it.
-// Each argument answers its own question; a struct would only rename them.
+// Each argument is a separate input; bundling them in a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub fn ready(
     ready_for: ReadyFor,
@@ -829,7 +833,7 @@ pub fn in_scratch(
     check(scratch.path()).map_err(boxed)
 }
 
-/// What `selected` refuses of the standards `package` requires
+/// The standards `package` requires that `selected` refuses
 /// (`docs/en/specs/toolchain.md`, "Language standards"): its language's,
 /// and the other language's when written, since a source of each is
 /// compiled with its own key.
@@ -885,8 +889,8 @@ impl<'a> Toolchain<'a> {
 mod tests {
     use super::*;
 
-    /// An empty file standing in for `gcc` on `PATH`: off Windows made
-    /// executable, since a file that cannot run is not found there
+    /// An empty file standing in for `gcc` on `PATH`, made executable off
+    /// Windows, since a file that cannot run is not found there
     /// (`docs/en/specs/toolchain.md`, "Detection").
     fn gcc_stand_in(path: &Path) {
         std::fs::write(path, "").unwrap();
@@ -916,7 +920,7 @@ mod tests {
         }
     }
 
-    /// Members agree only on one compiler, by kind and executable: two of
+    /// Members agree only when they use one compiler, by kind and executable: two of
     /// one kind at different paths differ, and the first member and the
     /// first that differs are named with `<kind> <version>`
     /// (`docs/en/specs/manifest.md`, "What is shared").
@@ -962,7 +966,7 @@ mod tests {
 
     /// A cl older than C23 refuses the C standard a C++ package writes,
     /// naming its key, as well as its own language's; a C package's
-    /// unwritten C++ default is not asked for.
+    /// unwritten C++ default is not checked.
     ///
     /// Mutation: check only the package's language, or the other language's
     /// default too; this test fails.
@@ -1101,13 +1105,13 @@ mod tests {
         let stl = probes(Some(&with_cxx));
         assert_eq!(stl.len(), 1);
         assert_eq!(stl[0].cwd, root);
-        // Named for the dependency, which a failure says.
+        // Named for the dependency, which a failure reports.
         assert_eq!(
             stl[0].dependency,
             Some(("dep".to_owned(), Path::new("C:/dep").join("Cuno.toml")))
         );
         assert_eq!(probes(Some(&cxx_package))[0].dependency, None);
-        // A check builds no dependency: nothing to ask of it.
+        // A check builds no dependency: nothing to check for it.
         let checked = probe_compiles(
             &selected,
             &prepared,
@@ -1258,7 +1262,7 @@ mod tests {
     }
 
     /// A directory a killed run left under the name this one would take, its
-    /// process id reused, is passed over and left alone; the check still
+    /// process id reused, is skipped and left alone; the check still
     /// runs.
     ///
     /// Mutation: fail on a name already taken, or take it over; this test
@@ -1315,13 +1319,13 @@ mod tests {
         assert!(!missing.exists());
     }
 
-    /// For a Linux target nothing asks the MSVC standard library, even of a
+    /// For a Linux target nothing checks the MSVC standard library, even for a
     /// Clang given a toolset: lint's clang-tidy check has no compile, and
     /// the probe of a Linux compile runs nothing, not even its scratch
     /// directory under a temporary directory that does not exist.
     ///
-    /// Mutation: in `tidy_compile`, ask `uses_msvc_stl` of a Windows
-    /// target, or in `probe`, ask `stl::applies` of one; this test fails.
+    /// Mutation: in `tidy_compile`, call `uses_msvc_stl` with a Windows
+    /// target, or in `probe`, call `stl::applies` with one; this test fails.
     #[test]
     fn a_linux_compile_asks_nothing_of_the_msvc_standard_library() {
         let linux = Target::native(HostOs::Linux).unwrap();
@@ -1357,9 +1361,9 @@ mod tests {
     }
 
     /// Stands in for a GCC 10.2 building for Linux, too old for
-    /// `cxx-std = "c++23"`, and records whether it was asked where its
-    /// headers are, which only preparing its environment asks; it cannot
-    /// answer that.
+    /// `cxx-std = "c++23"`, and records whether it was queried for its
+    /// header directories, which only preparing its environment does; it
+    /// cannot report them.
     struct Gcc10 {
         asked_headers: std::cell::Cell<bool>,
     }
@@ -1421,13 +1425,13 @@ mod tests {
         }
     }
 
-    /// After a problem the sink goes on from (a standard GCC 10 cannot
+    /// After a problem the sink continues past (a standard GCC 10 cannot
     /// build), the steps that do not need the failed one still run, so
     /// doctor also sees the environment fail; a sink that stops (the
     /// build's) ends at the first problem and runs nothing after it.
     ///
     /// Mutation: return after the standard's problem whatever the sink
-    /// answers, or go on after a `Break`; this test fails.
+    /// returns, or go on after a `Break`; this test fails.
     #[test]
     fn the_steps_go_on_only_when_the_sink_does() {
         let dir = tempfile::tempdir().unwrap();
@@ -1482,7 +1486,7 @@ mod tests {
         }
     }
 
-    /// Answers as a Visual Studio with its bundled Clang would, and counts
+    /// Responds as a Visual Studio with its bundled Clang would, and counts
     /// what runs that Clang other than for its version: the standard
     /// library probe.
     struct BundledClang {
@@ -1526,13 +1530,13 @@ mod tests {
     }
 
     /// Making a Clang with a toolset ready to build for Linux runs no
-    /// standard library probe, cuno's home given, and does not say the MSVC
-    /// standard library accepted it; it asks instead, as for any compiler
-    /// with no probe, whether the temporary directory can be written, and
-    /// reports one that cannot. The build's target decides, not the
+    /// standard library probe, even with cuno's home given, and does not
+    /// report that the MSVC standard library accepted it. Instead, as for
+    /// any compiler with no probe, it checks whether the temporary
+    /// directory can be written, and reports one that cannot. The build's target decides, not the
     /// host's.
     ///
-    /// Mutation: in `steps`, ask `stl::applies` of a Windows target before
+    /// Mutation: in `steps`, call `stl::applies` with a Windows target before
     /// the probe, or before the temporary directory's check; this test
     /// fails.
     #[test]
@@ -1620,9 +1624,13 @@ mod tests {
     /// C++ dependency's, direct or not, one with no `[lib]` included; not a
     /// C package's, a C dependency's or a header-only one's.
     ///
-    /// Mutation: check the package's own language alone, count a
-    /// header-only dependency, leave out one with no `[lib]`, or only direct
-    /// ones; this test fails.
+    /// Mutations:
+    /// - check the package's own language alone
+    /// - count a header-only dependency
+    /// - leave out one with no `[lib]`
+    /// - check only direct ones
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_standard_library_is_checked_for_each_cxx_compile() {
         let dir = tempfile::tempdir().unwrap();
@@ -1663,11 +1671,15 @@ mod tests {
     /// Every dependency's standards are checked, direct or not, each refusal
     /// named, a dependency with two refused standards giving two; an old cl
     /// refuses them as it refuses the root's; a header-only dependency is
-    /// passed over, since nothing compiles at its standard.
+    /// skipped, since nothing compiles at its standard.
     ///
-    /// Mutation: check only the first dependency, or only direct ones; stop
-    /// at a dependency's first refusal; check a header-only dependency; or
-    /// check on some compilers only; this test fails.
+    /// Mutations:
+    /// - check only the first dependency, or only direct ones
+    /// - stop at a dependency's first refusal
+    /// - check a header-only dependency
+    /// - check on some compilers only
+    ///
+    /// Each makes this test fail.
     #[test]
     fn every_compiled_dependency_s_standards_are_checked() {
         let cl = Selected {
@@ -1793,8 +1805,8 @@ mod tests {
         );
     }
 
-    /// What each command makes ready decides whether every GCC is run to be
-    /// found, and whether the temporary directory is checked for the
+    /// What each command makes ready decides whether every GCC is run during
+    /// detection, and whether the temporary directory is checked for the
     /// compiler: only doctor looks for every compiler, only a build runs
     /// the compiler afterwards.
     ///
@@ -1822,14 +1834,18 @@ mod tests {
         );
     }
 
-    /// A check and lint build the recipes a package uses, so they ask the
-    /// standard library about the compiled ones as a build does, in build
-    /// order, and about no other dependency and no headers-only recipe
+    /// A check and lint build the recipes a package uses, so they check the
+    /// standard library with the compiled ones as a build does, in build
+    /// order, and with no other dependency and no headers-only recipe
     /// (`toolchain.md`, "Minimum compiler versions").
     ///
-    /// Mutation: let a check or lint ask about no dependency, about every
-    /// one, about a headers-only recipe, or in another order; this test
-    /// fails.
+    /// Mutations: let a check or lint check
+    /// - no dependency
+    /// - every dependency
+    /// - a headers-only recipe
+    /// - in another order
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_check_asks_about_the_recipes_it_builds() {
         let (selected, prepared) = (selected(), prepared());
@@ -1898,7 +1914,7 @@ mod tests {
     }
 
     /// A check is made ready for a check; every goal that links, for a
-    /// build. Every goal is asked, so a new one is too.
+    /// build. Every goal is listed, so a new one has to be too.
     ///
     /// Mutation: make a `cuno run` or `cuno test` ready for a check, or a
     /// check for a build; this test fails.
@@ -1924,9 +1940,9 @@ mod tests {
 
     /// A build and doctor compile every dependency; a check and lint only
     /// those from the recipe index, which they build. Every command is
-    /// asked, so a new one is too.
+    /// listed, so a new one has to be too.
     ///
-    /// Mutation: answer every dependency for a check or lint, none of them,
+    /// Mutation: return every dependency for a check or lint, none of them,
     /// or only the direct ones for a build; this test fails.
     #[test]
     fn which_dependencies_each_command_compiles() {
@@ -1953,7 +1969,7 @@ mod tests {
             cmake: PathBuf::from("cmake"),
             ninja: PathBuf::from("ninja"),
         }));
-        // `sdl` only through `lib`, so a command that asked only the direct
+        // `sdl` only through `lib`, so a command that took only the direct
         // dependencies would miss it.
         lib.dependencies.push(std::sync::Arc::new(sdl));
         app.dependencies.push(std::sync::Arc::new(lib));

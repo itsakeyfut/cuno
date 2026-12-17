@@ -1,7 +1,8 @@
 //! What differs between test frameworks for the runner: how a test
-//! executable is asked for its tests and to run one, and how what it wrote
-//! is read (`docs/en/specs/testing.md`, "Policy: A + B"). Every answer is a
-//! match with no catch-all, so a framework added is one that answers each.
+//! executable is asked for its tests and to run one, and how its output is
+//! read (`docs/en/specs/testing.md`, "Policy: A + B"). Every such method is
+//! a match with no catch-all, so adding a framework requires handling each
+//! one.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -23,7 +24,7 @@ pub enum Framework {
     Doctest,
 }
 
-/// How to start a test executable for one question: its arguments, and the
+/// How to start a test executable for one request: its arguments, and the
 /// variables added to its environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -34,7 +35,7 @@ pub struct Invocation {
 }
 
 impl Framework {
-    /// How to ask for the tests, the list written to `file`.
+    /// How to ask for the list of tests, written to `file`.
     pub fn listing(self, file: &Path) -> Invocation {
         match self {
             // `testing.md`, "Contract between cuno and test executables".
@@ -71,8 +72,9 @@ impl Framework {
                 args: vec![OsString::from("--exact"), OsString::from(name)],
                 vars: vec![("CUNO_TEST_RESULT", file.as_os_str().to_owned())],
             },
-            // A test's name is `Suite.Test`, of identifiers, with `/` in a
-            // parameterized one: none of the filter's `*`, `?`, `:` or `-`.
+            // A test's name is `Suite.Test`, made of identifiers, with `/`
+            // in a parameterized one: it contains none of the filter's `*`,
+            // `?`, `:` or `-`.
             Framework::GoogleTest => Invocation {
                 args: vec![
                     OsString::from(format!("--gtest_filter={name}")),
@@ -95,9 +97,10 @@ impl Framework {
         }
     }
 
-    /// How to run `names` in turn in one process, their results written to
-    /// `file` (`testing.md`, "Execution model: running tests together").
-    /// Each is one [`Framework::can_run_together`] took.
+    /// How to run `names` one after another in one process, their results
+    /// written to `file` (`testing.md`, "Execution model: running tests
+    /// together"). Each name is one that [`Framework::can_run_together`]
+    /// accepted.
     pub fn running_together(self, names: &[&str], file: &Path) -> Invocation {
         match self {
             Framework::Cuno => Invocation {
@@ -142,9 +145,10 @@ impl Framework {
         }
     }
 
-    /// Whether test `name` can run with others, its name in a list of
-    /// several meaning it alone: not where a character in it is the
-    /// framework's separator or a wildcard it gives no escape.
+    /// Whether test `name` can run with others, so that its name in a list
+    /// of several selects only that test. It cannot when a character in it
+    /// is the framework's separator or a wildcard the framework cannot
+    /// escape.
     pub fn can_run_together(self, name: &str) -> bool {
         match self {
             Framework::Cuno | Framework::Catch2 => true,
@@ -217,15 +221,15 @@ impl Framework {
         }
     }
 
-    /// What test `name` reported, from the text of its file, `None` when it
+    /// What test `name` reported, from the text of its file; `None` when it
     /// wrote none. A file that does not name the test is an error: a filter
-    /// that matched nothing ran nothing, and is no pass.
+    /// that matched nothing ran nothing, which is not a pass.
     pub fn parse_report(self, name: &str, text: Option<&str>) -> Result<Report, BadRecord> {
         self.parse_report_of(name, text, false)
     }
 
     /// [`Framework::parse_report`] for test `name` among several that ran
-    /// together (`together`), the others in the file too.
+    /// together (`together`), so the file also holds the others.
     pub fn parse_report_of(
         self,
         name: &str,
@@ -240,7 +244,8 @@ impl Framework {
         else {
             return match self {
                 Framework::Cuno => record::report(text),
-                // No file: it ended before writing one, a crash.
+                // No file: the test ended before writing one, which is a
+                // crash.
                 Framework::GoogleTest | Framework::Catch2 | Framework::Doctest => {
                     record::report(None)
                 }
@@ -269,8 +274,8 @@ impl Framework {
                 let failures = (array(test, "failures").iter())
                     .map(|f| gtest_failure(string(f, "failure")))
                     .collect();
-                // A disabled test (`DISABLED_`) is listed and asked for, and
-                // runs nothing: it is no pass.
+                // A disabled test (`DISABLED_`) is listed and requested,
+                // and runs nothing, so it is not a pass.
                 let ending = match (string(test, "status"), string(test, "result")) {
                     ("NOTRUN", _) => Ending::Skipped(String::from("disabled")),
                     (_, "SKIPPED") => Ending::Skipped(String::new()),
@@ -285,8 +290,8 @@ impl Framework {
             }
             Framework::Catch2 => {
                 let run = json.get("test-run").unwrap_or(&Value::Null);
-                // One test is asked for: a run of others besides would blame
-                // it for what they did.
+                // Only one test was requested: if others ran too, this test
+                // would be blamed for their results.
                 if !together && array(run, "test-cases").len() > 1 {
                     return Err(BadRecord(format!(
                         "Catch2 ran more tests than `{name}` when asked for it alone"
@@ -298,8 +303,9 @@ impl Framework {
                             .is_some_and(|info| string(info, "name") == name)
                     })
                     .ok_or_else(not_run)?;
-                // A failed assertion Catch2 counts as expected (`[!shouldfail]`,
-                // `[!mayfail]`) fails nothing: the run's own count says.
+                // A failed assertion that Catch2 counts as expected
+                // (`[!shouldfail]`, `[!mayfail]`) is not a failure; the
+                // run's own count decides.
                 let failed = (run.pointer("/totals/test-cases/failed"))
                     .and_then(Value::as_u64)
                     .is_some_and(|n| n > 0);
@@ -353,13 +359,13 @@ fn catch2_reporter(file: &Path) -> OsString {
     arg
 }
 
-/// A Catch2 test spec matching the test named `name` alone: the characters
-/// a spec gives a meaning (a list, a tag, a wildcard, a negation, a quote)
-/// escaped.
+/// A Catch2 test spec that matches only the test named `name`: the
+/// characters a spec gives a meaning (a list, a tag, a wildcard, a
+/// negation, a quote) are escaped.
 fn catch2_spec(name: &str) -> String {
     let mut spec = String::with_capacity(name.len() + 1);
-    // A spec starting `exclude:` excludes what follows, escaped or quoted;
-    // a leading wildcard takes the name as written.
+    // A spec starting with `exclude:` excludes what follows, escaped or
+    // quoted; a leading wildcard makes the name match as written.
     if name.starts_with("exclude:") {
         spec.push('*');
     }
@@ -372,8 +378,8 @@ fn catch2_spec(name: &str) -> String {
     spec
 }
 
-/// doctest's arguments for `question`, matched with case as cuno's own
-/// names are, the XML written to `file`.
+/// doctest's arguments for `question`, matched case-sensitively as cuno's
+/// own names are, with the XML written to `file`.
 fn doctest_args(question: &str, file: &Path) -> Vec<OsString> {
     let mut out = OsString::from("--out=");
     out.push(file);
@@ -385,9 +391,9 @@ fn doctest_args(question: &str, file: &Path) -> Vec<OsString> {
     ]
 }
 
-/// A doctest filter for the test named `name`: its list separator and
-/// escape escaped. `*` and `?` stay wildcards, which doctest gives no
-/// escape; a name they make match another runs both, and
+/// A doctest filter for the test named `name`, with its list separator and
+/// escape character escaped. `*` and `?` stay wildcards, since doctest
+/// cannot escape them; a name they make match another test runs both, and
 /// [`doctest_report`] refuses that.
 fn doctest_filter(name: &str) -> String {
     let mut filter = String::with_capacity(name.len());
@@ -401,9 +407,9 @@ fn doctest_filter(name: &str) -> String {
 }
 
 /// What test `name` reported in doctest's XML `text`. Every test is in it,
-/// those not asked for marked skipped; doctest's own verdict for the test
-/// (`test_case_success`) decides, so a failure it expected
-/// (`should_fail`, `may_fail`, `expected_failures`) fails nothing.
+/// and those not requested are marked skipped. doctest's own verdict for
+/// the test (`test_case_success`) decides, so a failure it expected
+/// (`should_fail`, `may_fail`, `expected_failures`) is not a failure.
 fn doctest_report(
     name: &str,
     text: &str,
@@ -471,7 +477,7 @@ fn doctest_report(
             } else if node.has_tag_name("Message")
                 && node.attribute("type").is_some_and(|t| t.ends_with("ERROR"))
             {
-                // `FAIL` and `FAIL_CHECK`, with what they say.
+                // `FAIL` and `FAIL_CHECK`, with their messages.
                 let (file, line) = place(node);
                 failures.push(Failure {
                     file,
@@ -481,8 +487,9 @@ fn doctest_report(
             } else if node.has_tag_name("Exception")
                 && !node.parent().is_some_and(|n| n.has_tag_name("Expression"))
             {
-                // doctest catches a crash as it does an exception, and says
-                // which it was. One inside a check is that check's.
+                // doctest catches a crash as it does an exception, and
+                // reports which it was. One inside a check belongs to that
+                // check.
                 let what = match node.attribute("crash") {
                     Some("true") => "crashed",
                     _ => "an exception was thrown",
@@ -495,11 +502,11 @@ fn doctest_report(
                 });
             }
         }
-        // Failed with nothing to point at: the test case is the place.
+        // Failed with no check to point at: the test case is the location.
         if failures.is_empty() {
             let (file, line) = place(case);
-            // What doctest failed it for without a check: its time limit,
-            // or a test that should fail passing.
+            // Why doctest failed it without a check: its time limit, or a
+            // test that should fail passing.
             let message = match (case.attribute("timeout"), case.attribute("should_fail")) {
                 (Some(limit), _) => format!("the test ran past its time limit of {limit} s"),
                 (None, Some("true")) => String::from("the test passed, though it should fail"),
@@ -625,13 +632,17 @@ mod tests {
     }
 
     /// GoogleTest's list names each test `Suite.Test` with its file and
-    /// line; its result for one test gives the failure's place and message,
-    /// a skip, and is an error when the filter ran nothing (as GoogleTest
-    /// 1.18 writes them).
+    /// line. Its result for one test gives the failure's place and message,
+    /// or a skip, and is an error when the filter ran nothing (as
+    /// GoogleTest 1.18 writes them).
     ///
-    /// Mutation: name a test without its suite, drop a failure's line,
-    /// read a skip as done, or take an empty result for a pass; this test
-    /// fails.
+    /// Mutations:
+    /// - name a test without its suite
+    /// - drop a failure's line
+    /// - read a skip as done
+    /// - treat an empty result as a pass
+    ///
+    /// Each makes this test fail.
     #[test]
     fn googletest_s_list_and_result_are_read() {
         let list = r#"{"testsuites":[{"name":"Math","testsuite":[
@@ -664,23 +675,15 @@ mod tests {
         );
     }
 
-    /// Catch2's list gives each test's place at high verbosity; its result
-    /// gives each failed assertion's place, a skip, and is an error when it
-    /// does not name the test; a run of one skipped test ends with 4, which
-    /// is clean (as Catch2 3.16 writes them).
-    ///
-    /// Mutation: drop the place, miss an assertion in a section, read a skip
-    /// as done, take an unnamed result for a pass, or take 4 for a failure;
-    /// this test fails.
     /// Several tests run together: each framework is given them in one
-    /// question, a name its filter cannot hold left to run alone, and a
-    /// result naming them all is read test by test (`testing.md`,
+    /// request, a name its filter cannot express is left to run alone, and
+    /// a result naming them all is read test by test (`testing.md`,
     /// "Execution model: running tests together").
     ///
-    /// Mutation: join the names otherwise; let a GoogleTest name with `:`
-    /// or a doctest name with `*` run with others; keep refusing a Catch2 or
-    /// doctest result of several tests when they ran together; this test
-    /// fails.
+    /// Mutation: join the names differently; let a GoogleTest name with `:`
+    /// or a doctest name with `*` run with others; or keep refusing a
+    /// Catch2 or doctest result of several tests when they ran together;
+    /// this test fails.
     #[test]
     fn several_tests_run_together_in_each_framework() {
         let file = Path::new("r");
@@ -741,6 +744,19 @@ mod tests {
         assert!(Framework::Doctest.parse_report("a", Some(doctest)).is_err());
     }
 
+    /// Catch2's list gives each test's place at high verbosity. Its result
+    /// gives each failed assertion's place, or a skip, and is an error when
+    /// it does not name the test. A run of one skipped test ends with 4,
+    /// which is clean (as Catch2 3.16 writes them).
+    ///
+    /// Mutations:
+    /// - drop the place
+    /// - miss an assertion in a section
+    /// - read a skip as done
+    /// - treat an unnamed result as a pass
+    /// - treat 4 as a failure
+    ///
+    /// Each makes this test fail.
     #[test]
     fn catch2_s_list_and_result_are_read() {
         let list = r#"{"listings":{"tests":[{"name":"adds","source-location":
@@ -774,19 +790,26 @@ mod tests {
         );
     }
 
-    /// doctest is listed and run through its XML reporter, with case: its
-    /// list gives each test's place; a run's result names every test, those
-    /// not asked for skipped, nested in test suites; its own verdict
-    /// decides, so a failure it expected fails nothing and a `WARN` is no
-    /// failure; a failed check, an exception and a crash each give the
-    /// place and what happened; a run of more than the test asked for, or
-    /// none of it, is an error (as doctest 2.5.3 writes them).
+    /// doctest is listed and run through its XML reporter,
+    /// case-sensitively. Its list gives each test's place. A run's result
+    /// names every test, with those not requested marked skipped, nested in
+    /// test suites. Its own verdict decides, so a failure it expected is
+    /// not a failure, and a `WARN` is not a failure either. A failed check,
+    /// an exception and a crash each give the place and what happened. A
+    /// run that includes more than the requested test, or does not include
+    /// it, is an error (as doctest 2.5.3 writes them).
     ///
-    /// Mutation: match without case, read only the top level, take a
-    /// skipped test for the one asked for, read the failures when doctest
-    /// says the test succeeded, count a `WARN`, drop an exception or a
-    /// crash, accept a run of two, or take an unnamed result for a pass;
-    /// this test fails.
+    /// Mutations:
+    /// - match case-insensitively
+    /// - read only the top level
+    /// - take a skipped test for the requested one
+    /// - read the failures when doctest reports the test succeeded
+    /// - count a `WARN`
+    /// - drop an exception or a crash
+    /// - accept a run of two
+    /// - treat an unnamed result as a pass
+    ///
+    /// Each makes this test fail.
     #[test]
     fn doctest_s_list_and_result_are_read() {
         let listing = Framework::Doctest.listing(Path::new("l.xml"));
@@ -865,8 +888,8 @@ mod tests {
         assert!(matches!(report.ending, Ending::Done));
         assert!(Framework::Doctest.ended_cleanly(&report, Some(0)));
         assert!(!Framework::Doctest.ended_cleanly(&report, Some(1)));
-        // The test asked for, not run (only skipped there), or run with
-        // another.
+        // The requested test was not run (only skipped there), or was run
+        // with another test.
         assert!(
             Framework::Doctest
                 .parse_report("other", Some(&expected))
@@ -886,14 +909,18 @@ mod tests {
         assert!(err.0.contains("ran more tests than `a*`"), "{err:?}");
     }
 
-    /// A failed doctest test says why: what `FAIL` and `FAIL_CHECK` said,
-    /// the exception a check did not expect (once, as that check's), and,
-    /// with no check to point at, its time limit or that it should have
-    /// failed (as doctest 2.5.3 writes them).
+    /// A failed doctest test reports why: the messages of `FAIL` and
+    /// `FAIL_CHECK`, the exception a check did not expect (once, as that
+    /// check's), and, with no check to point at, its time limit or that it
+    /// should have failed (as doctest 2.5.3 writes them).
     ///
-    /// Mutation: leave out a message, list a check's exception again on its
-    /// own, say only that the test failed, or say nothing when there is
-    /// nothing more to say; this test fails.
+    /// Mutations:
+    /// - leave out a message
+    /// - list a check's exception again on its own
+    /// - report only that the test failed
+    /// - report nothing when there is nothing more to report
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_failed_doctest_test_says_why() {
         let report = |case: &str, name: &str| {
@@ -958,9 +985,9 @@ mod tests {
         );
     }
 
-    /// A framework's test that wrote no result ended before it could: a
-    /// crash, never a pass, whatever the framework; and a doctest result
-    /// that gives no verdict for the test is no pass either.
+    /// A test that wrote no result ended before it could: that is a crash,
+    /// never a pass, whatever the framework. A doctest result that gives no
+    /// verdict for the test is not a pass either.
     ///
     /// Mutation: read a missing file as a finished test for any framework,
     /// or take doctest's verdict for success when it is not there; this
@@ -985,8 +1012,9 @@ mod tests {
         assert!(err.0.contains("has no verdict"), "{err:?}");
     }
 
-    /// A doctest name is matched as written but for `*` and `?`, which
-    /// doctest cannot escape: its list separator and escape are escaped.
+    /// A doctest name is matched as written, except for `*` and `?`, which
+    /// doctest cannot escape: its list separator and escape character are
+    /// escaped.
     ///
     /// Mutation: escape nothing, or only one of `,` and `\`; this test
     /// fails.
@@ -1009,7 +1037,7 @@ mod tests {
         );
     }
 
-    /// A disabled GoogleTest test (`DISABLED_`) is asked for and runs
+    /// A disabled GoogleTest test (`DISABLED_`) is requested and runs
     /// nothing: a skip, not a pass.
     ///
     /// Mutation: read it as done; this test fails.
@@ -1021,17 +1049,21 @@ mod tests {
         assert!(matches!(report.unwrap().ending, Ending::Skipped(_)));
     }
 
-    /// Catch2's own verdict stands: a failed assertion it expected
-    /// (`[!shouldfail]`) fails nothing; a run of another test besides the
-    /// one asked for is not blamed on it; two names that differ only in
-    /// case, which Catch2 cannot tell apart, are refused; a name starting
-    /// `exclude:` is matched as a name; and exit code 4 is clean only for a
-    /// skip.
+    /// Catch2's own verdict decides: a failed assertion it expected
+    /// (`[!shouldfail]`) is not a failure; a run of another test besides
+    /// the requested one is not blamed on it; two names that differ only in
+    /// case, which Catch2 cannot distinguish, are refused; a name starting
+    /// with `exclude:` is matched as a name; and exit code 4 is clean only
+    /// for a skip.
     ///
-    /// Mutation: count an expected failure, take a crowded run for the
-    /// test's own, list two names that differ in case, take `exclude:` as
-    /// an exclusion, or take 4, 1 or no code for clean after a test that
-    /// ran; this test fails.
+    /// Mutations:
+    /// - count an expected failure
+    /// - take a run of several tests as the requested test's own
+    /// - list two names that differ in case
+    /// - treat `exclude:` as an exclusion
+    /// - treat 4, 1 or no exit code as clean after a test that ran
+    ///
+    /// Each makes this test fail.
     #[test]
     fn catch2_s_own_verdict_stands() {
         let expected = r#"{"test-run":{"test-cases":[{"test-info":{"name":"sf"},

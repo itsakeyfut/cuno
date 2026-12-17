@@ -25,7 +25,7 @@ struct Problems<'a> {
 impl Problems<'_> {
     /// A finding that is not a problem, such as `Selected` or `Info`: a
     /// status line, so `-q` leaves it out. Kept beside [`Problems::report`]
-    /// so each finding says which of the two it is.
+    /// so each finding states which of the two kinds it is.
     fn status(&mut self, verb: &str, message: impl std::fmt::Display) {
         self.shell.status(verb, message);
     }
@@ -42,7 +42,8 @@ impl Problems<'_> {
 /// the problems, and the diagnosis goes on without them. The compiler goes
 /// through the build's own steps (`toolchain::steps`), which report here
 /// rather than stop.
-// The host and the target travel apart (`cuno_toolchain::Target`).
+// The host and the target are separate parameters
+// (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub fn doctor(
     compiler: Option<String>,
@@ -146,9 +147,9 @@ pub fn doctor(
 }
 
 /// doctor's [`Steps`]: each problem is reported and the diagnosis goes on,
-/// so `problem` never answers `Break` (`doctor` relies on it);
-/// the variables left out of the environment are the build commands' to
-/// warn about (`docs/en/specs/toolchain.md`, "How it is resolved").
+/// so `problem` never returns `Break` (`doctor` relies on it). Warning
+/// about the variables left out of the environment is left to the build
+/// commands (`docs/en/specs/toolchain.md`, "How it is resolved").
 impl Steps for Problems<'_> {
     fn status(&mut self, label: &'static str, line: String) {
         Problems::status(self, label, line);

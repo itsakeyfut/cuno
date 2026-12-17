@@ -15,9 +15,9 @@ pub struct Lines {
 }
 
 impl Lines {
-    /// `other`'s counts added to these: one source's line counted in two
-    /// reports, two objects that include one header say, ran as often as
-    /// both say together.
+    /// Adds `other`'s counts to these. A line of one source counted in two
+    /// reports (say, a header two objects include) ran as often as both
+    /// counts together.
     pub fn add(&mut self, other: Lines) {
         for (file, lines) in other.files {
             let mine = self.files.entry(file).or_default();
@@ -27,10 +27,10 @@ impl Lines {
         }
     }
 
-    /// These counts with each source renamed by `name`, and those it gives
-    /// no name dropped: a reader's paths are as the tool wrote them, and
-    /// the report keeps only the tested packages' `src/`. Two paths named
-    /// alike are added together.
+    /// These counts with each source renamed by `name`, and the sources it
+    /// returns no name for dropped: a reader's paths are as the tool wrote
+    /// them, and the report keeps only the tested packages' `src/`. Counts
+    /// for two paths that get the same name are added together.
     pub fn named(self, name: &dyn Fn(&str) -> Option<String>) -> Lines {
         let mut out = Lines::default();
         for (file, lines) in self.files {
@@ -89,9 +89,9 @@ impl Lines {
         out
     }
 
-    /// `line` of `file` ran `hits` times, as one report says: a report that
-    /// gives one line twice (gcov, for a line in two functions) gave one
-    /// count for it, the larger.
+    /// Records that `line` of `file` ran `hits` times, according to one
+    /// report. When one report gives a line twice (gcov does, for a line in
+    /// two functions), the line keeps the larger count.
     fn saw(&mut self, file: &str, line: u32, hits: u64) {
         let count = self
             .files
@@ -134,8 +134,8 @@ pub fn read_lcov(text: &str) -> Lines {
 
 /// The counts in what `gcov --json-format --stdout` writes for one or more
 /// objects: one JSON document per object, one after another. A source's
-/// path is as it was compiled, which is relative to where the compile ran
-/// when it was given so: such a path is joined to the document's
+/// path is as it was compiled. A relative path is relative to where the
+/// compile ran, so it is joined to the document's
 /// `current_working_directory`.
 pub fn read_gcov_json(text: &str) -> Result<Lines, String> {
     let mut out = Lines::default();
@@ -224,11 +224,14 @@ mod tests {
     ///
     /// A gcov path relative to where the compile ran is joined to it.
     ///
-    /// Mutation: add a line gcov or LCOV gives twice in one record, or keep
-    /// the last of them; ignore
-    /// `current_working_directory`; read a
-    /// Cobertura method's lines too; keep a `DA` after `end_of_record`;
-    /// this test fails.
+    /// Mutations:
+    /// - add the counts of a line gcov or LCOV gives twice in one record,
+    ///   or keep the last of them
+    /// - ignore `current_working_directory`
+    /// - read a Cobertura method's lines too
+    /// - keep a `DA` after `end_of_record`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn each_tool_s_report_reads_as_its_lines() {
         let lcov = "TN:\nSF:/p/src/a.c\nDA:1,2\nDA:2,0\nend_of_record\nDA:9,9\n\
@@ -262,14 +265,20 @@ mod tests {
         );
     }
 
-    /// Sources are renamed as the report names them and those it does not
-    /// keep are dropped; two paths of one source add up; the summary gives
-    /// the whole share and each source's, `quiet` the whole alone; and the
-    /// LCOV file has each source's lines and totals.
+    /// Sources are renamed as the report names them, and those it does not
+    /// keep are dropped; the counts of two paths of one source are added;
+    /// the summary gives the total share and each source's, and under
+    /// `quiet` only the total; and the LCOV file has each source's lines
+    /// and totals.
     ///
-    /// Mutation: keep a source the name drops; replace one path's counts
-    /// with the other's; list sources under `quiet`; list a source with no
-    /// line that can run; leave `LH` out; this test fails.
+    /// Mutations:
+    /// - keep a source the name drops
+    /// - replace one path's counts with the other's
+    /// - list sources under `quiet`
+    /// - list a source with no line that can run
+    /// - leave `LH` out
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_report_keeps_the_named_sources_and_adds_them_up() {
         let mut read = lines("/p/src/a.c", &[(1, 1), (2, 0)]);

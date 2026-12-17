@@ -24,8 +24,8 @@ use crate::sources::{Source, language};
 const DEPFILE_SUFFIX: &str = ".cuno-deps";
 
 /// The steps of `package`'s `rules`, run in `root` with the build's `env`, writing
-/// into `gen_dir`. A file in `target_dir` is never an input. What the spec
-/// finds when planning is refused before anything runs (`build.md`,
+/// into `gen_dir`. A file in `target_dir` is never an input. The errors the
+/// spec lists for planning are reported before anything runs (`build.md`,
 /// "Custom rules", "Errors").
 pub fn plan(
     package: &str,
@@ -38,8 +38,9 @@ pub fn plan(
 ) -> Result<Vec<Step>, BuildError> {
     let case = host.name_case();
     let mut steps = Vec::new();
-    // Each output, folded as the host compares names, with the input and
-    // rule that make it, so a second one is named beside the first.
+    // Each output, case-folded as the host compares names, with the input
+    // and rule that make it, so the error for a second producer names the
+    // first one too.
     let mut made: HashMap<OsString, (String, &Rule)> = HashMap::new();
     let mut every_output: Vec<(PathBuf, String, &Rule)> = Vec::new();
     for &rule in rules {
@@ -61,13 +62,13 @@ pub fn plan(
                 let written = joined(&output.expand(|p| match p {
                     Placeholder::Stem => stem.clone(),
                     Placeholder::Dir => dir.clone(),
-                    // The manifest lets an output hold no other.
+                    // The manifest allows no other placeholder in an output.
                     Placeholder::In
                     | Placeholder::Out
                     | Placeholder::GenDir
                     | Placeholder::DepFile => String::new(),
                 }));
-                // `{dir}` alone, for an input in the root, is no file.
+                // `{dir}` alone, for an input in the root, is not a file.
                 if written.is_empty() {
                     return Err(rule_error(
                         rule,
@@ -271,7 +272,7 @@ fn program(
     if written.contains(['/', '\\']) {
         let path = paths::lexical(&root.join(&written));
         // Not checked for an execute permission: a path the user wrote is
-        // used, and fails loudly if it cannot run, rather than looked past.
+        // used, and fails loudly if it cannot run, rather than skipped.
         if path.is_file() {
             return Ok(path);
         }
@@ -284,9 +285,9 @@ fn program(
             "write its path from the project root",
         ));
     }
-    // As every program on PATH is looked for: on Windows with `.exe` added
-    // first unless it has it already, so `python3.12` finds
-    // `python3.12.exe`; off Windows a file that cannot run is passed over
+    // Searched for as every program on PATH is: on Windows with `.exe`
+    // added first unless it has it already, so `python3.12` finds
+    // `python3.12.exe`; off Windows a file that cannot run is skipped
     // (`toolchain.md`, "Detection"). `PATHEXT` is not
     // read: a `.bat` or `.cmd` cannot be started without a shell, which a
     // rule does not use.
@@ -301,8 +302,8 @@ fn program(
     }
 }
 
-/// The files `rule` turns, as paths from `root` with `/` between names,
-/// sorted and each once: every pattern has to match one at least.
+/// The input files of `rule`, as paths from `root` with `/` between names,
+/// sorted and without duplicates. Every pattern has to match at least one.
 fn inputs(
     rule: &Rule,
     root: &Path,
@@ -353,7 +354,7 @@ fn matches(
                 dir: dir.display().to_string(),
                 reason: e.to_string(),
             })?;
-            // A name that is not Unicode is no pattern's match.
+            // A name that is not Unicode matches no pattern.
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
@@ -534,8 +535,9 @@ pub(crate) fn dependency_rules<'p>(
 }
 
 /// The first package of `root`'s graph, in build order, that depends on
-/// `name` directly, for a dependency `root` does not name itself; the
-/// root's own name is never reached, and only keeps this total.
+/// `name` directly, for a dependency `root` does not name itself. The
+/// fallback to the root's own name is never reached; it only keeps this
+/// function total.
 fn used_by<'p>(root: &'p ResolvedPackage, name: &str) -> &'p str {
     root.dependencies_in_build_order()
         .into_iter()
@@ -591,8 +593,8 @@ fn include_generated(include_dirs: &mut Vec<PathBuf>, gen_dir: &Path) {
     include_dirs.insert(at, gen_dir.to_path_buf());
 }
 
-/// Puts the generated-files directories on `package`'s include path: each
-/// dependency's whose rules it may use, before that dependency's public
+/// Puts the generated-files directories on `package`'s include path: that
+/// of each dependency whose rules it may use, before that dependency's public
 /// headers ([`include_dependency_generated`]), and its own second, after
 /// `src/`, when its rules planned steps ([`include_generated`]): `own` is
 /// its generated-files directory and those steps, if it has rules
@@ -751,9 +753,13 @@ mod tests {
     /// or it has none; what the other directories are keeps its order
     /// (`build.md`, "Default include paths").
     ///
-    /// Mutation: add the directory without steps, never add it, put it
-    /// first, or put a dependency's after its public headers; this test
-    /// fails.
+    /// Mutations:
+    /// - add the directory without steps
+    /// - never add it
+    /// - put it first
+    /// - put a dependency's after its public headers
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_package_s_own_generated_files_come_after_src() {
         let manifest = cuno_manifest::parse_manifest(

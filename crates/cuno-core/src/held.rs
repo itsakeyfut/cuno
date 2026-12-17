@@ -1,7 +1,7 @@
-//! A file held by one process at a time, which the operating system lets
-//! go of when the process ends however it ends: how two cunos keep out of
-//! one cache directory (`docs/en/specs/dependencies.md`, "Fetching and the
-//! cache", "Building").
+//! A file held by one process at a time, released by the operating system
+//! when the process ends, however it ends. This keeps two cuno processes
+//! from using one cache directory at once (`docs/en/specs/dependencies.md`,
+//! "Fetching and the cache", "Building").
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -23,8 +23,8 @@ pub fn open_exclusively(path: &Path) -> std::io::Result<std::fs::File> {
 /// Elsewhere, `path` opened and locked with the standard library's file
 /// lock (`flock` on Linux), which the operating system releases when the
 /// file is closed or the process ends, however it ends
-/// (`docs/en/specs/architecture.md`, "Rust"). Held by another, it
-/// is an error of kind `WouldBlock`.
+/// (`docs/en/specs/architecture.md`, "Rust"). When another process holds
+/// it, the result is an error of kind `WouldBlock`.
 #[cfg(not(windows))]
 pub fn open_exclusively(path: &Path) -> std::io::Result<std::fs::File> {
     let file = std::fs::OpenOptions::new()
@@ -42,10 +42,10 @@ pub fn open_exclusively(path: &Path) -> std::io::Result<std::fs::File> {
     }
 }
 
-/// The lock a file system would not take, for a reason other than another
-/// holder: one without locks, such as an NFS mount that has none. cuno
-/// does not go on unlocked (`docs/en/specs/dependencies.md`, "Fetching and
-/// the cache").
+/// A lock the file system refused for a reason other than another holder,
+/// such as an NFS mount without lock support. cuno does not continue
+/// without the lock (`docs/en/specs/dependencies.md`, "Fetching and the
+/// cache").
 #[derive(Debug)]
 struct Unlockable(std::io::Error);
 
@@ -61,21 +61,23 @@ impl std::error::Error for Unlockable {
     }
 }
 
-/// `e`, the reason a lock was refused, as the error that says the file
-/// system cannot lock.
+/// Wraps `e`, the reason a lock was refused, as the error reporting that
+/// the file system cannot lock.
 pub fn unlockable(e: std::io::Error) -> std::io::Error {
     std::io::Error::other(Unlockable(e))
 }
 
-/// Whether `e` says the file system cannot lock the file
-/// ([`unlockable`]), so the place, not the moment, has to change.
+/// Whether `e` means the file system cannot lock the file
+/// ([`unlockable`]). Retrying later does not help; the location has to
+/// change.
 pub fn is_unlockable(e: &std::io::Error) -> bool {
     e.get_ref().is_some_and(|inner| inner.is::<Unlockable>())
 }
 
-/// Whether `e` says another process holds the file: Windows' sharing
-/// violation, or the lock another holds elsewhere. 32 is only Windows'
-/// sharing violation; elsewhere it is EPIPE, which no waiting cures.
+/// Whether `e` means another process holds the file: Windows' sharing
+/// violation, or a lock held by another process elsewhere. Error 32 is the
+/// sharing violation only on Windows; elsewhere it is EPIPE, which waiting
+/// does not fix.
 pub fn is_held(e: &std::io::Error) -> bool {
     const ERROR_SHARING_VIOLATION: i32 = 32;
     if cfg!(windows) {
@@ -175,10 +177,11 @@ impl std::fmt::Display for HomeUnwritable {
 mod tests {
     use super::*;
 
-    /// A place in the cuno home that cannot be written says to make it
-    /// writable; one whose lock the file system cannot take says to move
-    /// the cuno home; both name the place (`dependencies.md`, "Fetching and
-    /// the cache"). The cache and the recipe builds both show this error.
+    /// A place in the cuno home that cannot be written gets a help to make
+    /// it writable; one whose lock the file system cannot take gets a help
+    /// to move the cuno home. Both errors name the place (`dependencies.md`,
+    /// "Fetching and the cache"). The cache and the recipe builds both show
+    /// this error.
     ///
     /// Mutation: give both the same help, or word the message otherwise;
     /// this test fails.
@@ -256,11 +259,17 @@ mod tests {
         assert_eq!(refused.path, file);
     }
 
-    /// A file another holder has is waited for, and said so once; it is
-    /// had once that holder lets go; with a limit, the wait ends.
+    /// A file held by another holder is waited for, and the wait is
+    /// reported once. The file is acquired once that holder releases it.
+    /// With a limit, the wait ends at the limit.
     ///
-    /// Mutation: do not wait, say it on every try, ignore the limit, or
-    /// (off Windows) drop the `try_lock`; this test fails.
+    /// Mutations:
+    /// - do not wait
+    /// - report the wait on every try
+    /// - ignore the limit
+    /// - (off Windows) drop the `try_lock`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_held_file_is_waited_for_and_said_so_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -281,8 +290,8 @@ mod tests {
         assert_eq!(said, 1);
     }
 
-    /// A file system that cannot lock is told apart from another holder:
-    /// it is not waited for, and says why.
+    /// A file system that cannot lock is distinguished from another holder:
+    /// it is not waited for, and the error reports why.
     ///
     /// Mutation: make `is_unlockable` always false, or `is_held` true for
     /// it; this test fails.

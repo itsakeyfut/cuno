@@ -45,8 +45,9 @@ impl Placeholder {
         }
     }
 
-    /// Whether an output's path may hold it: only what the input alone
-    /// decides, since the output is what the other placeholders point at.
+    /// Whether an output's path may contain it. Only placeholders decided
+    /// by the input alone are allowed, since the other placeholders refer
+    /// to the output itself.
     pub fn in_outputs(self) -> bool {
         match self {
             Placeholder::Stem | Placeholder::Dir => true,
@@ -77,8 +78,8 @@ pub struct Template {
 }
 
 impl Template {
-    /// Reads `written`, or says why it cannot be read: a `{` with no `}`,
-    /// a `}` with no `{`, or a name that is no placeholder.
+    /// Parses `written`, or returns why it cannot be parsed: a `{` with no
+    /// `}`, a `}` with no `{`, or a name that is not a placeholder.
     pub fn parse(written: &str) -> Result<Template, String> {
         let mut pieces = Vec::new();
         let mut text = String::new();
@@ -146,7 +147,8 @@ impl Template {
         })
     }
 
-    /// The text with each placeholder replaced by `value` of it.
+    /// The text with each placeholder replaced by what `value` returns for
+    /// it.
     pub fn expand(&self, value: impl Fn(Placeholder) -> String) -> String {
         let mut out = String::new();
         for piece in &self.pieces {
@@ -166,7 +168,8 @@ pub struct Rule {
     pub inputs: Vec<Glob>,
     /// `command`, or each of `commands` in the order they run: the
     /// program, then its arguments (`docs/en/specs/build.md`, "Custom
-    /// rules", "Several commands"). Never empty, nor any command in it.
+    /// rules", "Several commands"). Never empty, and no command in it is
+    /// empty.
     pub commands: Vec<Vec<Template>>,
     /// `outputs`, paths from the rule's output directory.
     pub outputs: Vec<Template>,
@@ -189,9 +192,9 @@ impl Rule {
     }
 }
 
-/// Why `written`, one of a rule's outputs, cannot be one: a placeholder
-/// only an input gives is allowed, and the path stays in the output
-/// directory, written with `/`.
+/// Why `output`, one of a rule's outputs, is not valid, or `None` when it
+/// is. Only placeholders the input gives are allowed, and the path must
+/// stay in the output directory, written with `/`.
 pub fn output_error(output: &Template) -> Option<String> {
     if let Some(p) = output.placeholders().find(|p| !p.in_outputs()) {
         return Some(format!(
@@ -216,8 +219,8 @@ pub fn output_error(output: &Template) -> Option<String> {
     None
 }
 
-/// `path` with the empty directory names an empty `{dir}` leaves taken out
-/// (`{dir}/a.spv` for an input in the project root is `a.spv`).
+/// `path` without the empty directory names that an empty `{dir}` leaves
+/// (`{dir}/a.spv` for an input in the project root becomes `a.spv`).
 pub fn joined(path: &str) -> String {
     path.split('/')
         .filter(|part| !part.is_empty())
@@ -260,7 +263,7 @@ mod tests {
         }
     }
 
-    /// What is not a placeholder is refused, with why.
+    /// A name that is not a placeholder is rejected with the reason.
     ///
     /// Mutation: keep an unknown name as text, or accept a lone brace;
     /// this test fails.
@@ -291,8 +294,14 @@ mod tests {
     /// An output may name only what the input gives, and stays in the
     /// output directory.
     ///
-    /// Mutation: accept `{in}` in an output, or a path with `..`, a `\`, a
-    /// drive or a leading `/`; this test fails.
+    /// Mutations:
+    /// - accept `{in}` in an output
+    /// - accept a path with `..`
+    /// - accept a path with a `\`
+    /// - accept a path with a drive
+    /// - accept a path with a leading `/`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_output_stays_in_the_output_directory() {
         let error = |written: &str| output_error(&Template::parse(written).unwrap());

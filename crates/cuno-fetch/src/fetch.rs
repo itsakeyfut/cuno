@@ -1,7 +1,7 @@
-//! Downloading with `curl` (`docs/en/specs/distribution.md`, "Downloads"):
-//! Windows' own verifies TLS against the Windows certificate store and
-//! follows the proxy variables, so nothing has to be configured; elsewhere,
-//! the `curl` on `PATH`.
+//! Downloading with `curl` (`docs/en/specs/distribution.md`, "Downloads").
+//! On Windows, cuno runs Windows' own `curl.exe`, which verifies TLS
+//! against the Windows certificate store and follows the proxy variables,
+//! so nothing has to be configured. Elsewhere, it runs the `curl` on `PATH`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,18 +11,18 @@ use cuno_core::{Env, HostOs};
 use crate::FetchError;
 
 /// What cuno asks of the network, for its self-update and, later, its
-/// dependencies. The binary always uses [`Curl`]; tests answer from files.
+/// dependencies. The binary always uses [`Curl`]; tests serve files instead.
 ///
-/// An implementation is `Sync`: a download runs on a thread of its own
-/// while the one that asked for it shows its progress, reading how much of
-/// `to` is written so far (`docs/en/specs/dependencies.md`, "Fetching and
-/// the cache").
+/// An implementation is `Sync`: a download runs on its own thread while the
+/// calling thread shows its progress by reading how much of `to` has been
+/// written so far (`docs/en/specs/dependencies.md`, "Fetching and the
+/// cache").
 pub trait Fetch: Sync {
     /// Where `url` redirects to, without following it: `None` when it does
     /// not redirect.
     fn redirect(&self, url: &str) -> Result<Option<String>, FetchError>;
-    /// Writes what `url` serves to `to`, following redirects, as it comes,
-    /// so the progress line can show how much has.
+    /// Writes what `url` serves to `to` as it arrives, following redirects,
+    /// so the progress line can show how much has been written.
     fn download(&self, url: &str, to: &Path) -> Result<(), FetchError>;
 }
 
@@ -44,10 +44,10 @@ pub struct Curl {
     /// `=https` whatever a URL may start with, so that a server cannot
     /// send curl to a file on this machine.
     pub(crate) redirect_protocols: String,
-    /// How long a connection may take, and how long a transfer may stay
-    /// below one byte a second, before curl gives up, in seconds: 30, and
-    /// less only in tests, which would otherwise wait that long for a
-    /// server that never answers.
+    /// In seconds, how long a connection may take, and how long a transfer
+    /// may stay below one byte a second, before curl gives up. It is 30, and
+    /// lower only in tests, which would otherwise wait that long for a server
+    /// that never responds.
     pub(crate) stall_seconds: u32,
 }
 
@@ -68,7 +68,8 @@ impl Curl {
 /// The stall limit cuno runs curl with. The whole download has no limit,
 /// so a large one that is slow but moving is not stopped. See
 /// docs/en/specs/distribution.md, "Downloads". `install.ps1` gives curl
-/// the same, which `the_installer_runs_curl_as_cuno_does` holds it to.
+/// the same limit, and `the_installer_runs_curl_as_cuno_does` checks that
+/// it does.
 const STALL_SECONDS: u32 = 30;
 
 impl Curl {
@@ -200,8 +201,8 @@ mod tests {
         HostOs::Linux
     };
 
-    /// The `Location` header, in any case, the last of several when curl
-    /// printed more than one response.
+    /// The `Location` header, matched in any letter case, and the last of
+    /// several when curl printed more than one response.
     ///
     /// Mutation: match the name case-sensitively, or take the first; this
     /// test fails.
@@ -228,9 +229,9 @@ mod tests {
         }
     }
 
-    /// A local HTTP server answering each request by its path: `respond`
-    /// returns the whole response. It records `"<METHOD> <path>"` of every
-    /// request, and serves until the test ends.
+    /// A local HTTP server that responds to each request according to its
+    /// path: `respond` returns the whole response. It records
+    /// `"<METHOD> <path>"` of every request, and serves until the test ends.
     fn serve(respond: fn(&str) -> String) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -279,8 +280,8 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), ["HEAD /latest"]);
     }
 
-    /// A download follows the redirect GitHub always answers an asset
-    /// with, and saves what it leads to.
+    /// A download follows the redirect GitHub always returns for an asset,
+    /// and saves the file it leads to.
     ///
     /// Mutation: drop `-L`, which saves the redirect's empty body; this test
     /// fails.
@@ -337,9 +338,10 @@ mod tests {
         assert!(seen.lock().unwrap().is_empty());
     }
 
-    /// A server that accepts and then says nothing is given up on, rather
-    /// than waited on for ever. The tests' curl gives up after one second
-    /// (`local_curl`), so this does not wait the 30 seconds cuno's does.
+    /// When a server accepts the connection and then sends nothing, curl
+    /// gives up rather than waiting forever. The tests' curl gives up after
+    /// one second (`local_curl`), so this does not wait the 30 seconds
+    /// cuno's does.
     ///
     /// Mutation: drop `--speed-limit` / `--speed-time`; this test fails
     /// (after its own limit).
@@ -347,8 +349,8 @@ mod tests {
     fn a_silent_server_is_given_up_on() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/latest", listener.local_addr().unwrap());
-        // Accepted and held open, never answered, for longer than the test
-        // waits.
+        // The connection is accepted and held open without a response, for
+        // longer than the test waits.
         let held = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             std::thread::sleep(std::time::Duration::from_secs(30));
@@ -376,8 +378,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let secret = dir.path().join("secret.zip");
         std::fs::write(&secret, "secret").unwrap();
-        // The server answers from a plain function, so the place it
-        // redirects to is read from a file this test alone writes.
+        // The server's responder is a plain function, so the redirect target
+        // is read from a file that only this test writes.
         let place = std::env::temp_dir().join(REDIRECT_PLACE);
         std::fs::write(&place, format!("Location: {}\r\n", file_url(&secret))).unwrap();
         let (base, _) = serve(|_| {
@@ -429,13 +431,17 @@ mod tests {
     }
 
     /// A URL that serves nothing is a download error naming that URL and
-    /// curl's `curl: (N)` line; a curl that cannot start is told apart from
-    /// one that fails, and carries the system it was found on, for the
-    /// help.
+    /// curl's `curl: (N)` line. A curl that cannot start is reported apart
+    /// from one that fails, and its error carries the system curl was looked
+    /// for on, which decides the help.
     ///
-    /// Mutation: report another URL, take a line other than curl's, map a
-    /// failed start to a download error, or give it another system; this
-    /// test fails.
+    /// Mutations:
+    /// - report another URL
+    /// - take a line other than curl's
+    /// - map a failed start to a download error
+    /// - give the error another system
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_failed_download_says_why() {
         let dir = tempfile::tempdir().unwrap();
@@ -477,8 +483,9 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), ["GET /x"]);
     }
 
-    /// The curl cuno runs gives up after the spec's 30 seconds: the tests
-    /// run theirs with less, so this is what holds the real value.
+    /// The curl cuno runs gives up after the spec's 30 seconds. The other
+    /// tests run their curl with a lower limit, so this test is the one that
+    /// checks the real value.
     ///
     /// Mutation: change `STALL_SECONDS`, or leave `stall_seconds` out of
     /// `Curl::find`; this test fails (the second does not compile).
@@ -529,9 +536,9 @@ mod tests {
         ));
     }
 
-    /// Off Windows, the first `curl` on `PATH`: neither Windows' place nor
-    /// a `curl.exe` is taken. With none, the error says so and carries the
-    /// system, whose help it gets.
+    /// Off Windows, the first `curl` on `PATH` is taken, never Windows'
+    /// location or a `curl.exe`. With none, the error says so and carries the
+    /// system, which decides its help.
     ///
     /// Mutation: look for `curl.exe` or under `SystemRoot` for
     /// `HostOs::Linux`, take the last `curl` on `PATH`, or mark the error
@@ -581,7 +588,8 @@ mod tests {
     }
 
     /// Off Windows, a `curl` on `PATH` without the execute permission does
-    /// not hide a runnable one after it, and alone is no curl.
+    /// not hide a runnable one after it, and on its own is not found as a
+    /// curl.
     ///
     /// Mutation: take any file named `curl`, dropping the execute check in
     /// `HostOs::can_run`; this test fails on Linux (Windows has no such

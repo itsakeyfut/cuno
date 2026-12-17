@@ -2,7 +2,7 @@
 //! "Exit codes".
 
 /// The kind of failure, which decides the exit code. Every error a crate
-/// returns says which kind it is, so the binary never has to know the
+/// returns reports which kind it is, so the binary never has to know the
 /// crate's error types to choose an exit code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExitClass {

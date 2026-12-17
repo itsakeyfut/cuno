@@ -119,15 +119,22 @@ fn cuno(p: &Project, args: &[&str]) -> Run {
 
 /// `suite` under `cuno test` with `compiler`, if it is here.
 ///
-/// Mutation: list or run through cuno's `--list` and `--exact`, run every
-/// test in one process, link cuno's runtime with its `main` into a
-/// `tests/` executable, leave the registrations out of it, read a skip as
-/// done, drop a failure's place, take a filter that ran nothing for a
-/// pass, leave the framework out of `cuno check --tests`, give the
-/// program's build its headers, build no cuno executable beside the
-/// framework's, refuse a file with cuno's tests alone, accept a file of
-/// neither, or leave doctest's main or its implementation out of either
-/// executable; this test fails.
+/// Mutations:
+/// - list or run through cuno's `--list` and `--exact`
+/// - run every test in one process
+/// - link cuno's runtime with its `main` into a `tests/` executable
+/// - leave the registrations out of it
+/// - read a skip as done
+/// - drop a failure's place
+/// - take a filter that ran nothing for a pass
+/// - leave the framework out of `cuno check --tests`
+/// - give the program's build its headers
+/// - build no cuno executable beside the framework's
+/// - refuse a file with cuno's tests alone
+/// - accept a file of neither
+/// - leave doctest's main or its implementation out of either executable
+///
+/// Each of these makes this test fail.
 fn run(suite: &Suite, name: &str, compiler: Compiler) {
     if require(compiler, Language::Cxx, "x.cpp", "x.exe").is_none() {
         return;

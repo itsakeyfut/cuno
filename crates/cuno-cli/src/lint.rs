@@ -19,16 +19,17 @@ use cuno_tools::tidy::{self, ClangTidy};
 use crate::build::{boxed, chosen_members, in_project_or_workspace, ready_members};
 
 /// How long clang-tidy may analyse one source (`commands.md`, "`cuno
-/// lint`"): work, not a probe, so not the 30 seconds detection allows.
+/// lint`"). This is real work, not a probe, so the 30-second detection
+/// limit does not apply.
 const SOURCE_LIMIT: Duration = Duration::from_secs(600);
 
-/// Analyses the code of the packages around `cwd`, a workspace's members
-/// as `packages` (`-p`) or where it ran chooses, or with `fix` fixes what
-/// clang-tidy can in the sources themselves; returns the exit code: 1 for
-/// an error finding or a source that could not be analysed, else 0. One
-/// line counts what every member's analysis found
-/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
-/// targets").
+/// Analyses the code of the packages around `cwd`: the workspace members in
+/// `packages` (`-p`), or those selected by the directory cuno runs in. With
+/// `fix`, applies the fixes clang-tidy can make to the sources themselves.
+/// Returns the exit code: 1 for an error finding or a source that could not
+/// be analysed, else 0. One summary line counts the findings of every
+/// member's analysis (`docs/en/specs/manifest.md`, "Locating the workspace
+/// and choosing targets").
 #[allow(clippy::too_many_arguments)]
 pub fn lint(
     fix: bool,
@@ -79,9 +80,9 @@ pub fn lint(
     }
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
     let compiler = Toolchain::new(&selected, &prepared);
-    // A workspace's members, by directory, and where its file goes: its
-    // root, describing every member (`docs/en/specs/manifest.md`, "What is
-    // shared").
+    // A workspace's members, by directory, and where compile_commands.json
+    // goes: the workspace root, with every member described in it
+    // (`docs/en/specs/manifest.md`, "What is shared").
     let members: Vec<PathBuf> = (settings.members.iter())
         .map(|m| m.root().to_owned())
         .collect();
@@ -125,8 +126,9 @@ pub fn lint(
     // clang-tidy, and its pairing with the standard library, before any
     // source is analysed (toolchain.md, "Minimum compiler versions").
     let clang_tidy = select::select_tool(Tool::ClangTidy, &llvm, host).map_err(boxed)?;
-    // Each package analysed with its own settings: a C++ one whatever the
-    // first is (`docs/en/specs/toolchain.md`, "Minimum compiler versions").
+    // The pairing is checked for each package with its own settings, so a
+    // C++ package is checked whatever language the first package uses
+    // (`docs/en/specs/toolchain.md`, "Minimum compiler versions").
     for package in &checked {
         if let Some(tidy_compile) =
             toolchain::tidy_compile(&selected, &prepared, Some(package), cwd, target, &bundled)
@@ -187,12 +189,13 @@ struct Analysis<'a> {
     settings: &'a Settings,
     clang_tidy: &'a Path,
     env: &'a Env,
-    /// The checks this clang-tidy has, when it could say.
+    /// The checks this clang-tidy has, when it could list them.
     known: Option<&'a [String]>,
     host: HostOs,
     temp: &'a Path,
     /// Where compile_commands.json is, which clang-tidy runs in: the
-    /// workspace's root in one, so a file a member holds is not read.
+    /// workspace root in a workspace, so a file in a member directory is
+    /// not read.
     database: &'a Path,
 }
 
@@ -235,15 +238,16 @@ fn analyse(
         manifest.lint.workspace_exclude.as_ref(),
         case,
     );
-    // A link is the package's to analyse, as the build reads it. Whether a
-    // described source is one is asked of its own path below, never of where
-    // it leads: a link and the file it names are the same place.
+    // A link is analysed as part of the package, as the build reads it.
+    // Whether a described source is a link is checked on its own path
+    // below, never on its target: a link and the file it names are the same
+    // place.
     let ours: Vec<Place> = files
         .iter()
         .chain(&links)
         .map(|path| Place::of(path, case))
         .collect();
-    // In path order, as fmt goes (commands.md, "`cuno lint`"), whatever
+    // In path order, as fmt does (commands.md, "`cuno lint`"), whatever
     // order the build plans its compiles in.
     let mut described = described.to_vec();
     described.sort_by_cached_key(|path| case.fold(path.as_os_str()));
@@ -293,7 +297,7 @@ fn analyse(
     drop(scratch);
     let linted = linted?;
 
-    // cuno asks clang-tidy for no color, so none of it passes.
+    // cuno asks clang-tidy for no color, so none passes through.
     shell.tool_output(&linted.shown, false);
     for (source, target, which) in &linted.not_fixed {
         shell.warning(format!(

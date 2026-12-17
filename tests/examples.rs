@@ -397,9 +397,13 @@ fn layered_settings_errors_on_warnings_in_release_only() {
 /// `modernize-use-nullptr` findings as errors, which `deny` makes them
 /// (the default preset reports them as warnings) and exits 1.
 ///
-/// Mutation: drop `deny`, widen either `exclude` to the whole package, or
-/// leave the vendored file formatted or free of the finding; this test
-/// fails.
+/// Mutations:
+/// - drop `deny`
+/// - widen either `exclude` to the whole package
+/// - leave the vendored file formatted
+/// - leave the vendored file free of the finding
+///
+/// Each of these makes this test fail.
 // Windows only: it lints with `--compiler msvc`, which Linux does not
 // have, and `cuno fmt` and `cuno lint` on Linux come with #613.
 #[cfg(windows)]
@@ -470,15 +474,19 @@ macro_rules! examples {
         const TESTED: &[&str] = &[$($dir),+];
         $(
             support::per_compiler! {
-                /// Mutation: make the example's source not compile, change
-                /// what it prints, remove one of its expected files, break
-                /// one of its tests, or change what `cuno test` counts; a
-                /// test here fails, naming the compiler and the profile or
-                /// `test`. Misformat a source its `[fmt]` does not exclude;
-                /// the `msvc` test fails. Add a lint finding outside its
-                /// `[lint] exclude`; every compiler's test fails, naming
-                /// `lint`. Lint with another compiler than the test's, or
-                /// check by formatting; a test here fails.
+                /// Mutations:
+                /// - make the example's source not compile
+                /// - change what it prints
+                /// - remove one of its expected files
+                /// - break one of its tests
+                /// - change what `cuno test` counts
+                ///
+                /// Each of these makes a test here fail, naming the compiler
+                /// and the profile or `test`. Misformat a source its `[fmt]`
+                /// does not exclude; the `msvc` test fails. Add a lint
+                /// finding outside its `[lint] exclude`; every compiler's
+                /// test fails, naming `lint`. Lint with another compiler than
+                /// the test's, or check by formatting; a test here fails.
                 $test = |name, compiler| check(
                     &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join($dir),
                     name,

@@ -38,9 +38,10 @@ const SETTLE: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub enum NotRecorded {
     /// Inputs, or same-named files its search could find, dated later than
-    /// when the step was recorded: in the future, so nothing tells whether
-    /// they changed while the step ran (`docs/en/specs/build.md`, "Deciding
-    /// what changed"). Every one, so each can be named.
+    /// when the step was recorded: dated in the future, so there is no way
+    /// to tell whether they changed while the step ran
+    /// (`docs/en/specs/build.md`, "Deciding what changed"). All of them are
+    /// kept, so the error can name each one.
     DatedAhead(Vec<PathBuf>),
     /// Anything else: an input that changed while the step ran, one that
     /// cannot be read or written in the record, or a failed write.
@@ -167,7 +168,7 @@ impl Records {
 
     /// Removes `step`'s record, and what it printed last time, before it
     /// runs, so a step that then fails has none and runs again next time,
-    /// and one that then prints nothing shows nothing old.
+    /// and one that then prints nothing shows no stale output.
     pub fn forget(&self, step: &Step) {
         let _ = fs::remove_file(state_path(&step.output));
         let _ = fs::remove_file(output_path(&step.output));
@@ -197,8 +198,8 @@ impl Records {
     /// step is left unrecorded, and so runs again, when an input was
     /// modified two seconds or less before it started, or later, or one
     /// of `built` after it started (the compiler may have read either
-    /// version), or a path cannot be written in the record: it is never
-    /// judged on what it may not have read. `built` has no margin: this
+    /// version), or a path cannot be written in the record. A step is never
+    /// judged up to date on inputs it may not have read. `built` has no margin: this
     /// build finished writing them before the step started, so nobody's
     /// edit can race it.
     pub fn record(
@@ -218,10 +219,10 @@ impl Records {
 
     /// Writes `step`'s record. When `started` is given, an input modified
     /// later than its margin before `started` is refused, as are the
-    /// same-named files its search could find; when any of them is dated
-    /// after now, as [`NotRecorded::DatedAhead`] naming all such. The
-    /// record is written beside and then renamed over the old one, so it is
-    /// never seen half written.
+    /// same-named files its search could find. When any of them is dated
+    /// after now, the error is [`NotRecorded::DatedAhead`], naming all of
+    /// them. The record is written next to the old one and then renamed
+    /// over it, so it is never seen half written.
     fn write(
         &self,
         step: &Step,
@@ -240,7 +241,7 @@ impl Records {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         // Every refused file is looked at, so all those dated ahead are
-        // named at once rather than one a build.
+        // named at once rather than one per build.
         let mut ahead = Vec::new();
         let mut changed = None;
         let mut refuse = |path: &Path, modified: Option<u128>, why: &'static str| match modified {
@@ -275,8 +276,9 @@ impl Records {
         }
         let read: Vec<PathBuf> = inputs.iter().map(|(p, _)| p.clone()).collect();
         for path in self.found_elsewhere(step, &read) {
-            // One that appeared while the step ran, or just before, may lie
-            // ahead of what was read without the compiler having seen it.
+            // A file that appeared while the step ran, or just before, may
+            // come earlier in the search than what was read, without the
+            // compiler having seen it.
             // A time that cannot be read is taken as just now.
             let modified = fs::metadata(&path)
                 .and_then(|meta| meta.modified())
@@ -315,8 +317,9 @@ impl Records {
             // A rule's later commands are its command too: editing one runs
             // the rule again (`build.md`, "Custom rules", "Deciding what
             // changed"). Each command's arguments are counted first, so the
-            // same words split into commands otherwise (an argument `q`
-            // moved to be the next command's program) are another command.
+            // same words split into commands differently (an argument `q`
+            // moved to be the next command's program) make a different
+            // command.
             StepKind::Rule { then, .. } => {
                 let args: Vec<&OsString> = step.run_args().collect();
                 framed(&mut bytes, args.len().to_string().as_bytes());
@@ -349,8 +352,9 @@ impl Records {
     /// The files `step`'s search could find in place of one it read, that
     /// exist now: for each file read, the same relative name in each place
     /// the step searches (`build.md`, "Deciding what changed"). The search
-    /// order is not reproduced: one already there when the step was
-    /// recorded lies later in it, so only one that appears since counts.
+    /// order is not reproduced: a file already there when the step was
+    /// recorded comes later in that order, so only one that appeared since
+    /// counts.
     ///
     /// A compile looks for what `read` holds (its source and headers) in
     /// its include directories and beside each file read, except in the
@@ -358,7 +362,7 @@ impl Records {
     /// links, found or not, in `lib-dirs`.
     fn found_elsewhere(&self, step: &Step, read: &[PathBuf]) -> BTreeSet<PathBuf> {
         let mut found = BTreeSet::new();
-        // A match, so a new kind has to say how its search is checked
+        // A match, so adding a kind requires deciding how its search is checked
         // (`architecture.md`, "Crate layout").
         match step.kind {
             // A link's `searched` is its `lib-dirs`; an archive's is empty,
@@ -407,9 +411,9 @@ impl Records {
         }
         for file in read {
             let file_place = self.place(file);
-            // Named from the directories searched by name: one found beside
-            // its includer was found in the first place searched, so nothing
-            // lies ahead of it there.
+            // Named relative to the directories searched by name: a header
+            // found beside its includer was found in the first place
+            // searched, so nothing comes before it there.
             let mut names: BTreeSet<PathBuf> = searched
                 .iter()
                 .chain(&self.system)
@@ -423,7 +427,7 @@ impl Records {
             }
             for name in &names {
                 // Only the places whose listing holds the name's first
-                // part can hold it, so the rest are never asked.
+                // part can hold it, so the rest are never checked.
                 let Some(first) = name.components().next() else {
                     continue;
                 };
@@ -442,8 +446,8 @@ impl Records {
 
     /// Whether `a` and `b` are one file, as the host names files. A path
     /// as a compiler spelled it may differ from cuno's in case or
-    /// separators, so names that differ by more than ASCII case are told
-    /// apart without asking the file system.
+    /// separators, so names that differ by more than ASCII case are known
+    /// to differ without querying the file system.
     pub fn same_file(&self, a: &Path, b: &Path) -> bool {
         a == b
             || a.file_name()
@@ -463,7 +467,7 @@ impl Records {
 
     /// Whether `dir` holds `name`, which may name a file in a directory
     /// under it, judged from each directory's listing, read once for the
-    /// build: one listing answers every name looked for there, where a
+    /// build. One listing serves every name looked up there, whereas a
     /// lookup per name made a no-op build of a project with many header
     /// directories more than ten times slower.
     fn listed(&self, dir: &Path, name: &Path) -> bool {
@@ -565,9 +569,9 @@ pub(crate) fn kept_beside(output: &Path) -> [PathBuf; 2] {
 }
 
 /// Writes `bytes` to `path`, a file kept beside an output, through a
-/// partial file beside it, so the rename stays in one directory, under a
-/// name of this process and this write's own: steps at once and builds at
-/// once never share one (`build.md`, "Output directory").
+/// partial file beside it, so the rename stays in one directory. The name
+/// is unique to this process and this write, so concurrent steps and
+/// concurrent builds never share one (`build.md`, "Output directory").
 fn write_beside(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_new(&next_partial(path), path, bytes)
 }
@@ -614,8 +618,9 @@ fn partial_in(dir: &Path, process: u32, n: u64) -> PathBuf {
     dir.join(format!(".cuno-partial-{process}-{n}"))
 }
 
-/// How many partial files this process has made, which tells them apart.
-/// Process-wide rather than per [`Records`]: steps run at once, and one
+/// How many partial files this process has made, which keeps their names
+/// distinct. Process-wide rather than per [`Records`]: steps run
+/// concurrently, and one
 /// process may keep several `Records` writing into the same directories.
 static PARTIALS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -638,7 +643,7 @@ fn read(path: &Path) -> Option<Record> {
     let text = fs::read_to_string(path).ok()?;
     let mut lines: Vec<&str> = text.lines().collect();
     // A record cut short (cuno stopped while writing it) has no end line
-    // giving its own length, and is not trusted on what it holds.
+    // giving its own length, so nothing in it is trusted.
     let count: usize = lines.pop()?.strip_prefix("end ")?.parse().ok()?;
     let mut lines = lines.into_iter();
     if lines.next()? != HEADER {
@@ -814,8 +819,8 @@ mod tests {
         assert!(fresh().up_to_date(&case.step));
     }
 
-    /// A new time with the same bytes is no change, and the record takes the
-    /// new time, so the bytes are not read again next time.
+    /// A new time with the same bytes is not a change, and the record is
+    /// updated to the new time, so the bytes are not read again next time.
     ///
     /// Mutation: judge by time alone, or leave the record as it was; this test
     /// fails.
@@ -906,8 +911,8 @@ mod tests {
         assert!(!fresh().up_to_date(&case.step));
     }
 
-    /// A path that names inputs with a space, and one recorded twice, read
-    /// back as they were written.
+    /// An input path containing a space, and an input recorded twice, are
+    /// read back as they were written.
     ///
     /// Mutation: split the path at a space, or record a duplicate; this test
     /// fails.
@@ -954,8 +959,13 @@ mod tests {
     /// before it, may have been saved after the start under a coarser clock,
     /// so the step is left unrecorded; one older than that is recorded.
     ///
-    /// Mutation: refuse only an input later than the start, drop the margin,
-    /// widen it past two seconds, or refuse every input; this test fails.
+    /// Mutations:
+    /// - refuse only an input later than the start
+    /// - drop the margin
+    /// - widen it past two seconds
+    /// - refuse every input
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_input_saved_just_before_the_step_is_not_recorded() {
         let (case, records) = recorded();
@@ -1013,7 +1023,7 @@ mod tests {
     }
 
     /// A record cut short, as when cuno is stopped while writing it, is not
-    /// trusted on the inputs it still holds.
+    /// trusted, whatever inputs it still holds.
     ///
     /// Mutation: drop the end line, or accept a record whose count differs;
     /// this test fails.
@@ -1113,9 +1123,9 @@ mod tests {
         assert_eq!(names, [OsString::from("a.obj.cuno-state")]);
     }
 
-    /// A partial file is named after this process, so builds at once never
-    /// share one, and sits in the directory it is given; the longest name
-    /// sits beside the output, at the most digits.
+    /// A partial file is named after this process, so concurrent builds
+    /// never share one, and is placed in the directory it is given. The
+    /// longest name is measured beside the output, with the most digits.
     ///
     /// Mutation: leave the process id out of the name, or measure the
     /// longest name somewhere else; this test fails.
@@ -1133,7 +1143,7 @@ mod tests {
     }
 
     /// Another program with the same arguments is another command, and the
-    /// parts of a command are kept apart: `/Da` then `b` is not `/Dab`.
+    /// parts of a command are kept distinct: `/Da` then `b` is not `/Dab`.
     ///
     /// Mutation: leave the program out of the command, or join the parts
     /// without their lengths; this test fails.
@@ -1166,10 +1176,10 @@ mod tests {
         assert_ne!(a.command(&case.step), b.command(&case.step));
     }
 
-    /// A rule's commands identify it apart: the same words split into
-    /// commands otherwise (`p a then q` as one command, or `p a` then `q`;
-    /// an argument moved to be the next command's), and a later command's
-    /// program alone, are another command (`build.md`, "Custom rules",
+    /// Every command of a rule is part of its identity: the same words split
+    /// into commands differently (`p a then q` as one command, or `p a` then
+    /// `q`; an argument moved to be the next command's), and a later
+    /// command's program alone, make a different command (`build.md`, "Custom rules",
     /// "Deciding what changed").
     ///
     /// Mutation: mark a later command with a word instead of counting the
@@ -1212,11 +1222,11 @@ mod tests {
     }
 
     /// An input whose time and size match the record is not read again: a
-    /// change that keeps both is the one miss the spec accepts, and it shows
-    /// the bytes are not hashed on every build.
+    /// change that keeps both is the one miss the spec accepts, and this
+    /// test shows the bytes are not hashed on every build.
     ///
-    /// Mutation: hash every input every time, or forget what the record says
-    /// of it; this test fails.
+    /// Mutation: hash every input every time, or ignore what the record
+    /// holds for it; this test fails.
     #[test]
     fn a_matching_time_and_size_is_not_read_again() {
         let (case, _) = recorded();
@@ -1298,10 +1308,13 @@ mod tests {
     /// compiler is looked for by its file name. A check is judged the same
     /// way as a compile.
     ///
-    /// Mutation: leave the directories of the files read out of the places
-    /// looked in, look in the compiler's own directories, drop the file
-    /// name for a header of the compiler's own, or judge a check without
-    /// looking; this test fails.
+    /// Mutations:
+    /// - leave the directories of the files read out of the places looked in
+    /// - look in the compiler's own directories
+    /// - drop the file name for a header of the compiler's own
+    /// - judge a check without looking
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_header_is_looked_for_beside_what_read_it_but_not_in_the_compiler() {
         for kind in ["compile", "check"] {

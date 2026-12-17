@@ -1,10 +1,10 @@
 //! Fetched sources in `sources/` of the cuno home
 //! (`docs/en/specs/dependencies.md`, "Fetching and the cache"): a bare
-//! repository per Git URL and a directory per commit, and a directory per
-//! archive, named by its SHA-256; each made in a temporary directory beside
-//! it and renamed into place, so that nothing half-made is ever used, with
-//! the full id it was made for written beside it. One process at a time
-//! works on a repository, or places an archive.
+//! repository per Git URL, a directory per commit, and a directory per
+//! archive, named by its SHA-256. Each directory is made in a temporary
+//! directory beside it and renamed into place, so that nothing half-made is
+//! ever used, and the full id it was made for is written beside it. Only
+//! one process at a time works on a repository or places an archive.
 
 use std::path::{Path, PathBuf};
 
@@ -44,8 +44,8 @@ pub struct Cache<'a> {
     downloader: Result<&'a dyn cuno_fetch::Fetch, String>,
 }
 
-/// The kinds of archive cuno extracts, told by the end of the URL's path
-/// and checked against the archive's first bytes.
+/// The kinds of archive cuno extracts, recognized by the end of the URL's
+/// path and checked against the archive's first bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArchiveKind {
     Zip,
@@ -72,8 +72,9 @@ impl ArchiveKind {
 
     /// Whether `start`, the first bytes of a file, are this kind's: a zip
     /// opens with `PK\x03\x04` (or `PK\x05\x06`, empty), a gzip with
-    /// `1f 8b`. What `tar` would read anyway is refused, so that a URL
-    /// means the same on every host, whatever its `tar` reads.
+    /// `1f 8b`. Anything else is refused even when `tar` could read it, so
+    /// that a URL means the same on every host, whatever that host's `tar`
+    /// reads.
     fn opens(self, start: &[u8]) -> bool {
         match self {
             ArchiveKind::Zip => {
@@ -93,7 +94,7 @@ impl ArchiveKind {
 
     /// What extracts this kind on `host` (`dependencies.md`, "Fetching and
     /// the cache"): Windows' own `tar` reads both; elsewhere GNU `tar` reads
-    /// no zip, so a zip is `unzip`'s.
+    /// no zip, so a zip is extracted with `unzip`.
     fn extractor(self, host: cuno_core::HostOs) -> Extractor {
         match (self, host) {
             (ArchiveKind::TarGz, _) | (ArchiveKind::Zip, cuno_core::HostOs::Windows) => {
@@ -125,8 +126,8 @@ fn outside(name: &str) -> bool {
         || name.split(['/', '\\']).any(|part| part == "..")
 }
 
-/// The file naming the links left out of extracting into `into`: beside
-/// it, so that it is not extracted among the archive's files.
+/// The file listing the links left out when extracting into `into`. It
+/// sits beside `into`, so that it is not mixed in with the archive's files.
 fn exclusions_file(into: &Path) -> PathBuf {
     let mut name = into.as_os_str().to_owned();
     name.push(".links");
@@ -135,11 +136,11 @@ fn exclusions_file(into: &Path) -> PathBuf {
 
 /// The symbolic links an archive holds, by name: each line of `verbose`
 /// (`tar -tvf`) beginning `l` is a link, whose name is the same line of
-/// `names` (`tar -tf`), which lists in the same order. `Err` with a link's
-/// name that cannot be left out as itself: one `tar` would read as a
-/// pattern, or one it does not list as it is, which it does for a name
-/// outside printable ASCII (in the console's code page) and escapes a
-/// backslash or a newline in.
+/// `names` (`tar -tf`), which lists in the same order. Returns `Err` with
+/// the name of a link that cannot be excluded by its own name: one that
+/// `tar` would read as a pattern, or one that `tar` does not list as it
+/// is. `tar` lists a name outside printable ASCII in the console's code
+/// page, and escapes a backslash or a newline in a name.
 fn links_in(names: &str, verbose: &str) -> Result<Vec<String>, String> {
     let mut links = Vec::new();
     for (name, line) in names.lines().zip(verbose.lines()) {
@@ -237,10 +238,10 @@ impl<'a> Cache<'a> {
         )
     }
 
-    /// The archive `wanted` names, in the cache. With `recorded`, the
-    /// SHA-256 `Cuno.lock` holds, one already cached is used as it is;
-    /// otherwise it is downloaded, which `Offline` refuses, and one whose
-    /// SHA-256 is not `recorded` is an error, never a new record. It is
+    /// The archive `wanted` names, in the cache. When the archive with the
+    /// expected SHA-256 is already cached, it is used as it is. Otherwise it
+    /// is downloaded, which `Offline` refuses; an archive whose SHA-256 is
+    /// not the expected one is an error, never a new record. The download is
     /// then checked, extracted and placed under `sources/url/`, one process
     /// at a time.
     pub fn fetch_archive(
@@ -416,10 +417,10 @@ impl<'a> Cache<'a> {
     /// Extracts `file`, a `kind` archive, into the new directory `into`
     /// (`dependencies.md`, "Fetching and the cache"). Names that differ only
     /// in case are refused first, since Windows would keep one of them in
-    /// place of the other; so is, for `unzip`, a name outside `into`, which
-    /// `tar` refuses itself; times are not restored (`tar -m`, `unzip -DD`),
-    /// so that a file dated in the future is not built again on every
-    /// build.
+    /// place of the other. For `unzip`, a name outside `into` is refused too;
+    /// `tar` refuses one itself. Times are not restored (`tar -m`,
+    /// `unzip -DD`), so that a file dated in the future is not built again on
+    /// every build.
     fn extract(
         &self,
         wanted: &Wanted<'_>,
@@ -432,7 +433,7 @@ impl<'a> Cache<'a> {
         let file = file.as_os_str();
         let list: [&std::ffi::OsStr; 2] = match extractor {
             Extractor::Tar => ["-tf".as_ref(), file],
-            // `zipinfo`'s names alone, one a line.
+            // Only the names from `zipinfo`, one per line.
             Extractor::Unzip => ["-Z1".as_ref(), file],
         };
         let listed = self.run_extractor(wanted, extractor, &list, into)?;
@@ -466,7 +467,7 @@ impl<'a> Cache<'a> {
             }
         }
         // Windows' `tar` cannot create a link, and fails the whole
-        // extraction on one: they are left out there
+        // extraction on one, so links are left out on Windows
         // (`dependencies.md`, "Fetching and the cache").
         let mut excluded: Vec<std::ffi::OsString> = Vec::new();
         if extractor == Extractor::Tar && self.fetch_host == cuno_core::HostOs::Windows {
@@ -485,8 +486,8 @@ impl<'a> Cache<'a> {
                 quoted: Vec::new(),
             })?;
             if !links.is_empty() {
-                // In a file: hundreds of names would pass the command
-                // line's length.
+                // The names go in a file: hundreds of them would exceed the
+                // command line's length limit.
                 let list = exclusions_file(into);
                 let text: String = links.iter().map(|l| format!("{l}\n")).collect();
                 std::fs::write(&list, text).map_err(|e| unwritable(&list, e))?;
@@ -565,8 +566,8 @@ impl<'a> Cache<'a> {
         Ok(db)
     }
 
-    /// The commit `reference` of `wanted` names now: fetched from the
-    /// remote, or, offline, as the cached repository last saw it.
+    /// The commit that `reference` of `wanted` names now: fetched from the
+    /// remote, or, offline, as the cached repository last recorded it.
     pub fn resolve(
         &self,
         wanted: &Wanted<'_>,
@@ -662,17 +663,18 @@ impl<'a> Cache<'a> {
 
     /// Holds the repository of `wanted` for this process until the guard
     /// is dropped: two processes fetching into one repository at once make
-    /// git fail on Windows. The operating system lets go when a process
-    /// ends however it ends, so a stopped cuno never holds it. Waiting for
-    /// another cuno is said once (`dependencies.md`, "Fetching and the
-    /// cache").
+    /// git fail on Windows. The operating system releases the lock when a
+    /// process ends, however it ends, so a stopped cuno never holds it.
+    /// Waiting for another cuno is reported once (`dependencies.md`,
+    /// "Fetching and the cache").
     fn exclusive(
         &self,
         wanted: &Wanted<'_>,
         shell: &mut Shell,
     ) -> Result<std::fs::File, ConfigError> {
         let db = self.repository_dir("db", wanted.url);
-        // Offline, nothing is made: a repository not cached is the error.
+        // Offline, nothing is made: a repository that is not cached is an
+        // error.
         if self.network == Network::Offline && !db.is_dir() {
             return Err(not_cached(wanted));
         }
@@ -683,11 +685,11 @@ impl<'a> Cache<'a> {
 }
 
 /// Holds the cache directory `dir` for this process until the guard is
-/// dropped, through `<dir>.lock`, which the operating system lets go of
-/// when a process ends however it ends; `waiting` is called once if
-/// another cuno holds it. One still held after `limit` is its own error,
-/// pointing at the other cuno: the cuno home can be written
-/// (`docs/en/specs/dependencies.md`, "Fetching and the cache").
+/// dropped, through `<dir>.lock`, which the operating system releases
+/// when a process ends, however it ends. `waiting` is called once if
+/// another cuno holds it. A lock still held after `limit` is a separate
+/// error that points at the other cuno, since the cuno home can be
+/// written (`docs/en/specs/dependencies.md`, "Fetching and the cache").
 fn exclusive(
     dir: &Path,
     limit: std::time::Duration,
@@ -713,11 +715,12 @@ fn exclusive(
 }
 
 /// Downloads `url` to `to` with `downloader` on a thread of its own, while
-/// this one shows on the progress line how much of `name` has come,
-/// checked every 200 ms (`docs/en/specs/dependencies.md`, "Fetching and
-/// the cache"): the size of `to`, which [`cuno_fetch::Fetch::download`]
-/// writes as the download comes. The line is cleared when it ends, and
-/// before a panic in the download is raised again here.
+/// the calling thread shows on the progress line how much of `name` has
+/// arrived, checked every 200 ms (`docs/en/specs/dependencies.md`,
+/// "Fetching and the cache"). That amount is the size of `to`, which
+/// [`cuno_fetch::Fetch::download`] writes as the download arrives. The
+/// line is cleared when the download ends, and also before a panic in the
+/// download is raised again here.
 fn download_showing(
     downloader: &dyn cuno_fetch::Fetch,
     name: &str,
@@ -729,8 +732,8 @@ fn download_showing(
     let result = std::thread::scope(|scope| {
         let running = scope.spawn(|| downloader.download(url, to));
         'shown: loop {
-            // Four short sleeps rather than one, so a download that ends
-            // is not kept waiting for the next look.
+            // Four short sleeps rather than one, so that a finished download
+            // does not wait long for the next check.
             for _ in 0..4 {
                 if running.is_finished() {
                     break 'shown;
@@ -743,7 +746,8 @@ fn download_showing(
         }
         match running.join() {
             Ok(result) => result,
-            // The line is not left behind the panic's message.
+            // Cleared so that the line does not remain beside the panic's
+            // message.
             Err(panic) => {
                 shell.progress(None);
                 std::panic::resume_unwind(panic)
@@ -859,7 +863,8 @@ impl std::fmt::Display for CacheId<'_> {
     }
 }
 
-/// What a downloaded archive must be, and whose record says so.
+/// The SHA-256 a downloaded archive must have, and where that value comes
+/// from.
 #[derive(Clone, Copy)]
 pub enum Expected<'e> {
     /// The SHA-256 `Cuno.lock` records.
@@ -970,7 +975,7 @@ fn pinned_tools(host: cuno_core::HostOs) -> Result<&'static PinnedTools, ConfigE
     }
 }
 
-/// The error for a host with no CMake and Ninja of cuno's.
+/// The error for a host for which cuno has no CMake and Ninja.
 fn no_pinned_tools(os: &str) -> ConfigError {
     ConfigError {
         message: format!("cuno has no CMake and Ninja to build a recipe with on {os}"),
@@ -1146,8 +1151,8 @@ fn failed(wanted: &Wanted<'_>, failed: GitFailure) -> ConfigError {
         ),
         location: None,
         help: Some("check the URL, and that git can reach it".to_owned()),
-        // git's output on the lines that follow (`dependencies.md`), each
-        // a line of its own, as a message's text is one line.
+        // git's output goes on the following lines (`dependencies.md`),
+        // each on its own line, since a message's text is a single line.
         quoted: failed
             .output
             .trim_end()
@@ -1158,7 +1163,7 @@ fn failed(wanted: &Wanted<'_>, failed: GitFailure) -> ConfigError {
 }
 
 /// The error for a place in the cache that cannot be written, or whose
-/// lock the file system cannot take: the cuno home's one error
+/// lock the file system cannot take: the cuno home's single error
 /// ([`cuno_core::held::HomeUnwritable`]).
 fn unwritable(path: &Path, e: std::io::Error) -> ConfigError {
     home_error(cuno_core::held::HomeUnwritable::new(path, e))
@@ -1229,10 +1234,10 @@ mod tests {
         assert!(text.ends_with("\r\x1b[K"), "{text:?}");
     }
 
-    /// A cache directory another cuno holds is waited for, said once; one
-    /// still held after the limit is its own error, pointing at the other
-    /// cuno, not the unwritable one (`dependencies.md`, "Fetching and the
-    /// cache").
+    /// A cache directory another cuno holds is waited for, and the wait is
+    /// reported once. A lock still held after the limit is a separate error
+    /// that points at the other cuno, not the unwritable-home error
+    /// (`dependencies.md`, "Fetching and the cache").
     ///
     /// Mutation: map a held lock to the unwritable error again, never call
     /// `waiting`, or word the `Waiting` line otherwise; this test fails.
@@ -1262,10 +1267,11 @@ mod tests {
         );
     }
 
-    /// A place in the cache that cannot be written says to make it
-    /// writable; one whose lock the file system cannot take says to move
-    /// the cuno home (`dependencies.md`, "Fetching and the cache"): the
-    /// cuno home's one error, which the recipe builds show too.
+    /// For a place in the cache that cannot be written, the error says to
+    /// make it writable; for one whose lock the file system cannot take, it
+    /// says to move the cuno home (`dependencies.md`, "Fetching and the
+    /// cache"). This is the cuno home's single error, which the recipe
+    /// builds show too.
     ///
     /// Mutation: give the cache a message or help of its own; this test
     /// fails.
@@ -1363,13 +1369,13 @@ mod tests {
 
     /// The variables Info-ZIP's `unzip` and `zipinfo` read their options
     /// from, written out rather than read from
-    /// [`cuno_core::child::Child::Unzip`]'s list, so that a name dropped there is
-    /// one this test still sets and sees reach `unzip`.
+    /// [`cuno_core::child::Child::Unzip`]'s list, so that a name dropped from
+    /// that list is still set by this test, which then sees it reach `unzip`.
     const UNZIP_READS: [&str; 4] = ["UNZIP", "UNZIPOPT", "ZIPINFO", "ZIPINFOOPT"];
 
     /// A runner that records each program and command line, and whether
-    /// any variable `unzip` reads reached it, answering every command with
-    /// `listing` on its standard output.
+    /// any variable `unzip` reads reached it, returning `listing` as the
+    /// standard output of every command.
     struct Listing {
         listing: &'static str,
         ran: std::cell::RefCell<Vec<(PathBuf, Vec<std::ffi::OsString>, bool)>>,
@@ -1435,8 +1441,8 @@ mod tests {
 
     /// Off Windows a zip is listed with `unzip -Z1`, then extracted with
     /// `unzip` into the directory, times not restored, with none of the
-    /// variables it reads; a .tar.gz is still `tar`'s, and on Windows a
-    /// zip is too.
+    /// variables it reads. A .tar.gz is still extracted with `tar`, and on
+    /// Windows so is a zip.
     ///
     /// Mutation: extract zips with `tar` on Linux or on a host cuno does
     /// not name, leave the variables in (any one of the four dropped from
@@ -1585,8 +1591,9 @@ mod tests {
     /// Each host fetches its own official CMake and Ninja; a host with none
     /// is an error naming it.
     ///
-    /// Mutation: give Linux the Windows archives, macOS or another system
-    /// Linux's, or change any URL, SHA-256 or executable; this test fails.
+    /// Mutation: give Linux the Windows archives, give macOS or another
+    /// system Linux's archives, or change any URL, SHA-256 or executable;
+    /// this test fails.
     #[test]
     fn each_host_pins_its_own_cmake_and_ninja() {
         let linux = pinned_tools(cuno_core::HostOs::Linux).unwrap();
@@ -1733,7 +1740,7 @@ mod tests {
             .unwrap()
             .modified()
             .unwrap();
-        // Not 2020, as the archive records.
+        // Dated when extracted, not 2020 as the archive records.
         let recent = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         assert!(modified > recent, "{modified:?}");
 
@@ -1796,10 +1803,11 @@ mod tests {
         assert!(holds(&placed, CacheId::Repository("abcd1")).is_err());
     }
 
-    /// An archive's kind is the end of its URL's path, in any case, with a
-    /// query or fragment after it; anything else is no kind cuno extracts.
+    /// An archive's kind is the end of its URL's path, in any letter case,
+    /// with a query or fragment after it; any other ending is not a kind cuno
+    /// extracts.
     ///
-    /// Mutation: read the kind from the whole URL, compare the case, or
+    /// Mutation: read the kind from the whole URL, compare case-sensitively, or
     /// accept another ending; this test fails.
     #[test]
     fn an_archive_is_known_by_its_path() {
@@ -1817,12 +1825,17 @@ mod tests {
         }
     }
 
-    /// A verbose listing's `l` lines are the links, named by the plain
-    /// listing's same lines; one a pattern would match more than itself is
-    /// refused by name.
+    /// The `l` lines of a verbose listing are the links, each named by the
+    /// same line of the plain listing. A link whose name, read as a pattern,
+    /// would match more than itself is refused by name.
     ///
-    /// Mutation: take every entry, none, the verbose line as the name, or
-    /// accept a pattern character; this test fails.
+    /// Mutations:
+    /// - take every entry
+    /// - take none
+    /// - take the verbose line as the name
+    /// - accept a pattern character
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_links_an_archive_holds_are_read_from_its_listings() {
         let names = "lib-1/\nlib-1/a.c\nlib-1/old/Makefile\nlib-1/old/Makefile.dev\n";
@@ -1842,8 +1855,8 @@ mod tests {
             Err("x/a*".to_owned())
         );
         assert_eq!(links_in(names, ""), Ok(Vec::new()));
-        // Listed otherwise than they are named: in the console's code page,
-        // or with an escape.
+        // Listed differently from their real names: in the console's code
+        // page, or with an escape.
         for name in ["x/\u{fffd}lnk", "x/bs\\\\lnk", "x/nl\\nlnk"] {
             assert_eq!(
                 links_in(

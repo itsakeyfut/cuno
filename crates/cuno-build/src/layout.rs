@@ -35,9 +35,10 @@ fn ascii_name(name: &std::ffi::OsStr) -> OsString {
 }
 
 /// [`ascii_name`] for a name that is not Unicode (on Windows, one holding
-/// an unpaired surrogate): each UTF-16 unit that is not ASCII, and `%`,
-/// written `%u` and four hex digits, which no Unicode name's encoding
-/// holds, so two such names never become one, nor one another's.
+/// an unpaired surrogate): each UTF-16 unit that is not ASCII, and `%`, is
+/// written as `%u` and four hex digits, which no Unicode name's encoding
+/// contains. Two such names never map to one, and none maps to a Unicode
+/// name's encoding.
 #[cfg(windows)]
 fn unpaired_name(name: &std::ffi::OsStr) -> OsString {
     use std::os::windows::ffi::OsStrExt;
@@ -52,7 +53,7 @@ fn unpaired_name(name: &std::ffi::OsStr) -> OsString {
 }
 
 /// [`ascii_name`] for a name that is not UTF-8: each byte that is not
-/// ASCII, and `%`, written `%u00` and two hex digits.
+/// ASCII, and `%`, is written as `%u00` and two hex digits.
 #[cfg(not(windows))]
 fn unpaired_name(name: &std::ffi::OsStr) -> OsString {
     use std::os::unix::ffi::OsStrExt;
@@ -85,7 +86,7 @@ pub const MARKER: &str = ".cuno-target";
 /// The output directory, claimed: marked as cuno's when it could be
 /// (`docs/en/specs/build.md`, "Output directory"). Only [`claim`] makes
 /// one, so a function that takes a `Claimed` cannot be called before the
-/// directory was claimed: the compiler holds the order. Most writers keep
+/// directory was claimed: the compiler enforces the order. Most writers keep
 /// it only as that proof and write at paths their layout gives them;
 /// [`Claimed::dir`] is for one that has no other way to the directory.
 #[derive(Debug)]
@@ -98,21 +99,22 @@ impl Claimed {
     }
 }
 
-/// `target_dir` marked as cuno's when it is not there yet or is empty
-/// (created, with [`MARKER`] written in it), and handed back claimed. A
+/// Marks `target_dir` as cuno's when it does not exist yet or is empty
+/// (creating it and writing [`MARKER`] in it), and returns it claimed. A
 /// directory that already holds something unmarked is left as it is, since
-/// cuno cannot tell it made it.
+/// cuno cannot tell whether it made it.
 ///
 /// A mark that cannot be written is not an error: a directory that cannot
-/// take it cannot take what is written next either, and that write says so
-/// in its own words; one left unmarked only makes `cuno clean` refuse it
+/// take it cannot take what is written next either, and that write reports
+/// its own error. A directory left unmarked only makes `cuno clean` refuse it
 /// (`docs/en/specs/build.md`, "Output directory").
 pub fn claim(target_dir: &cuno_manifest::OutputDir) -> Claimed {
     let _ = mark(target_dir);
     Claimed(target_dir.clone())
 }
 
-/// The marking [`claim`] does, with the error it leaves out.
+/// The marking that [`claim`] does, returning the error that [`claim`]
+/// ignores.
 fn mark(target_dir: &cuno_manifest::OutputDir) -> io::Result<()> {
     let target_dir = target_dir.as_path();
     if target_dir.join(MARKER).is_file() {
@@ -152,8 +154,8 @@ pub fn profile_dirs_listed() -> String {
 
 /// The directory of [`PROFILE_DIRS`] an executable named `name` would
 /// collide with, compared without case: refused on every target, so that
-/// a project that builds on one system builds on the others, where the
-/// executables have no suffix or the disk does not tell case apart
+/// a project that builds on one system builds on the others, where
+/// executables have no suffix or the file system does not distinguish case
 /// (`docs/en/specs/project-layout.md`, "Entry files and package body").
 pub fn profile_dir_named(name: &str) -> Option<&'static str> {
     PROFILE_DIRS
@@ -189,7 +191,8 @@ pub struct Layout {
     /// How the host compares names, deciding whether a path is inside
     /// another.
     host: HostOs,
-    /// What the build makes programs for, which names its files.
+    /// The target the build makes programs for, which decides its file
+    /// names.
     target: Target,
     variant: Variant,
 }
@@ -247,8 +250,8 @@ impl Layout {
         }
     }
 
-    /// The same layout with its steps run in `dir`, a workspace's root, whose
-    /// paths it then writes from (`docs/en/specs/manifest.md`, "What is
+    /// The same layout with its steps run in `dir`, a workspace's root, and
+    /// its paths written relative to `dir` (`docs/en/specs/manifest.md`, "What is
     /// shared").
     pub fn running_in(mut self, dir: &Path) -> Layout {
         self.runs_in = paths::lexical(dir);
@@ -324,7 +327,7 @@ impl Layout {
     }
 
     /// `<objects dir>/<package>/pch`, where `package`'s precompiled header
-    /// is made: apart for the program and the test build, whose headers
+    /// is made: separate for the program and the test build, whose headers
     /// are compiled with `CUNO_TEST` and so differ (`docs/en/specs/build.md`,
     /// "Build settings").
     pub fn pch_dir(&self, package: &str) -> PathBuf {
@@ -374,18 +377,19 @@ impl Layout {
 
     /// The stamp `cuno check` leaves for `source` of `package` once it is
     /// checked: where [`Layout::object`] would be, ending `.check` instead.
-    /// It assumes and panics as [`Layout::object`] does.
+    /// It has the same precondition, and panics the same way, as
+    /// [`Layout::object`].
     pub fn check_stamp(&self, package: &str, source: &Path) -> PathBuf {
         self.beside_object(package, source, ".check")
     }
 
     /// `source`'s path under `obj/<package>`, with `suffix` added to its
     /// name. Panics on a `source` outside the project, as
-    /// [`Layout::object`] says.
+    /// [`Layout::object`] does.
     ///
-    /// Its directory is compared as where it leads, and the file by where
-    /// its name sits, so a source that is itself a link to a file outside
-    /// the project still gets an object here, as does one in a `src/` that
+    /// Its directory is compared by where it leads (links followed), and
+    /// the file by the directory its name is in, so a source that is itself
+    /// a link to a file outside the project still gets an object here, as does one in a `src/` that
     /// is a link leading out of the project (`docs/en/specs/project-layout.md`,
     /// "Source collection and linking").
     fn beside_object(&self, package: &str, source: &Path, suffix: &str) -> PathBuf {
@@ -398,9 +402,9 @@ impl Layout {
         };
         // A source a custom rule made sits in the package's generated-files
         // directory, which may be outside the project; its object is named
-        // from there, under `gen` (`build.md`, "Custom rules"). Asked
+        // from there, under `gen` (`build.md`, "Custom rules"). Checked
         // before the project root, which holds the default output directory:
-        // asked after, the object would be named `target/<profile>/gen/...`.
+        // checked after, the object would be named `target/<profile>/gen/...`.
         // No source of the package's own is named `gen/...`, since its
         // places are `src/` and `tests/`.
         let generated = |dir: &Path| {
@@ -408,7 +412,7 @@ impl Layout {
         };
         // A unity build's batch is named from its directory, under `unity`,
         // where no source of the package's own can be (they are in `src/`
-        // and `tests/`). Asked first: the batches are inside the default
+        // and `tests/`). Checked first: the batches are inside the default
         // output directory, which is inside the root, and named from the
         // root they would be `target/<profile>/obj/...` within `obj/`.
         let unity = |dir: &Path| {
@@ -445,10 +449,11 @@ impl Layout {
         }
     }
 
-    /// `path` written from the root package's directory when it is inside
-    /// it, where every step runs, a dependency's included, or as it is: for
-    /// a compiler whose tools cannot open a path that is not ASCII, which
-    /// the root's own may be (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
+    /// `path` relative to the root package's directory, where every step
+    /// runs (a dependency's included), when it is inside it, or unchanged
+    /// otherwise. This is for a compiler whose tools cannot open a path that
+    /// is not ASCII, which the root's own path may be
+    /// (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
     pub fn from_root(&self, path: &Path) -> PathBuf {
         match paths::relative(&paths::lexical(path), &self.runs_in, self.host.name_case()) {
             Some(relative) if !relative.as_os_str().is_empty() => relative,
@@ -487,7 +492,7 @@ impl Layout {
     }
 
     /// The file `file` of a library (`<name>.lib`, `lib<name>.a`, an import
-    /// library, a PDB): `lib/<file>` in the profile's directory, apart from
+    /// library, a PDB): `lib/<file>` in the profile's directory, separate from
     /// the executables, whose links write a PDB of their own name
     /// (`docs/en/specs/project-layout.md`, "Libraries"). Only a program's
     /// layout has one; asking a test layout is a bug in cuno.
@@ -497,7 +502,7 @@ impl Layout {
     }
 
     /// The test executable `name` of `package`:
-    /// `test/<package>/bin/<name>`, apart from both the objects and the
+    /// `test/<package>/bin/<name>`, separate from both the objects and the
     /// program (`docs/en/specs/build.md`, "Output directory"). Only a test
     /// layout has one; asking another is a bug in cuno.
     pub fn test_exe(&self, package: &str, name: &str) -> PathBuf {
@@ -545,8 +550,8 @@ impl Layout {
     }
 
     /// The object of the benchmark runtime's `file` for `package`:
-    /// `bench/<package>/cuno/<file>.obj` (`.o` on Linux), apart from the
-    /// project's objects as the runtime lies outside the project.
+    /// `bench/<package>/cuno/<file>.obj` (`.o` on Linux), separate from the
+    /// project's objects, as the runtime lies outside the project.
     pub fn bench_runtime_object(&self, package: &str, file: &str) -> PathBuf {
         self.bench_dir()
             .join(package)
@@ -585,8 +590,8 @@ mod tests {
 
     /// A dependency's objects are named from its own directory, into the
     /// root's output directory, and every path is written from where the
-    /// steps run, the root package's: for GCC, whose tools take a path from
-    /// there.
+    /// steps run, the root package's. This is for GCC, whose tools are
+    /// given paths relative to there.
     ///
     /// Mutation: name a dependency's objects from the root, or write its
     /// paths from its own directory; this test fails.
@@ -626,9 +631,13 @@ mod tests {
         )
     }
 
-    /// Mutation: name `dev`'s directory `dev`, put objects beside the
-    /// executables, flatten an object's path, or drop the source's own
-    /// extension from its object's name; this test fails.
+    /// Mutations:
+    /// - name `dev`'s directory `dev`
+    /// - put objects beside the executables
+    /// - flatten an object's path
+    /// - drop the source's own extension from its object's name
+    ///
+    /// Each makes this test fail.
     #[test]
     fn every_output_has_its_own_place_in_the_profile_dir() {
         let dev = layout(Profile::DEV);
@@ -691,7 +700,7 @@ mod tests {
         );
     }
 
-    /// Names that are not Unicode stay apart: each unpaired surrogate is
+    /// Names that are not Unicode stay distinct: each unpaired surrogate is
     /// written as itself, never as one replacement character.
     ///
     /// Mutation: read such a name lossily; this test fails.
@@ -735,7 +744,7 @@ mod tests {
     /// A source a rule made is named from the generated-files directory,
     /// under `gen`, whether the output directory is in the project or not.
     ///
-    /// Mutation: ask the project root first, or name it from the root
+    /// Mutation: check the project root first, or name it from the root
     /// alone; this test fails.
     #[test]
     fn a_generated_source_is_named_from_the_generated_files_directory() {
@@ -799,7 +808,7 @@ mod tests {
     }
 
     /// Every directory a build makes in the profile's directory is one
-    /// [`PROFILE_DIRS`] names, so an executable is refused that name; and
+    /// [`PROFILE_DIRS`] names, so an executable with that name is refused; and
     /// the program's and the tests' executables both reach the profile's
     /// directory, where the shared libraries are, by
     /// [`Layout::shared_libraries_from_executables`].
@@ -840,7 +849,7 @@ mod tests {
     }
 
     /// A Linux target's executables, test executables and objects are
-    /// named as build.md, "Output", says: no suffix, and `.o`; a Windows
+    /// named as build.md, "Output", specifies: no suffix, and `.o`; a Windows
     /// target's end in `.exe` and `.obj` (the tests above). The target names
     /// them, not the host: a Windows host laying out a Linux build names
     /// them the same.
@@ -1093,7 +1102,7 @@ mod tests {
         layout(Profile::DEV).runtime_object("app", "test_main.c");
     }
 
-    /// Mutation: name the directory otherwise, or put it in a profile's;
+    /// Mutation: name the directory differently, or put it in a profile's;
     /// this test fails.
     #[test]
     fn recipes_are_copied_beside_the_profiles() {

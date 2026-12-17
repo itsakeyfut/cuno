@@ -1,9 +1,10 @@
-//! Running tests so that they count, and reporting what they counted:
-//! the earlier run's counts removed, each test given where to count, MSVC's
-//! collector and instrumented copies, and the tools that read the counts
-//! run, kept to the tested packages' `src/`, written as LCOV and summed up
-//! (`docs/en/specs/testing.md`, "Coverage"). Which tools, and whether the
-//! compiler can count at all, are the caller's to decide.
+//! Running tests with coverage counting, and reporting the counts. This
+//! removes the earlier run's counts, tells each test where to write its
+//! counts, sets up MSVC's collector and instrumented copies, and runs the
+//! tools that read the counts. The result is limited to the tested
+//! packages' `src/`, written as LCOV and summarized
+//! (`docs/en/specs/testing.md`, "Coverage"). The caller decides which tools
+//! to use, and whether the compiler can count at all.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -71,9 +72,9 @@ pub struct Coverage {
 }
 
 impl Coverage {
-    /// The coverage of a run that counts with `tools` into `dir`
-    /// (`<profile dir>/coverage`), of `packages`, each its `src/` and its
-    /// directory in the test build; `root` is the project's, or the
+    /// The coverage of a run that counts with `tools` into `dir` (`<profile
+    /// dir>/coverage`), for `packages`, each given as its `src/` and its
+    /// directory in the test build. `root` is the project's root, or the
     /// workspace's, where the steps ran.
     pub fn new(
         tools: Tools,
@@ -99,9 +100,9 @@ impl Coverage {
 }
 
 impl Coverage {
-    /// Removes the earlier run's counts and report, so neither is taken
-    /// for this run's: what cannot be removed is left to the run's own
-    /// writes to fail on.
+    /// Removes the earlier run's counts and report, so neither is mistaken
+    /// for this run's. Whatever cannot be removed is left, and the run's
+    /// own writes fail on it.
     pub fn clear(&self) {
         let _ = std::fs::remove_dir_all(&self.dir);
         if matches!(self.tools, Tools::Gcov { .. }) {
@@ -143,17 +144,18 @@ impl Coverage {
             session.as_str().into(),
             "--output-format".into(),
             "cobertura".into(),
-            // In the directory it writes to and named from there: the tool
-            // starts its background process without quoting the path, so
-            // a path holding a space would never start (testing.md,
-            // "Coverage").
+            // Run in the directory the tool writes to, with the file name
+            // relative to it: the tool starts its background process
+            // without quoting the path, so a path holding a space would
+            // never start (testing.md, "Coverage").
             "--output".into(),
             COBERTURA.into(),
             "--nologo".into(),
         ];
-        // The collector keeps running in the background, holding whatever
-        // streams it was given open: waited for by its exit alone, with
-        // none, or cuno would wait for the collector to end.
+        // The collector keeps running in the background and holds open
+        // whatever streams it was given. So it is given none, and only its
+        // exit is waited for; otherwise cuno would wait for the collector
+        // to end.
         let started = cuno_core::program::command(console, &args, env, &self.dir)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -172,9 +174,9 @@ impl Coverage {
         }
     }
 
-    /// The executable to run for `exe`: itself, or for MSVC a copy of it
-    /// the counting is put into, in the coverage directory. A copy that
-    /// cannot be made is warned about, and `exe` runs uncounted.
+    /// The executable to run for `exe`: `exe` itself, or for MSVC an
+    /// instrumented copy of it in the coverage directory. A copy that
+    /// cannot be made is warned about, and `exe` runs without counting.
     pub fn executable(&self, exe: PathBuf, package: &str, env: &Env, shell: &mut Shell) -> PathBuf {
         let (Tools::Microsoft { console }, Some(session)) = (&self.tools, &self.session) else {
             return exe;
@@ -193,8 +195,8 @@ impl Coverage {
             copy.as_os_str().into(),
             "--nologo".into(),
         ];
-        // The tool can fail and still exit 0: the copy says whether it
-        // worked (testing.md, "Coverage").
+        // The tool can fail and still exit 0: whether the copy exists shows
+        // whether it worked (testing.md, "Coverage").
         let _ = std::fs::remove_file(&copy);
         match run(console, &args, env, &self.root) {
             Ok(_) if copy.is_file() => copy,
@@ -210,10 +212,10 @@ impl Coverage {
     }
 
     /// Reads what the run counted, keeps the tested packages' `src/`,
-    /// writes `lcov.info` and prints the summary; a count that cannot be
-    /// read or a file that cannot be written is warned about, and leaves
-    /// the exit code to the tests (`testing.md`, "Coverage").
-    /// `executables` are the test executables as built.
+    /// writes `lcov.info` and prints the summary. A count that cannot be
+    /// read or a file that cannot be written is warned about, and the exit
+    /// code is left to the tests (`testing.md`, "Coverage"). `executables`
+    /// are the test executables as built.
     pub fn finish(&mut self, executables: &[PathBuf], env: &Env, cwd: &Path, shell: &mut Shell) {
         let read = match self.read(executables, env) {
             Ok(Some(read)) => read,
@@ -287,8 +289,8 @@ impl Coverage {
                     merged.as_os_str().into(),
                 ];
                 run(profdata, &args, env, &self.root)?;
-                // The executables in a response file, as a workspace's can
-                // outgrow Windows' command line.
+                // The executables go in a response file, as a workspace's
+                // executables can outgrow Windows' command line.
                 let mut objects = String::new();
                 for (i, exe) in executables.iter().enumerate() {
                     if i > 0 {
@@ -319,11 +321,13 @@ impl Coverage {
                 }
                 let mut out = Lines::default();
                 // In as many runs as Windows' command line needs: each
-                // object's counts are its own, so the runs add up.
+                // object's counts are separate, so the runs' results add
+                // up.
                 for batch in batches(&gcda, MOST_GCOV_ARGUMENTS) {
                     let mut args: Vec<OsString> = vec!["--json-format".into(), "--stdout".into()];
                     args.extend(batch.iter().map(OsString::from));
-                    // Where the compiles ran, as their sources' paths are.
+                    // Where the compiles ran, since their sources' paths
+                    // are relative to it.
                     let text = run(gcov, &args, env, &self.root)?;
                     out.add(super::read_gcov_json(&text)?);
                 }
@@ -361,8 +365,9 @@ fn quoted(path: &Path) -> String {
     }
 }
 
-/// `paths` in runs whose lengths, a space after each, stay under `most`
-/// characters; a path longer than that alone is a run of its own.
+/// Splits `paths` into runs whose lengths, counting a space after each
+/// path, stay under `most` characters; a path longer than that is a run of
+/// its own.
 fn batches(paths: &[PathBuf], most: usize) -> Vec<&[PathBuf]> {
     let mut out = Vec::new();
     let (mut start, mut length) = (0, 0);
@@ -424,7 +429,7 @@ mod tests {
     use super::*;
 
     /// `.gcda` paths are split into runs that stay under the limit, each
-    /// path in exactly one, in order; one longer than the limit alone is a
+    /// path in exactly one run, in order; a path longer than the limit is a
     /// run of its own.
     ///
     /// Mutation: give every path to one run; drop the last run; this test

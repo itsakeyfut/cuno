@@ -90,10 +90,15 @@ fn workspace() -> Project {
 /// the package's include directories, definitions and standard. A second
 /// run gives every project the same GUID.
 ///
-/// Mutation: drop `--release` from Release, point the debugger at the
-/// other profile or another directory, list a dependency, put the library
-/// first, lose an include directory, a definition or the standard, or
-/// change a GUID between runs; this test fails.
+/// Mutations:
+/// - drop `--release` from Release
+/// - point the debugger at the other profile or another directory
+/// - list a dependency
+/// - put the library first
+/// - lose an include directory, a definition or the standard
+/// - change a GUID between runs
+///
+/// Each of these makes this test fail.
 #[cfg(windows)]
 #[test]
 fn ide_vs_writes_a_makefile_project_per_program() {
@@ -222,8 +227,9 @@ fn ide_vs_solution_builds_with_msbuild() {
     assert!(p.path().join("ws/target/debug/game.exe").is_file());
 }
 
-/// A compiler VS's debugger cannot read is said, with the help to select
-/// one it can, the solution still written. Runs where GCC is installed;
+/// A compiler whose debug information VS's debugger cannot read is
+/// reported, with help to select one it can, and the solution is still
+/// written. Runs where GCC is installed;
 /// `the_help_to_select_another_compiler_follows_the_pdb` holds the rule
 /// where it is not.
 ///
@@ -289,12 +295,16 @@ fn ide_vs_is_refused_off_windows() {
 
 /// The solution of a package is named after the package, whatever its
 /// directory; the output directory it makes is cuno's, so `cuno clean`
-/// removes it; a file there without cuno's mark is kept and said; and a
+/// removes it; a file there without cuno's mark is kept and reported; and a
 /// workspace of no members is refused as `cuno build` refuses it.
 ///
-/// Mutation: name the solution after the directory, leave the output
-/// directory unmarked, overwrite a file cuno did not write, or write an
-/// empty solution for an empty workspace; this test fails.
+/// Mutations:
+/// - name the solution after the directory
+/// - leave the output directory unmarked
+/// - overwrite a file cuno did not write
+/// - write an empty solution for an empty workspace
+///
+/// Each of these makes this test fail.
 #[cfg(windows)]
 #[test]
 fn ide_vs_writes_only_what_is_cuno_s() {
@@ -432,10 +442,16 @@ fn vscode_file(p: &Project, dir: &str, name: &str) -> serde_json::Value {
 /// debug information needs (`docs/en/specs/commands.md`, "`cuno ide
 /// vscode`").
 ///
-/// Mutation: drop the pre-launch build, start another profile's
-/// executable or from another directory, write a path whole, leave out a
-/// member's program, describe a dependency's, lose the selected
-/// compiler's error format, or take the wrong debugger; this test fails.
+/// Mutations:
+/// - drop the pre-launch build
+/// - start another profile's executable, or start it from another directory
+/// - write a path whole
+/// - leave out a member's program
+/// - describe a dependency's program
+/// - lose the selected compiler's error format
+/// - take the wrong debugger
+///
+/// Each of these makes this test fail.
 #[test]
 fn ide_vscode_writes_tasks_and_a_launch_per_program() {
     use support::compilers::{Compiler, Language, require};
@@ -538,7 +554,7 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
     assert!(!p.path().join("ws/game/.vscode").exists());
 }
 
-/// A file in `.vscode/` that cuno did not write is kept and said; the
+/// A file in `.vscode/` that cuno did not write is kept and reported; the
 /// other is still written.
 ///
 /// Mutation: overwrite a file without cuno's mark; this test fails.

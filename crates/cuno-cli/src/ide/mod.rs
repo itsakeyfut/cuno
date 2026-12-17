@@ -12,14 +12,14 @@ use cuno_core::{CunoError, ExitClass};
 /// profile may take: change it with `cuno_manifest::RESERVED_PROFILE_NAMES`.
 pub(crate) const IDE_DIR: &str = "ide";
 
-/// Whether the file at `path` is somebody else's, to be kept rather than
-/// written: there, and either not text or without cuno's mark, which
-/// `marked` looks for, a byte order mark before it skipped
+/// Whether the file at `path` belongs to the user and must be kept rather
+/// than written: it exists, and it is either not text or lacks cuno's mark.
+/// `marked` checks for the mark after a leading byte order mark is skipped
 /// (`docs/en/specs/commands.md`, "`cuno ide vscode`").
 pub(crate) fn kept(path: &std::path::Path, marked: impl Fn(&str) -> bool) -> bool {
     match std::fs::read(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        // A directory, or one cuno cannot read: not one it wrote.
+        // A directory, or a file cuno cannot read: cuno did not write it.
         Err(_) => true,
         Ok(bytes) => match String::from_utf8(bytes) {
             Err(_) => true,
@@ -81,10 +81,10 @@ mod tests {
         assert!(cuno_manifest::RESERVED_PROFILE_NAMES.contains(&IDE_DIR));
     }
 
-    /// A file is written over only when it carries cuno's mark: one that
-    /// is not there is written; one without the mark, one not UTF-8, and
-    /// one that is not a file are kept; a byte order mark before the mark
-    /// is no reason to keep it.
+    /// A file is written over only when it carries cuno's mark. A missing
+    /// file is written. A file without the mark, a file that is not UTF-8,
+    /// and something that is not a file are kept. A byte order mark before
+    /// the mark does not cause the file to be kept.
     ///
     /// Mutation: write over a file that cannot be read as text, or read a
     /// byte order mark as part of the first line; this test fails.

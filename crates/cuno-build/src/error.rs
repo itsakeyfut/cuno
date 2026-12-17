@@ -198,8 +198,8 @@ pub enum BuildError {
         reason: String,
     },
     /// A recipe's build in the cuno home that cannot be written, or whose
-    /// lock the file system cannot take: the cuno home's one error, as the
-    /// cache shows it (`docs/en/specs/dependencies.md`, "Fetching and the
+    /// lock the file system cannot take: reported as the same cuno home
+    /// error the cache reports (`docs/en/specs/dependencies.md`, "Fetching and the
     /// cache").
     HomeUnwritable(cuno_core::held::HomeUnwritable),
     /// `cuno run` without `--bin`, and more than one executable.
@@ -214,7 +214,7 @@ pub enum BuildError {
         /// The executables' names, comma separated.
         available: String,
     },
-    /// A compile or a link failed; the compiler said why.
+    /// A compile or a link failed; the compiler's output says why.
     Failed {
         /// The package.
         package: String,
@@ -229,8 +229,8 @@ pub enum BuildError {
         /// The path.
         path: PathBuf,
     },
-    /// A path LLVM's lld-link or llvm-lib would write that holds `%`, which
-    /// they cannot (`docs/en/specs/toolchain.md`, "Linker").
+    /// A path LLVM's lld-link or llvm-lib would write that contains `%`,
+    /// which they cannot write (`docs/en/specs/toolchain.md`, "Linker").
     PercentInPath {
         /// The path, as it would be written.
         path: PathBuf,
@@ -699,8 +699,8 @@ mod tests {
     }
 
     /// A recipe build's place in the cuno home that cannot be written, or
-    /// whose lock cannot be taken, reads as the cache's does, with its
-    /// help, exit code 3 (`dependencies.md`, "Fetching and the cache").
+    /// whose lock cannot be taken, is reported as the cache's error is,
+    /// with its help, exit code 3 (`dependencies.md`, "Fetching and the cache").
     ///
     /// Mutation: give `HomeUnwritable` a message or help of its own, or
     /// another exit class; this test fails.

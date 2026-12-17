@@ -102,12 +102,12 @@ pub enum ToolchainError {
         compiler: &'static str,
         /// Its version.
         version: Version,
-        /// The Clang version the library asks for, as written, if it says.
+        /// The Clang version the library asks for, as written, if it names one.
         needed: Option<String>,
         /// The library's message.
         message: String,
     },
-    /// The compiler selected did not say where its headers or libraries
+    /// The compiler selected did not report where its headers or libraries
     /// are (`toolchain.md`, "MinGW (GCC)"; Clang on Linux, its headers),
     /// which the build needs to know.
     DriverUnreadable {
@@ -115,7 +115,7 @@ pub enum ToolchainError {
         compiler: &'static str,
         /// Its driver.
         path: PathBuf,
-        /// What it was asked.
+        /// The query it was run with.
         asked: &'static str,
         /// What it printed, or why it could not run.
         output: String,
@@ -317,8 +317,8 @@ const APPLE_CLANG: &str = crate::compiler::CompilerKind::AppleClang.name();
 /// How to install the GCC cuno uses: MSYS2's UCRT64 environment.
 const MSYS2_GCC: &str = "https://www.msys2.org/, then `pacman -S mingw-w64-ucrt-x86_64-gcc`";
 
-/// What an error found of a compiler or tool, which decides what its help
-/// asks the user to do.
+/// What an error found of a compiler or tool. This decides what its help
+/// tells the user to do.
 #[derive(Clone, Copy)]
 enum Found {
     /// No copy.
@@ -326,7 +326,7 @@ enum Found {
     /// Copies, none of them usable (on Windows, an LLVM built for MinGW
     /// among them).
     NoneUsable,
-    /// The one selected, which did not answer what it was asked.
+    /// The one selected, which did not report what it was queried for.
     Broken,
 }
 
@@ -334,9 +334,9 @@ enum Found {
 /// `found`: on Windows GCC is MSYS2's UCRT64 one (`toolchain.md`, "MinGW
 /// (GCC)") and the rest come from LLVM's releases; on Linux each comes
 /// from the distribution's packages (`toolchain.md`, "Linux").
-/// `HostOs::Other` is reached by what needs no target and so runs on any
-/// host: `cuno fmt` looking for clang-format, `cuno toolchain list` and
-/// `cuno doctor` looking for everything.
+/// `HostOs::Other` is reached by commands that need no target and so run
+/// on any host: `cuno fmt` looking for clang-format, `cuno toolchain list`
+/// and `cuno doctor` looking for everything.
 fn how_to_install(found: Found, compiler: &str, host: HostOs) -> String {
     let verb = match found {
         Found::Nothing | Found::NoneUsable => "install",
@@ -835,7 +835,7 @@ mod tests {
 
     /// On Linux a compiler or tool not found, or none usable, is to be
     /// installed from the distribution's packages, and a GCC that cannot
-    /// say where its files are reinstalled the same way; MSYS2 and LLVM's
+    /// report where its files are reinstalled the same way; MSYS2 and LLVM's
     /// Windows releases are named only on Windows.
     ///
     /// Mutation: name MSYS2 or LLVM's releases on Linux, or the
@@ -904,11 +904,11 @@ mod tests {
         assert!(!windows.contains("distribution"), "{windows}");
     }
 
-    /// Each way to install a compiler is said in full: MSYS2's GCC on
+    /// Each way to install a compiler is spelled out in full: MSYS2's GCC on
     /// Windows, an LLVM release on Windows (one built for Windows when
     /// only unusable copies were found), the distribution's packages on
-    /// Linux, and the bare name elsewhere; a compiler that did not answer
-    /// is to be reinstalled.
+    /// Linux, and the bare name elsewhere. A compiler that did not report
+    /// what it was queried for is to be reinstalled.
     ///
     /// Mutation: change the wording of any arm of `how_to_install` (the
     /// `Other` arm's among them), or the verb `Found::Broken` gives; this
@@ -1047,9 +1047,13 @@ mod tests {
     /// dropped; past 20, the first 20 and a count of the rest, singular for
     /// one.
     ///
-    /// Mutation: truncate below the limit, count the kept lines in the rest,
-    /// keep the last lines instead of the first, or always say "lines"; this
-    /// test fails.
+    /// Mutations:
+    /// - truncate below the limit
+    /// - count the kept lines in the rest
+    /// - keep the last lines instead of the first
+    /// - always write "lines"
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_long_output_is_quoted_as_its_first_20_lines() {
         assert_eq!(

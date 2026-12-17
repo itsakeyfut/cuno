@@ -1,7 +1,7 @@
 //! The dependency commands: `cuno add`, `remove`, `update`, `tree` and
 //! `fetch` (`docs/en/specs/commands.md`, "`cuno add`" to "`cuno fetch`").
 //! Each resolves the graph as a build does; `add` and `remove` write
-//! `Cuno.toml` only once resolving the changed one has succeeded.
+//! `Cuno.toml` only after resolving the changed manifest has succeeded.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use cuno_toolchain::{HostOs, Target};
 use crate::Fetching;
 use crate::build::{boxed, in_project};
 
-/// The dependency `cuno add` adds, as its options say.
+/// The dependency `cuno add` adds, as given by its options.
 pub(crate) struct NewDependency {
     /// `--git`.
     pub(crate) git: Option<String>,
@@ -31,10 +31,10 @@ pub(crate) struct NewDependency {
     pub(crate) version: Option<String>,
 }
 
-/// A usage error of `cuno add` that clap does not give (exit code 2):
+/// A usage error of `cuno add` that clap does not report (exit code 2):
 /// `--tag`, `--rev` or `--branch` without `--git`, which clap's `requires`
 /// on the argument group lets through when another source is given; and
-/// no source and no name, which clap would report as a missing name.
+/// neither a source nor a name, which clap would report as a missing name.
 #[derive(Debug)]
 pub(crate) enum AddUsage {
     ReferenceWithoutGit,
@@ -93,7 +93,7 @@ fn resolve(
 }
 
 /// Where the project's `Cuno.lock`, `vendor/` and `.cuno/config.toml` are:
-/// its workspace's root in one (`docs/en/specs/manifest.md`, "What is
+/// the workspace root in a workspace (`docs/en/specs/manifest.md`, "What is
 /// shared").
 pub(crate) fn project_dir<'a>(settings: &'a Settings, package: &'a ResolvedPackage) -> &'a Path {
     settings
@@ -102,9 +102,9 @@ pub(crate) fn project_dir<'a>(settings: &'a Settings, package: &'a ResolvedPacka
         .map_or(package.root(), |w| w.root.as_path())
 }
 
-/// Every member of the workspace `settings` were read in, resolved
-/// together into the one lock at its root, `replaced` standing for its
-/// member as the command has it (`cuno add` hands it changed)
+/// Resolves every member of the workspace `settings` were read in together,
+/// into the one lock at its root. `replaced` takes the place of its member
+/// as the command changed it (`cuno add` passes it changed)
 /// (`docs/en/specs/manifest.md`, "What is shared").
 pub(crate) fn resolve_members(
     workspace: &cuno_manifest::Workspace,
@@ -114,8 +114,8 @@ pub(crate) fn resolve_members(
     shell: &mut Shell,
 ) -> Result<cuno_deps::ResolvedWorkspace, ConfigError> {
     let mut members = Vec::new();
-    // Each member's own warnings, shown with what resolving says: read from
-    // the root, they would otherwise go unseen (`docs/en/specs/manifest.md`,
+    // Each member's own warnings, shown with the resolver's: read from the
+    // root, they would otherwise go unseen (`docs/en/specs/manifest.md`,
     // "Unknown keys").
     let mut warnings = Vec::new();
     for member in &workspace.members {
@@ -139,7 +139,8 @@ pub(crate) fn resolve_members(
         members.push(ResolvedPackage::new(member.root.clone(), loaded.value));
     }
     let mut resolved = cuno_deps::resolve_workspace(members, &workspace.root, options, shell)?;
-    // Each once: a member another member uses by path is read twice.
+    // Each member once: a member that another member uses by path is read
+    // twice.
     for said in std::mem::take(&mut resolved.warnings) {
         if !warnings.contains(&said) {
             warnings.push(said);
@@ -150,8 +151,8 @@ pub(crate) fn resolve_members(
 }
 
 /// `package` resolved: in a workspace, together with every other member,
-/// into the one lock at the workspace's root, `package` standing for its
-/// member as the command has it; otherwise alone.
+/// into the one lock at the workspace root, with `package` taking the place
+/// of its member as the command changed it; otherwise alone.
 pub(crate) fn resolve_package(
     package: ResolvedPackage,
     settings: &Settings,
@@ -191,8 +192,8 @@ pub(crate) fn with_resolve_options<T>(
 ) -> T {
     let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
     let curl = cuno_fetch::Curl::find(env, host).map(cuno_fetch::Curl::allowing_files);
-    // Built once for every profile, so beside them (`dependencies.md`,
-    // "Building").
+    // Built once for all profiles, so placed beside the profile directories
+    // (`dependencies.md`, "Building").
     let recipes_dir = cuno_build::layout::recipes_dir(&settings.target_dir);
     let bases = crate::quiet_bases(&settings.home, fetching.network, env, host, cwd);
     let options = ResolveOptions {
@@ -239,16 +240,16 @@ fn read(file: &Path) -> Result<String, ConfigError> {
     })
 }
 
-/// Writes `text` as the `Cuno.toml` at `file`, as cuno rewrites a file
-/// (`cuno_core::rewrite`): a failed write leaves the old one, and a
-/// read-only one is refused.
+/// Writes `text` as the `Cuno.toml` at `file`, the way cuno rewrites a file
+/// (`cuno_core::rewrite`): a failed write leaves the old file, and a
+/// read-only file is refused.
 fn write(file: &Path, text: &str) -> Result<(), ConfigError> {
     cuno_core::rewrite::rewrite(file, text.as_bytes())
         .map_err(|e| ConfigError::unrewritten(file, e))
 }
 
-/// `Cuno.lock` as `resolved` decided it, once `Cuno.toml` is written: only
-/// when it changed.
+/// Writes `Cuno.lock` as `resolved` decided it, after `Cuno.toml` is
+/// written, and only when it changed.
 fn write_lock(lock_dir: &Path, resolved: &Resolved, cwd: &Path) -> Result<(), Box<dyn CunoError>> {
     if resolved.changes.is_empty() {
         return Ok(());
@@ -256,8 +257,8 @@ fn write_lock(lock_dir: &Path, resolved: &Resolved, cwd: &Path) -> Result<(), Bo
     cuno_deps::write_lockfile(lock_dir, &resolved.lock, cwd).map_err(boxed)
 }
 
-/// An error about the changed `Cuno.toml`, which is not on disk: without a
-/// place in it, which would name a line the user's file does not have.
+/// An error about the changed `Cuno.toml`, which is not on disk, with its
+/// location removed: it would name a line the user's file does not have.
 fn unlocated(error: ConfigError) -> Box<dyn CunoError> {
     boxed(ConfigError {
         location: None,
@@ -265,8 +266,8 @@ fn unlocated(error: ConfigError) -> Box<dyn CunoError> {
     })
 }
 
-/// The root package as `text`, a changed `Cuno.toml`, says it is.
-/// A member is read with what its workspace gives it, as it was first.
+/// The root package as described by `text`, a changed `Cuno.toml`. A member
+/// is read with what its workspace gives it, as it was read the first time.
 fn reread(
     package: &ResolvedPackage,
     settings: &Settings,
@@ -327,15 +328,15 @@ pub(crate) fn add(
         return Err(Box::new(AddUsage::NothingToAdd));
     }
     let mut settings = in_project(settings, cwd)?;
-    // They write what a later `cuno vendor` copies: they fetch, whatever
-    // `[vendor]` says (`dependencies.md`, "vendor (dependencies kept in the
-    // repository)").
+    // These commands write what a later `cuno vendor` copies, so they fetch
+    // whatever `[vendor]` says (`dependencies.md`, "vendor (dependencies
+    // kept in the repository)").
     settings.vendor = None;
     let (package, file) = project(&settings);
-    // The checks `Cuno.toml`'s `[dependencies]` gets, before anything is
-    // fetched, each value by its key and named by its option
-    // (`docs/en/specs/commands.md`, "`cuno add`"). The manifest's parser
-    // lists `Cuno.toml`'s values the same way.
+    // The same checks as `Cuno.toml`'s `[dependencies]` gets, before
+    // anything is fetched, each value checked by its key and named by its
+    // option (`docs/en/specs/commands.md`, "`cuno add`"). The manifest's
+    // parser lists `Cuno.toml`'s values the same way.
     let reference = match &added.reference {
         GitReference::Tag(tag) => Some((DependencyKey::Tag, "--tag", tag.as_str())),
         GitReference::Rev(rev) => Some((DependencyKey::Rev, "--rev", rev.as_str())),
@@ -410,9 +411,9 @@ pub(crate) fn add(
             // A repository written where the name goes is not shown if it
             // holds credentials (`docs/en/specs/dependencies.md`, "Writing
             // `[dependencies]`").
-            // Only what could be a repository: a name and its condition
-            // hold no `:` or `/`, and `@` alone is how a condition is
-            // written, not a user.
+            // Only text that could be a repository: a name and its
+            // condition contain no `:` or `/`, and an `@` alone is how a
+            // condition is written, not a user name.
             let repository = name.contains([':', '/', '\\']);
             let refusal = repository
                 .then(|| cuno_manifest::dependency_value_refusal(DependencyKey::Git, &name))
@@ -506,7 +507,8 @@ pub(crate) fn add(
 /// given, then resolved and locked as any added dependency is; nothing is
 /// written unless all of it succeeds (`docs/en/specs/commands.md`,
 /// "`cuno add`").
-// The host and the target travel apart (`cuno_toolchain::Target`).
+// The host and the target are separate parameters
+// (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 fn add_from_index(
     given: &str,
@@ -532,8 +534,8 @@ fn add_from_index(
         })
     };
     // The name is checked by `index_version`, before it becomes a path.
-    // The condition is not shown: it may be anything pasted after `@`, a
-    // URL with credentials included.
+    // The condition is not shown: it may be anything pasted after `@`,
+    // including a URL with credentials.
     let requirement = match condition {
         Some(text) => Some(cuno_manifest::version_requirement(text).map_err(|e| {
             refused(format!(
@@ -602,9 +604,10 @@ fn add_from_index(
     Ok(0)
 }
 
-/// `cuno remove`: removes `names` from `[dependencies]` and resolves; any
-/// name not there removes none.
-// The host and the target travel apart (`cuno_toolchain::Target`).
+/// `cuno remove`: removes `names` from `[dependencies]` and resolves; if
+/// any name is not there, nothing is removed.
+// The host and the target are separate parameters
+// (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn remove(
     names: &[String],
@@ -617,9 +620,9 @@ pub(crate) fn remove(
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     let mut settings = in_project(settings, cwd)?;
-    // They write what a later `cuno vendor` copies: they fetch, whatever
-    // `[vendor]` says (`dependencies.md`, "vendor (dependencies kept in the
-    // repository)").
+    // These commands write what a later `cuno vendor` copies, so they fetch
+    // whatever `[vendor]` says (`dependencies.md`, "vendor (dependencies
+    // kept in the repository)").
     settings.vendor = None;
     let (package, file) = project(&settings);
     // Each name once, in the order given.
@@ -660,8 +663,9 @@ pub(crate) fn remove(
     Ok(0)
 }
 
-/// `cuno update [name]`: resolves without the records of every dependency,
-/// or of `name` and what is reached through it, and rewrites `Cuno.lock`.
+/// `cuno update [name]`: resolves while ignoring the lock records of every
+/// dependency, or of `name` and everything reached through it, and rewrites
+/// `Cuno.lock`.
 pub(crate) fn update(
     name: Option<String>,
     settings: Result<Settings, ConfigError>,
@@ -672,9 +676,9 @@ pub(crate) fn update(
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     let mut settings = in_project(settings, cwd)?;
-    // They write what a later `cuno vendor` copies: they fetch, whatever
-    // `[vendor]` says (`dependencies.md`, "vendor (dependencies kept in the
-    // repository)").
+    // These commands write what a later `cuno vendor` copies, so they fetch
+    // whatever `[vendor]` says (`dependencies.md`, "vendor (dependencies
+    // kept in the repository)").
     settings.vendor = None;
     let (package, file) = project(&settings);
     let forget = match name {
@@ -754,8 +758,8 @@ pub(crate) fn fetch(
 }
 
 /// `cuno vendor`: fetches as `cuno fetch` does, whatever `[vendor]` says,
-/// copies the sources into `vendor/` and says so in `.cuno/config.toml`
-/// (`docs/en/specs/commands.md`, "`cuno vendor`").
+/// copies the sources into `vendor/` and records that in
+/// `.cuno/config.toml` (`docs/en/specs/commands.md`, "`cuno vendor`").
 pub(crate) fn vendor(
     fetching: Fetching,
     settings: Result<Settings, ConfigError>,
@@ -771,7 +775,7 @@ pub(crate) fn vendor(
     let (package, _) = project(&settings);
     let root = project_dir(&settings, package).to_owned();
     let dir = root.join("vendor");
-    // An edit is told of before anything is fetched.
+    // An edit is reported before anything is fetched.
     cuno_deps::vendored_unedited(&dir).map_err(boxed)?;
     let resolved = resolve(
         package.clone(),
@@ -839,9 +843,10 @@ pub(crate) fn vendor(
     Ok(0)
 }
 
-/// Whether Git, run in `root`, ignores `file`; not when Git is not there or
-/// `root` is not in a repository. Git runs as for fetching
-/// (`dependencies.md`, "vendor (dependencies kept in the repository)").
+/// Whether Git, run in `root`, ignores `file`; false when Git is not
+/// installed or `root` is not in a repository. Git runs as it does for
+/// fetching (`dependencies.md`, "vendor (dependencies kept in the
+/// repository)").
 fn ignored_by_git(root: &Path, file: &Path, env: &Env, host: HostOs) -> bool {
     let runner = cuno_toolchain::SystemRunner::with_limit(cuno_deps::GIT_TIMEOUT);
     cuno_deps::Git::find(env, host, &runner).is_some_and(|git| git.ignores(root, file))
@@ -876,22 +881,22 @@ pub(crate) fn tree(
     )
     .map_err(boxed)?;
     print_resolved(&resolved, true, shell);
-    // A tree nobody reads (a closed pipe) is no failure of cuno's.
+    // A tree nobody reads (a closed pipe) is not a failure of cuno's.
     let _ = out.write_all(render_tree(&resolved, terminal).as_bytes());
     let _ = out.flush();
     Ok(0)
 }
 
 /// The graph of `resolved` as `cuno tree` prints it: the root, then each
-/// package under the one that depends on it, children in name order; a
-/// package shown before is marked `(*)`, and what lies below it left out.
-/// What cuno did not write is escaped when the output is a `terminal`
+/// package under the one that depends on it, children in name order. A
+/// package already shown is marked `(*)`, and its subtree is left out. Text
+/// cuno did not write is escaped when the output is a `terminal`
 /// (`commands.md`, "Format").
 fn render_tree(resolved: &Resolved, terminal: bool) -> String {
     fn line(package: &ResolvedPackage, resolved: &Resolved, terminal: bool) -> String {
         let name = &package.manifest.package.name;
-        // Where it came from, a path the project chose included, its
-        // features and its license are not cuno's: each is printed through
+        // Its source, including a path the project chose, its features and
+        // its license were not written by cuno: each is printed through
         // `OutsideText`, escaped on a terminal (`commands.md`, "Format").
         let source: OutsideText = resolved
             .lock
@@ -976,9 +981,9 @@ fn render_tree(resolved: &Resolved, terminal: bool) -> String {
 mod tests {
     use super::*;
 
-    /// `cuno tree` escapes what cuno did not write, a dependency's source
-    /// path, its features and the licenses of the root and a dependency,
-    /// on a terminal, and writes them as they are into a pipe or a file
+    /// On a terminal, `cuno tree` escapes text cuno did not write: a
+    /// dependency's source path, its features, and the licenses of the root
+    /// and a dependency. Into a pipe or a file it writes them unchanged
     /// (`docs/en/specs/commands.md`, "Format").
     ///
     /// Mutation: write the source, the features or a license as it is on a
@@ -991,7 +996,8 @@ mod tests {
                 .value
         };
         let odd = "\u{1b}[2J\u{202e}";
-        // Set after reading: TOML holds no raw control character.
+        // Set after reading, since TOML cannot hold a raw control
+        // character.
         let licensed = |toml: &str, license: String| {
             let mut manifest = manifest(toml);
             manifest.package.license = Some(license);

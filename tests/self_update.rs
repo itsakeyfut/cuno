@@ -98,8 +98,12 @@ fn a_broken_project_configuration_stops_it() {
 /// and cuno's limits on a connection that does not answer and a download
 /// that stalls. Read from the script's text: no PowerShell is run.
 ///
-/// Mutation: drop `-q` or move it later, drop a limit or change its value,
-/// or start curl in a second place; this test fails.
+/// Mutations:
+/// - drop `-q`, or move it later
+/// - drop a limit, or change its value
+/// - start curl in a second place
+///
+/// Each of these makes this test fail.
 #[test]
 fn the_installer_runs_curl_as_cuno_does() {
     let script = std::fs::read_to_string(

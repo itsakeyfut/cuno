@@ -52,9 +52,9 @@ pub struct CompileInput<'a> {
     pub system_include_dirs: &'a [PathBuf],
     /// A test build, which defines `CUNO_TEST`.
     pub test: bool,
-    /// The library the source's package builds from its body, if any: a
+    /// The library the source's package builds from its body, if any. A
     /// Linux target compiles a library's sources position-independent, and
-    /// a shared one's exporting only what `<NAME>_API` marks
+    /// a shared library's sources export only what `<NAME>_API` marks
     /// (`docs/en/specs/build.md`, "Compiling").
     pub library: Option<LibraryKind>,
     /// Compile or check.
@@ -141,9 +141,9 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         // No runtime switch: the C runtime and the compiler's are part of
         // the system, and Clang warns that `-fms-runtime-lib` is unused,
         // an error under `-Werror`. A library's sources are
-        // position-independent, a static one's because a shared library
-        // may link it in; a shared one's export only what `<NAME>_API`
-        // marks (build.md, "Compiling").
+        // position-independent; a static library's because a shared library
+        // may link it in. A shared library's sources export only what
+        // `<NAME>_API` marks (build.md, "Compiling").
         // macOS the same; `runtime = "static"` is refused there before any
         // compile (build.md, "Linking").
         TargetOs::Linux | TargetOs::Macos => out.push(match input.library {
@@ -309,12 +309,13 @@ pub fn compile_args(
 /// test API needs it: a test build of C compiled by MSVC, whose
 /// registrations each need a program-wide name that differs between files
 /// (`docs/en/specs/testing.md`, "Common rules"). It is a hash of the
-/// source's path as passed, which the build passes absolute: the same on
-/// every run, so a rebuild finds no change in the command, and different
-/// for every source of one link, files of one name in two directories
-/// included. A hash rather than the path itself, which may hold characters
-/// an identifier cannot; two sources that happened to share one would
-/// fail to link (`LNK2005`), not lose a test.
+/// source's path as passed, and the build passes it absolute. The hash is
+/// the same on every run, so a rebuild finds no change in the command,
+/// and it differs for every source of one link, including files of one
+/// name in two directories. It is a hash rather than the path itself
+/// because a path may hold characters an identifier cannot. Two sources
+/// whose hashes happened to collide would fail to link (`LNK2005`)
+/// rather than silently lose a test.
 fn test_unit(input: &CompileInput<'_>, source: &Path) -> Option<String> {
     if !(input.test && input.kind == CompilerKind::Msvc && input.lang == Lang::C) {
         return None;
@@ -386,7 +387,7 @@ pub fn dependency_args(kind: CompilerKind, file: &Path) -> Vec<OsString> {
 /// clang-cl ignores `/std:c++23` and `/std:c23`, so it gets clang's own
 /// through `/clang:`. C23 is `c2x`, which Clang 17 also accepts. Apple
 /// Clang is given C++23 as `c++2b`, which every Apple Clang cuno supports
-/// takes, where `c++23` came with LLVM 17's.
+/// accepts; `c++23` came only with Apple's equivalent of LLVM 17.
 pub(super) fn std_flag(kind: CompilerKind, standard: Standard) -> &'static str {
     match (kind, standard) {
         (CompilerKind::AppleClang, Standard::Cxx23) => "-std=c++2b",
@@ -417,8 +418,8 @@ pub(super) fn std_flag(kind: CompilerKind, standard: Standard) -> &'static str {
 /// decided from its version (`docs/en/specs/toolchain.md`, "Language
 /// standards"): `/std:c++23` from cl 19.52, the oldest checked, and
 /// `/std:clatest` from 19.37 (Visual Studio 2022 17.7). Every Clang cuno
-/// supports accepts every standard; GCC accepts `-std=c++23` from 11, and
-/// refuses it before, which this says in cuno's words.
+/// supports accepts every standard. GCC accepts `-std=c++23` from 11 and
+/// refuses it before; this reports that refusal in cuno's words.
 pub fn check_standard(
     kind: CompilerKind,
     version: Version,
@@ -490,8 +491,9 @@ pub fn sanitize_flag(kind: CompilerKind, sanitizers: Sanitizers) -> Option<Strin
 /// debug information and `/PROFILE`.
 pub fn coverage_flags(kind: CompilerKind) -> (&'static [&'static str], &'static [&'static str]) {
     match kind {
-        // `/PROFILE` drops what nothing calls (`/OPT:REF`), which would then
-        // not be counted as unrun: kept (testing.md, "Coverage").
+        // `/PROFILE` drops what nothing calls (`/OPT:REF`), so that code
+        // would not be counted as unrun; `/OPT:NOREF` keeps it (testing.md,
+        // "Coverage").
         CompilerKind::Msvc => (&[], &["/PROFILE", "/OPT:NOREF"]),
         CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::AppleClang => (
             &["-fprofile-instr-generate", "-fcoverage-mapping"],
@@ -526,8 +528,8 @@ pub fn unsupported_sanitizer(
     .find_map(|(refused, name)| refused.then_some(name))
 }
 
-/// The AddressSanitizer runtime a Windows program built by `kind`, whose
-/// driver is `executable`, loads: the directory holding
+/// The AddressSanitizer runtime that a Windows program built by `kind`
+/// (whose driver is `executable`) loads: the directory holding
 /// `clang_rt.asan_dynamic-x86_64.dll`, beside `cl.exe` for MSVC and in the
 /// LLVM installation's `lib/clang/<version>/lib/windows` for clang-cl and
 /// clang, the newest first. `None` when there is none to find
@@ -608,9 +610,9 @@ pub enum Pch<'a> {
 
 /// `kind`'s arguments for `pch`, which the caller puts before the others.
 /// GCC is given `-include <dir>/<name>`, the file its PCH is made from,
-/// and reads `<dir>/<name>.gch` in its place; a `.gch` it cannot use, it
-/// warns of (`-Winvalid-pch`) and reads the file, which includes the
-/// header, so the meaning holds and only the time is lost. clang and
+/// and reads `<dir>/<name>.gch` in its place. When it cannot use the
+/// `.gch`, it warns (`-Winvalid-pch`) and reads the file, which includes
+/// the header, so the meaning holds and only the time is lost. clang and
 /// clang-cl make theirs without the inputs' times
 /// (`-fno-pch-timestamp`): they would refuse a PCH whose header is only
 /// touched, which cuno, comparing contents, does not make again.
@@ -679,18 +681,27 @@ mod tests {
     /// `compile_commands.json`; and a GCC-style header compile emits the
     /// header's language (`docs/en/specs/build.md`, "Build settings").
     ///
-    /// Mutation: swap `/Yc` and `/Yu`, drop `/FI`, `/Fp` or
-    /// `-include-pch`, let clang or clang-cl record the inputs' times, give
-    /// GCC clang's flag, include the `.gch` itself, or leave the language a
-    /// source's; this test fails.
+    /// Mutations:
+    /// - swap `/Yc` and `/Yu`
+    /// - drop `/FI`, `/Fp` or `-include-pch`
+    /// - let clang or clang-cl record the inputs' times
+    /// - give GCC clang's flag
+    /// - include the `.gch` itself
+    /// - leave the language as a source's
+    ///
+    /// Each makes this test fail.
     /// A profile's sanitizers become one argument, MSVC's spelling for cl;
     /// what a compiler cannot give is named: MSVC has no `undefined`, and
     /// MinGW's GCC neither, while Linux's GCC and the Clangs have both
     /// (`docs/en/specs/build.md`, "Sanitizers").
     ///
-    /// Mutation: write two arguments, give MSVC the GNU spelling, let MSVC
-    /// take `undefined` or MinGW's GCC `address`, or refuse Linux's GCC;
-    /// this test fails.
+    /// Mutations:
+    /// - write two arguments
+    /// - give MSVC the GNU spelling
+    /// - let MSVC take `undefined`, or MinGW's GCC take `address`
+    /// - refuse Linux's GCC
+    ///
+    /// Each makes this test fail.
     /// The AddressSanitizer runtime is the one in the newest of several
     /// LLVM versions side by side, compared by number, and none is found
     /// where no version holds the DLL (`docs/en/specs/build.md`,
@@ -854,8 +865,13 @@ mod tests {
     /// Clang is asked to color, and to write color as escape codes, only
     /// when cuno colors, and GCC to color; cl is given nothing either way.
     ///
-    /// Mutation: give MSVC the flags, give clang, clang-cl or GCC none when
-    /// coloring, or some when not, or drop or reorder one; this test fails.
+    /// Mutations:
+    /// - give MSVC the flags
+    /// - give clang, clang-cl or GCC none when coloring
+    /// - give them some when not coloring
+    /// - drop or reorder one
+    ///
+    /// Each makes this test fail.
     #[test]
     fn color_args_follow_the_family() {
         let flags = ["-fcolor-diagnostics", "-fansi-escape-codes"];
@@ -962,7 +978,7 @@ mod tests {
 
     /// On macOS the Clangs' editor commands name the build's SDK, when it
     /// has one; no other target or compiler gets anything. Every kind and
-    /// target is asked, so a new one is too.
+    /// target is tested, so a new one will be too.
     ///
     /// Mutation: drop `-isysroot` on macOS, or give it on Windows or Linux;
     /// this test fails.
@@ -1011,8 +1027,8 @@ mod tests {
             "{clang:?}"
         );
         assert!(clang.contains(&"-fno-exceptions".to_owned()), "{clang:?}");
-        // The same case on Windows names both, so the absence above is the
-        // target's doing.
+        // The same case on Windows names both, so the absence above is caused
+        // by the target.
         case.target = windows();
         let on_windows = case.flags(CompilerKind::Clang);
         assert!(on_windows.contains(&"--target=x86_64-pc-windows-msvc".to_owned()));
@@ -1027,8 +1043,8 @@ mod tests {
     /// On Linux no compiler is given a C runtime switch, whichever
     /// `runtime`: Clang would warn that `-fms-runtime-lib` is unused, an
     /// error under `warnings-as-errors` (`docs/en/specs/build.md`,
-    /// "Compiling"). Windows Clang gets it, so its absence is the target's
-    /// doing.
+    /// "Compiling"). Windows Clang gets it, so its absence is caused by the
+    /// target.
     ///
     /// Mutation: give a Linux Clang `-fms-runtime-lib=dll` (or `=static`)
     /// again; this test fails.
@@ -1751,9 +1767,13 @@ mod tests {
     /// `CUNO_TEST_UNIT` is given to a test build of C by MSVC alone, and
     /// differs between two sources while staying the same for one.
     ///
-    /// Mutation: give it to C++, to clang-cl, to GCC or Clang, or to a
-    /// normal build; give every source one value, or make it from the file
-    /// name alone; leave it out of a check; this test fails.
+    /// Mutations:
+    /// - give it to C++, to clang-cl, to GCC or Clang, or to a normal build
+    /// - give every source one value
+    /// - make it from the file name alone
+    /// - leave it out of a check
+    ///
+    /// Each makes this test fail.
     #[test]
     fn only_msvc_c_test_builds_get_a_unit() {
         let case = Case::new();
@@ -1813,9 +1833,14 @@ mod tests {
         }
     }
 
-    /// Mutation: let a cl too old for `c++23` or `c23` through, reject one that
-    /// is new enough, hold Clang to a version, let a GCC before 11 take
-    /// `c++23`, or hold GCC 10 to C23; this test fails.
+    /// Mutations:
+    /// - let a cl too old for `c++23` or `c23` through
+    /// - reject a cl that is new enough
+    /// - hold Clang to a version
+    /// - let a GCC before 11 take `c++23`
+    /// - hold GCC 10 to C23
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_standard_cl_does_not_know_is_an_error() {
         let v = |minor| Version {
@@ -1866,9 +1891,13 @@ mod tests {
     /// Each driver is asked for its header dependencies in its own way, the
     /// file named where it writes one (`build.md`, "Settings and flags").
     ///
-    /// Mutation: ask clang-cl for `/showIncludes` (which leaves out `#embed`
-    /// files) or its runtime `-MD`, cl for a `-MD` file, or leave out `-MF`;
-    /// this test fails.
+    /// Mutations:
+    /// - ask clang-cl for `/showIncludes` (which leaves out `#embed` files)
+    /// - ask clang-cl for its runtime `-MD`
+    /// - ask cl for a `-MD` file
+    /// - leave out `-MF`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn each_driver_reports_its_headers_its_own_way() {
         let file = Path::new("C:/p/a.cpp.d");

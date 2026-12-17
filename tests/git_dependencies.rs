@@ -140,9 +140,14 @@ fn compiler_here() -> bool {
 ///
 /// Offline and unrecorded, a tag is resolved as the cache last saw it.
 ///
-/// Mutation: follow the tag when the lock records it, fetch under
-/// `--offline`, write the lock under `--locked`, check `--locked` only after
-/// fetching, or print no `Locking` line; this test fails.
+/// Mutations:
+/// - follow the tag when the lock records it
+/// - fetch under `--offline`
+/// - write the lock under `--locked`
+/// - check `--locked` only after fetching
+/// - print no `Locking` line
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_git_dependency_is_locked_and_the_lock_is_kept() {
     if !compiler_here() {
@@ -447,9 +452,12 @@ fn a_git_that_cannot_run_earlier_on_path_is_passed_over() {
 /// short `rev`, and a `rev` on no branch or tag that the server gives by its
 /// hash; two repositories get two places in the cache.
 ///
-/// Mutation: fetch the wrong refspec for a branch, the default branch or a
-/// `rev`, do not fetch a `rev` by its hash, or name every repository's cache
-/// alike; this test fails.
+/// Mutations:
+/// - fetch the wrong refspec for a branch, the default branch or a `rev`
+/// - do not fetch a `rev` by its hash
+/// - name every repository's cache alike
+///
+/// Each of these makes this test fail.
 #[test]
 fn every_reference_resolves() {
     if !compiler_here() {
@@ -563,9 +571,14 @@ fn the_user_s_git_settings_do_not_reach_the_cache() {
 /// even for one commit. `--locked` says what would change, only what changed
 /// is announced, and a changed `tag` is resolved anew.
 ///
-/// Mutation: fetch before checking what was found, accept the same
-/// dependency written two ways, give `--locked` no reason, announce every
-/// package, or use the record for a changed reference; this test fails.
+/// Mutations:
+/// - fetch before checking what was found
+/// - accept the same dependency written two ways
+/// - give `--locked` no reason
+/// - announce every package
+/// - use the record for a changed reference
+///
+/// Each of these makes this test fail.
 #[test]
 fn one_dependency_is_written_one_way() {
     if !compiler_here() {
@@ -1037,14 +1050,19 @@ fn based_app(p: Project, url: &str, base: &str) -> Project {
 }
 
 /// The record follows `Cuno.toml`: another tag written is resolved anew,
-/// `cuno update <name>` leaves the base as recorded, a base named no more
-/// is removed from `Cuno.lock`, its status lines say what is locked and
+/// `cuno update <name>` leaves the base as recorded, a base that is no
+/// longer named is removed from `Cuno.lock`, its status lines say what is locked and
 /// `-q` leaves them out; a commit lost upstream points at `cuno update`
 /// (`docs/en/specs/manifest.md`, "Fetching and recording").
 ///
-/// Mutation: keep a record whose reference differs, forget the base on
-/// `cuno update <name>`, keep a base named no more, show the lines under
-/// `-q`, or point at `cuno update base`; this test fails.
+/// Mutations:
+/// - keep a record whose reference differs
+/// - forget the base on `cuno update <name>`
+/// - keep a base that is no longer named
+/// - show the lines under `-q`
+/// - point at `cuno update base`
+///
+/// Each of these makes this test fail.
 #[test]
 fn the_base_s_record_follows_cuno_toml() {
     if require(COMPILER.1, Language::Cxx, "x.cpp", "x.exe").is_none() {
@@ -1094,7 +1112,7 @@ fn the_base_s_record_follows_cuno_toml() {
         lost.stderr
     );
 
-    // A base named no more is removed from the record.
+    // A base that is no longer named is removed from the record.
     let p = p.file(
         "app/Cuno.toml",
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\ndefines = [\"BASE=9\"]\n\n[dependencies]\nhdr = { path = \"../hdr\" }\n",

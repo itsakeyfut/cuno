@@ -1,8 +1,9 @@
-//! Which tests of one executable cuno runs: its registrations told apart by
-//! name and place, the place compared by the file system rather than by how
-//! the compiler spelled it; in an executable made from `tests/`, only those
-//! placed under `tests/`; and only those the filter names. See
-//! `docs/en/specs/testing.md`, "Common rules" and "Execution".
+//! Which tests of one executable cuno runs. Registrations are distinguished
+//! by name and place, and places are compared through the file system
+//! rather than by how the compiler spelled them. An executable made from
+//! `tests/` runs only the tests placed under `tests/`, and only those the
+//! filter selects. See `docs/en/specs/testing.md`, "Common rules" and
+//! "Execution".
 
 use std::fmt;
 use std::path::Path;
@@ -23,18 +24,18 @@ pub enum ListError {
         places: [String; 2],
     },
     /// A test registered more than once from one place by one translation
-    /// unit, in a record that numbers its unit: the C++20 API's, which
-    /// cuno no longer ships; the record's fields stay one release
-    /// (`docs/en/specs/testing.md`, "Contract between cuno and test
-    /// executables").
+    /// unit, in a record that numbers its unit. Only the C++20 API, which
+    /// cuno no longer ships, wrote such records; the record's fields stay
+    /// for one release (`docs/en/specs/testing.md`, "Contract between cuno
+    /// and test executables").
     RegisteredTwice {
         /// The name.
         name: String,
         /// Its place, as shown.
         place: String,
     },
-    /// A macro-API test registered more than once from one place: it is in
-    /// a header several files include.
+    /// A macro-API test registered more than once from one place, because
+    /// it is in a header that several files include.
     InHeader {
         /// The name.
         name: String,
@@ -87,8 +88,8 @@ impl ListError {
     }
 }
 
-/// `file` relative to `root` with `/` separators when it lies there, as
-/// messages show a place; as spelled otherwise.
+/// `file` relative to `root` with `/` separators when it is under `root`,
+/// as messages show a place; otherwise as spelled.
 pub fn shown(file: &str, root: &Path, case: NameCase) -> String {
     match paths::relative(Path::new(file), root, case) {
         Some(relative) => relative
@@ -108,13 +109,14 @@ pub fn registers(registrations: &[Registration], file: &Path, case: NameCase) ->
 }
 
 /// The names to run, in the order first registered: every test of
-/// `registrations` (or, for an executable made from `tests_file`, a file
-/// under `tests/`, those placed under `root`'s `tests_dir`, the name the
-/// build gives that directory) whose name contains `filter`. A
-/// `tests_file` that registers no test itself, before the filter, is an
-/// error, whatever its helpers register, unless it `may_be_empty`: one of
-/// two executables of the file, whose other may hold its tests
-/// (`testing.md`, "Output", "Requirements for B").
+/// `registrations` whose name contains `filter`. For an executable made
+/// from `tests_file`, a file under `tests/`, only the tests placed under
+/// `root`'s `tests_dir` (the name the build gives that directory) are
+/// included. A `tests_file` that registers no test itself, before the
+/// filter is applied, is an error whatever its helpers register, unless it
+/// `may_be_empty`: it is one of two executables built from the file, and
+/// the other may hold its tests (`testing.md`, "Output", "Requirements for
+/// B").
 pub fn tests_to_run(
     registrations: &[Registration],
     tests_file: Option<&Path>,
@@ -150,7 +152,8 @@ pub fn tests_to_run(
                 place: at(r),
             });
         }
-        // The macro API does not support a test in a header, and says so.
+        // The macro API does not support a test in a header, and the error
+        // says so.
         if first.macro_api || r.macro_api {
             return Err(ListError::InHeader {
                 name: r.name.clone(),
@@ -189,9 +192,9 @@ pub fn tests_to_run(
 mod tests {
     use super::*;
 
-    /// A registration; a record of the retired C++20 API comes from a
-    /// translation unit of its own, as a header's copies did, and a macro
-    /// one says none.
+    /// A registration. A record of the retired C++20 API comes from its own
+    /// translation unit, as a header's copies did; a macro record reports
+    /// no unit.
     fn registration(name: &str, file: &str, line: u32, macro_api: bool) -> Registration {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
         let unit = if macro_api {
@@ -213,9 +216,9 @@ mod tests {
     }
 
     /// One translation unit registering one name from one place twice is a
-    /// test registered again, refused with the place; the same two from
-    /// different units are a header's copies, one test, even after a third
-    /// copy repeats in its own unit.
+    /// repeated registration, refused with the place. The same pair from
+    /// different units is a header's copies, which count as one test, even
+    /// when a third copy repeats in its own unit.
     ///
     /// Mutation: compare without the unit, compare only with the first
     /// registration of the name, or merge as before; this test fails.
@@ -359,13 +362,20 @@ mod tests {
         );
     }
 
-    /// A file under `tests/` that places no test, before the filter, is an
-    /// error naming it; a filter that leaves none is not, and neither is
-    /// the sources' executable with none (`testing.md`, "Output").
+    /// A file under `tests/` that places no test, counted before the
+    /// filter, is an error naming the file. A filter that leaves no test is
+    /// not an error, and neither is a sources executable with no tests
+    /// (`testing.md`, "Output").
     ///
-    /// Mutation: count after the filter, check the sources' executable too,
-    /// count a helper's test as the file's own, compare the file as spelled,
-    /// show it without the host's case, or let it pass; this test fails.
+    /// Mutations:
+    /// - count after the filter
+    /// - check the sources executable too
+    /// - count a helper's test as the file's own
+    /// - compare the file as spelled
+    /// - show it without the host's case
+    /// - let it pass
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_tests_file_with_no_test_is_refused() {
         let root = Path::new(ROOT);
@@ -459,9 +469,9 @@ mod tests {
     }
 
     /// A place is a file and a line: the same name in the same file at
-    /// another line, or at the same line of another file, is two tests; a
-    /// pair of which only one came through the macro API is still refused
-    /// as compiled twice, with the whole of its help.
+    /// another line, or at the same line of another file, is two tests. A
+    /// pair in which only one came through the macro API is still refused
+    /// as compiled twice, with the full help.
     ///
     /// Mutation: compare files only or lines only, require both
     /// registrations to be macro ones, or cut the help short; this test

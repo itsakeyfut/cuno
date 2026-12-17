@@ -1,5 +1,5 @@
-//! Running the programs detection asks (vswhere, compilers), behind a trait so
-//! that tests can answer for them.
+//! Running the programs detection queries (vswhere, compilers), behind a
+//! trait so that tests can stand in for them.
 
 use std::ffi::OsStr;
 #[cfg(test)]
@@ -263,7 +263,7 @@ mod tests {
         }
     }
 
-    /// Reads stdin to its end and says so.
+    /// Reads stdin to its end, then prints that it did.
     #[test]
     #[ignore]
     fn reads_stdin_to_the_end() {

@@ -267,11 +267,17 @@ fn the_whole_flow_works_with_gcc() {
 /// project or an executable's name, is refused before compiling (`docs/en/specs/toolchain.md`, "MinGW
 /// (GCC)").
 ///
-/// Mutation: drop `-pipe`, name GCC's objects or executable absolutely,
-/// leave the output names unencoded, skip the checks, refuse a check for
-/// the temporary directory, give GCC the temporary directory's long name
-/// (caught where the volume keeps short names), or let an executable named
-/// in another script through; this test fails.
+/// Mutations:
+/// - drop `-pipe`
+/// - name GCC's objects or executable absolutely
+/// - leave the output names unencoded
+/// - skip the checks
+/// - refuse a check for the temporary directory
+/// - give GCC the temporary directory's long name (caught where the volume
+///   keeps short names)
+/// - let an executable named in another script through
+///
+/// Each of these makes this test fail.
 #[test]
 fn paths_that_are_not_ascii_build_or_are_refused() {
     if require_driver(Compiler::Gcc, Language::C).is_none() {

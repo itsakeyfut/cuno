@@ -1,4 +1,4 @@
-//! How the running cuno was installed, told by where it is
+//! How the running cuno was installed, determined by where it is
 //! (`docs/en/specs/distribution.md`, "Self-update"): no record is kept that
 //! could disagree with where cuno actually is.
 
@@ -93,8 +93,8 @@ mod tests {
         assert_eq!(no_cargo, Method::Other);
     }
 
-    /// `CARGO_HOME` wins when absolute; a relative one is no cargo home, as
-    /// cargo would not put programs there for this run; otherwise the user's
+    /// `CARGO_HOME` wins when absolute; a relative one is ignored, as cargo
+    /// would not put programs there for this run; otherwise the user's
     /// `.cargo`.
     ///
     /// Mutation: ignore `CARGO_HOME`, accept a relative one, or read `HOME`
@@ -171,7 +171,7 @@ mod tests {
     /// Where names are compared with case, another case is another place;
     /// a cargo home that is the cuno home counts as the installer's.
     ///
-    /// Mutation: fold case whatever `case` says, or check cargo's place
+    /// Mutation: fold case regardless of `case`, or check cargo's place
     /// first; this test fails.
     // Drive letters and `\` separators are plain names off Windows.
     #[cfg(windows)]

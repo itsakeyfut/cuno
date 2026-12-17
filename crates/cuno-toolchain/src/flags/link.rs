@@ -37,13 +37,13 @@ pub struct LinkInput<'a> {
     /// Where the installed libraries it links are loaded from, which a
     /// macOS or Linux link also records as rpaths (RUNPATH on Linux), so
     /// the library loads from where it is installed; Windows links ignore
-    /// them
-    /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+    /// them (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
     /// etc.)").
     pub run_dirs: &'a [PathBuf],
     /// Where the driver's AddressSanitizer libraries are
-    /// ([`super::asan_runtime_dir`]): Windows' clang links them by name for
-    /// the C runtime's DLL, as its driver would pick the static one's.
+    /// ([`super::asan_runtime_dir`]). Windows clang links them by name when
+    /// the C runtime is the DLL, because its driver would pick the static C
+    /// runtime's libraries.
     pub sanitizer_dir: Option<&'a Path>,
     /// Whether it links a test executable that counts which lines run
     /// (`docs/en/specs/testing.md`, "Coverage").
@@ -85,13 +85,13 @@ pub enum Linked<'a> {
 /// The files the linker may take `lib` from, for a `links` entry built
 /// with `kind` for `target`, in the order it tries them in each directory.
 /// On Windows: `<lib>.lib` for the compilers that build for the MSVC ABI
-/// (the MSVC and clang-cl link commands name it, clang's `-l<lib>` is
-/// found as it by lld), and the seven names MinGW's `ld` tries for
+/// (the MSVC and clang-cl link commands name it, and lld resolves clang's
+/// `-l<lib>` to it), and the seven names MinGW's `ld` tries for
 /// `-l<lib>` (as `-Wl,--verbose` lists its attempts). On Linux, the shared
 /// library before the static one, as `ld` and lld search for `-l<lib>`.
 /// The build looks for them in `lib-dirs` to relink when one changes
 /// (`docs/en/specs/build.md`, "Deciding what changed"), so a compiler
-/// naming libraries otherwise answers here.
+/// that names libraries differently must be handled here.
 pub fn library_files(target: Target, kind: CompilerKind, lib: &str) -> Vec<String> {
     files_on(target.os(), kind, lib)
 }
@@ -120,11 +120,11 @@ fn files_on(os: TargetOs, kind: CompilerKind, lib: &str) -> Vec<String> {
     }
 }
 
-/// The library `file` is the file of, as some compiler looks for it from a
-/// `links` name on some system ([`library_files`], read backwards):
+/// The `links` name whose library file is `file`, as some compiler on
+/// some system looks it up ([`library_files`], read backwards):
 /// `user32` for `user32.lib`, `m` for `libm.so`, `libm.a` or `libm.dylib`,
-/// `z` for `libz.dll.a`, `libssl` for `libssl.lib`. `None` for a name no
-/// compiler takes for a file, or one that leaves nothing plain
+/// `z` for `libz.dll.a`, `libssl` for `libssl.lib`. `None` for a file name
+/// no compiler looks for, or one whose remaining name is not plain
 /// (`docs/en/specs/manifest.md`, `links`).
 ///
 /// Where a file reads as more than one name, the longest suffix decides
@@ -195,8 +195,9 @@ pub fn library_name(file: &str) -> Option<&str> {
 /// not part of Windows. `-lstdc++` comes before `-lwinpthread`, which
 /// resolves what libstdc++ uses; `-Bdynamic` after them leaves the
 /// libraries the driver adds (UCRT's) as they are. From GCC 14, C++ also
-/// links `libstdc++exp`, where MinGW's libstdc++ keeps what `std::print`
-/// writes to a terminal with; before 14 there is no `<print>` to need it.
+/// links `libstdc++exp`, which holds the code MinGW's libstdc++ uses for
+/// `std::print` to write to a terminal; before 14 there is no `<print>`
+/// to need it.
 ///
 /// On Linux, nothing: the driver's defaults, its runtime being part of the
 /// system.
@@ -325,10 +326,10 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
         }
         CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc => {}
     }
-    // The drivers but MSVC's link the sanitizers' runtime when told; link.exe
-    // finds it from the objects. Windows' clang driver links the static C
-    // runtime's AddressSanitizer libraries whatever it is told, so for the
-    // DLL they are named instead (build.md, "Sanitizers").
+    // Every driver but MSVC's links the sanitizers' runtime when told to;
+    // link.exe finds it from the objects. Windows clang's driver links the
+    // static C runtime's AddressSanitizer libraries whatever it is told, so
+    // for the DLL runtime they are named explicitly (build.md, "Sanitizers").
     match input.kind {
         CompilerKind::Msvc => {}
         CompilerKind::ClangCl
@@ -365,11 +366,11 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
     match input.kind {
         CompilerKind::Msvc | CompilerKind::ClangCl => {}
         CompilerKind::Clang | CompilerKind::AppleClang => {
-            // `-fms-runtime-lib` is left out: the objects already say which C
+            // `-fms-runtime-lib` is left out: the objects already record which C
             // runtime they use, and the linker follows them.
             // On Linux, no target: the driver's default is the one cuno
             // builds for (toolchain.md, "Linux"); and no lld, which the
-            // system need not have, its own `ld` linking as well.
+            // system may not have, since its own `ld` links as well.
             args.extend(target_switch(input.target, input.kind).map(OsString::from));
             // On macOS the driver's own, Apple's `ld` (build.md, "Linking").
             match format {
@@ -443,8 +444,8 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 // executable records where its shared libraries are, and a
                 // shared library its own name and where those it loads
                 // are, as RUNPATH whatever the distribution's `ld` defaults
-                // to. Why each, and why `$ORIGIN` reaches `ld` as written:
-                // build.md, "Linking" and "Building a library".
+                // to. The reasons for each, and for passing `$ORIGIN` to `ld` as
+                // written, are in build.md, "Linking" and "Building a library".
                 (Linked::Executable { libraries_at, .. }, _, BinaryFormat::Elf) => {
                     args.push(rpath(libraries_at).into());
                     push_run_dirs(&mut args, input.run_dirs);
@@ -585,10 +586,11 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 },
             );
             // An executable of a shared library's package links the body,
-            // which exports; the linker would write, and link.exe announce,
-            // an import library (and link.exe an `.exp`) of the executable's
-            // name. Only there: elsewhere a user's `/IMPLIB` must still work,
-            // and lld lets `/NOIMPLIB` win over it (build.md, "Linking").
+            // which exports. The linker would then write an import library of
+            // the executable's name (and link.exe would also write an `.exp`
+            // and print a message about it). This applies only there:
+            // elsewhere a user's `/IMPLIB` must still work, and lld lets
+            // `/NOIMPLIB` override it (build.md, "Linking").
             if of_shared {
                 push(
                     &mut args,
@@ -636,14 +638,19 @@ mod tests {
     use super::*;
 
     /// A library's file is read back to the name its links look for, from
-    /// the same table: the longest pattern wins, and a name with nothing
-    /// plain left, or no file pattern at all, is none
+    /// the same table: the longest pattern wins, and a file whose remaining
+    /// name is not plain, or that matches no file pattern, maps to none
     /// (`docs/en/specs/manifest.md`, `links`).
     ///
-    /// Mutation: drop a system's patterns, keep the prefix, take the
-    /// shortest suffix, prefer the name fewer compilers find (`ssl` for
-    /// `libssl.lib`), accept an empty name or a flag, or refuse a `+`;
-    /// this test fails.
+    /// Mutations:
+    /// - drop a system's patterns
+    /// - keep the prefix
+    /// - take the shortest suffix
+    /// - prefer the name fewer compilers find (`ssl` for `libssl.lib`)
+    /// - accept an empty name or a flag
+    /// - refuse a `+`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_library_file_reads_back_to_its_name() {
         for (file, name) in [
@@ -673,7 +680,7 @@ mod tests {
     /// `ld` tries seven names in each directory, in the order
     /// `-Wl,--verbose` lists its attempts.
     ///
-    /// Mutation: name it otherwise for one compiler, or reorder GCC's
+    /// Mutation: name it differently for one compiler, or reorder GCC's
     /// names; this test fails.
     #[test]
     fn a_library_is_the_files_its_linker_tries() {
@@ -714,15 +721,19 @@ mod tests {
     }
 
     /// The sanitizers' link arguments: MSVC's link takes none, clang-cl is
-    /// told the C runtime beside `-fsanitize`, Windows' clang names
+    /// given the C runtime beside `-fsanitize`, Windows clang names
     /// AddressSanitizer's libraries for the C runtime's DLL (and keeps the
     /// driver's choice for the static one, and for `undefined`), and
     /// Linux's GCC takes `-fsanitize` (`docs/en/specs/build.md`,
     /// "Sanitizers").
     ///
-    /// Mutation: give MSVC's link a flag, leave `/MD` or `-fsanitize` off
-    /// clang-cl's, let Windows' clang pick the libraries for the DLL, or
-    /// leave GCC's link without `-fsanitize`; this test fails.
+    /// Mutations:
+    /// - give MSVC's link a flag
+    /// - leave `/MD` or `-fsanitize` off clang-cl's
+    /// - let Windows clang pick the libraries for the DLL
+    /// - leave GCC's link without `-fsanitize`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn sanitizers_reach_each_link_as_it_needs() {
         let both = ProfileSettings {
@@ -962,9 +973,13 @@ mod tests {
         .collect()
     }
 
-    /// Mutation: drop or reorder any default link argument of any driver, leave
-    /// the console subsystem unstated, pass the C runtime at link time, or put
-    /// the output after `/link`; this test fails.
+    /// Mutations:
+    /// - drop or reorder any default link argument of any driver
+    /// - leave the console subsystem unstated
+    /// - pass the C runtime at link time
+    /// - put the output after `/link`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_defaults_give_each_drivers_link_line() {
         let (b, p) = (build(), profile());
@@ -1050,8 +1065,13 @@ mod tests {
     /// no subsystem, and no `/NOIMPLIB`. Paths go to the GNU-style drivers
     /// with `-Xlinker`.
     ///
-    /// Mutation: drop `/LD` or `-shared`, the import library or the PDB,
-    /// pass a path with `-Wl,`, or keep the subsystem; this test fails.
+    /// Mutations:
+    /// - drop `/LD` or `-shared`
+    /// - drop the import library or the PDB
+    /// - pass a path with `-Wl,`
+    /// - keep the subsystem
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_dll_links_with_its_import_library() {
         let b = build();
@@ -1217,10 +1237,14 @@ mod tests {
         }
     }
 
-    /// Mutation: change or drop any row's link arguments for one driver
-    /// (`docs/en/specs/build.md`, "Settings and flags"), reorder several
-    /// libraries, paths or flags, split a flag at its comma, or put a linker
-    /// argument before `/link`; this test fails.
+    /// Mutations:
+    /// - change or drop any row's link arguments for one driver
+    ///   (`docs/en/specs/build.md`, "Settings and flags")
+    /// - reorder several libraries, paths or flags
+    /// - split a flag at its comma
+    /// - put a linker argument before `/link`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn every_setting_gives_the_tables_link_arguments() {
         let full_build = BuildSettings {
@@ -1395,7 +1419,7 @@ mod tests {
     /// runtime (`winpthread`, the static libgcc and libstdc++): the drivers'
     /// defaults are the target and the runtime (`docs/en/specs/build.md`,
     /// "Settings and flags"). Windows names both, so their absence here is
-    /// the target's doing.
+    /// caused by the target.
     ///
     /// Mutation: emit `--target=x86_64-pc-windows-msvc` for a Linux Clang
     /// link, or any runtime argument (`-lwinpthread`, or
@@ -1512,10 +1536,14 @@ mod tests {
     /// and the shared library its bare name and `$ORIGIN`; Clang's LTO
     /// gets the level as `-O<n>` (`docs/en/specs/build.md`, "Linking").
     ///
-    /// Mutation: add `-mconsole` back for a Linux GCC executable (or
-    /// `-fuse-ld=lld`, `-Wl,/opt:lldlto=3` or `-Wl,/subsystem:windows` for
-    /// Clang), drop the rpath or `-soname`, or the `-O<n>`; this test
-    /// fails.
+    /// Mutations:
+    /// - add `-mconsole` back for a Linux GCC executable (or `-fuse-ld=lld`,
+    ///   `-Wl,/opt:lldlto=3` or `-Wl,/subsystem:windows` for Clang)
+    /// - drop the rpath
+    /// - drop `-soname`
+    /// - drop the `-O<n>`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_linux_link_line_is_the_gnu_one_with_rpath_and_soname() {
         let full_build = BuildSettings {
@@ -1611,14 +1639,19 @@ mod tests {
 
     /// A Mach-O link with LTO and debug information keeps its LTO object at
     /// the path it is given, which the debug information points at; without
-    /// either setting, or for ELF or COFF, nothing is said
+    /// either setting, or for ELF or COFF, nothing is passed
     /// (`docs/en/specs/build.md`, "Linking").
     ///
     /// The path goes through `-Xlinker`, whole, as every path does: `-Wl,`
     /// would split one holding a comma.
     ///
-    /// Mutation: drop `-object_path_lto`, pass it without `debug-info`,
-    /// pass it for ELF, or pass it with `-Wl,`; this test fails.
+    /// Mutations:
+    /// - drop `-object_path_lto`
+    /// - pass it without `debug-info`
+    /// - pass it for ELF
+    /// - pass it with `-Wl,`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_macos_lto_link_keeps_its_object_for_the_debug_information() {
         // A comma, which `-Wl,` would split the path at.
@@ -1691,9 +1724,13 @@ mod tests {
     /// They come after cuno's own rpath, so a library beside the program is
     /// still found first, and GCC records them as Clang does.
     ///
-    /// Mutation: drop the run directories from any Mach-O or ELF link or
-    /// from GCC's, put them before cuno's rpath, give them with `-Wl,`, or
-    /// record them for COFF; this test fails.
+    /// Mutations:
+    /// - drop the run directories from any Mach-O or ELF link, or from GCC's
+    /// - put them before cuno's rpath
+    /// - give them with `-Wl,`
+    /// - record them for COFF
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_link_records_where_installed_libraries_are() {
         let run_dirs = [PathBuf::from("/Users/a,b/VulkanSDK/macOS/lib")];
@@ -1768,7 +1805,7 @@ mod tests {
     /// libLTO through `-mllvm` (`docs/en/specs/build.md`, "Building a
     /// library" and "Linking").
     ///
-    /// Mutation: give Mach-O ELF's answers (`$ORIGIN`, `-soname`, a bare
+    /// Mutation: give Mach-O ELF's arguments (`$ORIGIN`, `-soname`, a bare
     /// `-O<n>` for LTO), drop the install name or an rpath, or link with
     /// lld; this test fails.
     #[test]

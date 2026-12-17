@@ -21,9 +21,9 @@ pub struct CleanArgs {
     pub profile: Option<String>,
 }
 
-/// Removes the output directory of the project around `cwd`, or with a
-/// profile only that profile's directory in it, and says how many files
-/// went. Nothing is removed unless the settings accept the output
+/// Removes the output directory of the project around `cwd`, or, with a
+/// profile, only that profile's directory in it, and reports how many files
+/// were removed. Nothing is removed unless the settings accept the output
 /// directory and a build marked it as cuno's (`docs/en/specs/commands.md`,
 /// "`cuno clean`"). `resolved` are the settings read before dispatch;
 /// outside a project their error is not reported.
@@ -41,8 +41,9 @@ pub fn clean(
         (release, name) => Some(profile_named(release, name.as_deref())),
     };
     let settings = in_project_or_workspace(resolved, cwd)?;
-    // A profile any package of the project defines names a directory it
-    // can have built; a workspace's members are read for theirs.
+    // Any profile a package of the project defines names a directory a
+    // build may have created; a workspace's members are read for their
+    // profiles.
     if let Some(profile) = profile {
         let members = crate::members_as_written(&settings, env, host, cwd)?;
         let packages: Vec<&ResolvedPackage> = settings.project.iter().chain(&members).collect();
@@ -86,9 +87,9 @@ pub fn clean(
 
 /// Removes `dir` and everything in it, and returns how many files it held:
 /// files and links, counted before anything is removed, so a removal that
-/// fails part way has counted more than went. A directory that is not
-/// there holds none. A link, `dir` itself or one inside it, is removed and
-/// not followed, so nothing it points at is removed or counted.
+/// fails part way reports more files than were removed. A missing directory
+/// holds none. A link, whether `dir` itself or one inside it, is removed
+/// and not followed, so nothing it points at is removed or counted.
 ///
 /// The count is a walk of its own because the removal is the standard
 /// library's, which already handles read-only files and links on Windows.

@@ -39,9 +39,13 @@ fn lf(text: &str) -> String {
 /// Every refusal is exit code 2 with the spec's message, and makes
 /// nothing (`commands.md`, "`cuno new <path>`").
 ///
-/// Mutation: change any message, help or exit code, check the name only
-/// when given, accept an existing directory, or an unknown `--std`; this
-/// test fails.
+/// Mutations:
+/// - change any message, help or exit code
+/// - check the name only when given
+/// - accept an existing directory
+/// - accept an unknown `--std`
+///
+/// Each of these makes this test fail.
 #[test]
 fn every_refusal_says_what_to_do() {
     let p = Project::new();
@@ -87,10 +91,13 @@ fn every_refusal_says_what_to_do() {
 /// refuse are, with nothing written; a `--lib` package, with no default
 /// executable, may be so named (`commands.md`, "`cuno new <path>`").
 ///
-/// Mutation: delete either call of `profile_dir_named` in `new.rs`,
-/// compare with case, refuse the name with `--lib` too, or give it
-/// another exit code; this test
-/// fails.
+/// Mutations:
+/// - delete either call of `profile_dir_named` in `new.rs`
+/// - compare with case
+/// - refuse the name with `--lib` too
+/// - give it another exit code
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_name_of_cuno_s_directories_is_refused_by_new_and_init() {
     let p = Project::new();
@@ -199,11 +206,16 @@ support::per_compiler! {
     /// C++23 build and run like C and C++17 (`testing.md`, "Recommended
     /// split and the `cuno new` sample").
     ///
-    /// Mutation: break the macro API under C++20 only, put a warning in a
-    /// sample, put the tests in the entry file, map a standard to another,
-    /// have `main` print anything else, or drop the C++23 sample's
-    /// `std::format` fallback (GCC 13's libstdc++ has no `<print>`); a test
-    /// here fails.
+    /// Mutations:
+    /// - break the macro API under C++20 only
+    /// - put a warning in a sample
+    /// - put the tests in the entry file
+    /// - map a standard to another
+    /// - have `main` print anything else
+    /// - drop the C++23 sample's `std::format` fallback (GCC 13's libstdc++
+    ///   has no `<print>`)
+    ///
+    /// Each of these makes a test here fail.
     every_generated_package_builds_tests_and_runs = generated_package,
     [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
@@ -274,9 +286,14 @@ fn generated_package(name: &str, compiler: Compiler) {
 /// `--vcs none`, or no git, neither; with no git, a warning
 /// (`commands.md`, "`cuno new <path>`").
 ///
-/// Mutation: run `git init` inside a repository, skip it outside one,
-/// write a `.gitignore` under `--vcs none` or with no git, change what it
-/// ignores, or stay silent with no git; this test fails.
+/// Mutations:
+/// - run `git init` inside a repository
+/// - skip it outside one
+/// - write a `.gitignore` under `--vcs none` or with no git
+/// - change what it ignores
+/// - stay silent with no git
+///
+/// Each of these makes this test fail.
 #[test]
 fn git_is_initialised_where_it_should_be() {
     let p = Project::new();
@@ -383,9 +400,13 @@ fn git_init_ignores_an_inherited_git_dir() {
 /// `.gitignore` is written; a warning survives `-q`; a file that cannot be
 /// written is exit code 3 naming it (`commands.md`, "`cuno new <path>`").
 ///
-/// Mutation: drop the warning of a failed `git init`, write a
-/// `.gitignore` anyway, hide warnings under `-q`, or change the exit code
-/// of a write that fails; this test fails.
+/// Mutations:
+/// - drop the warning of a failed `git init`
+/// - write a `.gitignore` anyway
+/// - hide warnings under `-q`
+/// - change the exit code of a write that fails
+///
+/// Each of these makes this test fail.
 #[test]
 fn failures_are_said_and_left_to_see() {
     let p = Project::new();

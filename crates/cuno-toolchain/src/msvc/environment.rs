@@ -14,8 +14,8 @@ use crate::ToolchainError;
 const KITS_KEY: &str = r"SOFTWARE\Microsoft\Windows Kits\Installed Roots";
 const KITS_VALUE: &str = "KitsRoot10";
 
-/// The machine's registry, as far as finding the Windows SDK needs it: a
-/// value, so tests can stand in for it.
+/// The part of the machine's registry that finding the Windows SDK needs,
+/// passed as a value so that tests can stand in for it.
 pub trait Registry {
     /// A string value under `HKEY_LOCAL_MACHINE`, if it exists.
     fn local_machine_string(&self, key: &str, value: &str) -> Option<OsString>;
@@ -49,9 +49,9 @@ pub struct WindowsSdk {
     pub version: String,
 }
 
-/// The Windows SDK to build with: the newest complete version in the first
-/// place that has one, of the registered SDK directory and
-/// `%ProgramFiles(x86)%\Windows Kits\10`.
+/// The Windows SDK to build with. The places looked in are the registered
+/// SDK directory, then `%ProgramFiles(x86)%\Windows Kits\10`; the first
+/// that has a complete version gives its newest complete version.
 pub fn find_windows_sdk(env: &Env, registry: &dyn Registry) -> Result<WindowsSdk, ToolchainError> {
     let roots = sdk_roots(env, registry);
     for dir in &roots {
@@ -175,10 +175,11 @@ pub fn resolve(toolset: &MsvcToolset, sdk: &WindowsSdk) -> MsvcEnvironment {
 }
 
 impl MsvcEnvironment {
-    /// `base` as a compiler is given it ([`cuno_core::child::Child::Compiler`]:
-    /// without the Developer Command Prompt's variables, which would make
-    /// clang take another toolset), with `INCLUDE`, `LIB` and `LIBPATH`
-    /// replaced and `PATH` prefixed, for running a compiler or linker.
+    /// `base` as cuno passes it to a compiler
+    /// ([`cuno_core::child::Child::Compiler`]: without the Developer Command
+    /// Prompt's variables, which would make clang take another toolset), with
+    /// `INCLUDE`, `LIB` and `LIBPATH` replaced and `PATH` prefixed, for
+    /// running a compiler or linker.
     pub fn apply(&self, base: &Env) -> Env {
         let base = &cuno_core::child::child_env(base, cuno_core::child::Child::Compiler).env;
         let path = self
@@ -361,9 +362,13 @@ mod tests {
         }
     }
 
-    /// Mutation: drop `um` from `INCLUDE`, `ucrt` from `LIB`, prepend `PATH`
-    /// after the user's instead of before, or keep a Developer Command Prompt
-    /// variable; this test fails.
+    /// Mutations:
+    /// - drop `um` from `INCLUDE`
+    /// - drop `ucrt` from `LIB`
+    /// - put the `PATH` prefix after the user's `PATH` instead of before
+    /// - keep a Developer Command Prompt variable
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_environment_has_the_toolset_and_sdk_directories_in_order() {
         let sdk = WindowsSdk {
@@ -371,7 +376,7 @@ mod tests {
             version: "10.0.1.0".into(),
         };
         let resolved = resolve(&toolset("T"), &sdk);
-        // Two of what a Developer Command Prompt sets, which clang reads.
+        // Two of the variables a Developer Command Prompt sets; clang reads both.
         const PROMPT: [&str; 2] = ["VSINSTALLDIR", "WindowsSdkDir"];
         let base = Env::from_pairs(
             [

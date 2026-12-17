@@ -18,10 +18,11 @@ pub struct Targets {
     pub links: Vec<PathBuf>,
 }
 
-/// `code`, the package's code files, less those an `exclude` pattern
-/// matches, the links set apart. Patterns match the path relative to
-/// `root`, as [`relative`] writes it; a workspace's, the path relative to
-/// its root (`docs/en/specs/manifest.md`, "Inherited settings").
+/// `code`, the package's code files, minus those an `exclude` pattern
+/// matches, with the links set apart. Patterns match the path relative to
+/// `root`, as [`relative`] writes it; a workspace's patterns match the path
+/// relative to the workspace root (`docs/en/specs/manifest.md`, "Inherited
+/// settings").
 pub fn select(
     root: &Path,
     code: Vec<PathBuf>,

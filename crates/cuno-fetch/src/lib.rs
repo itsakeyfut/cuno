@@ -59,8 +59,9 @@ pub enum FetchError {
         /// The system it was looked for on, which decides the help.
         host: HostOs,
     },
-    /// No runnable `tar` is on `PATH`. Only off Windows: there Windows' own
-    /// is named whether or not it is present ([`system_tar`]).
+    /// No runnable `tar` is on `PATH`. This happens only off Windows: on
+    /// Windows, Windows' own `tar` is returned whether or not it is present
+    /// ([`system_tar`]).
     NoTar {
         /// Why there is none.
         reason: String,
@@ -97,9 +98,9 @@ impl fmt::Display for FetchError {
 impl std::error::Error for FetchError {}
 
 /// A SHA-256: 64 hexadecimal digits, lower case. Made only by hashing or
-/// by [`Sha256Digest::parse`], so that no other spelling of a value reaches
-/// what compares or names things by it (`docs/en/specs/dependencies.md`,
-/// "`Cuno.lock`").
+/// by [`Sha256Digest::parse`], so that code that compares values or names
+/// things by them only ever sees this spelling
+/// (`docs/en/specs/dependencies.md`, "`Cuno.lock`").
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Sha256Digest(String);
 
@@ -117,7 +118,8 @@ impl Sha256Digest {
     }
 
     /// The first 16 digits, which name an archive's directory in the cache
-    /// and show it in `cuno update` (`docs/en/specs/dependencies.md`,
+    /// and identify the archive in `cuno update`
+    /// (`docs/en/specs/dependencies.md`,
     /// "Fetching and the cache"; `docs/en/specs/commands.md`, "`cuno update
     /// [name]`").
     pub fn short(&self) -> &str {
@@ -144,10 +146,10 @@ impl fmt::Display for Sha256Digest {
 /// The `tar` that extracts what cuno downloads (`cuno self update`'s
 /// archive, a dependency's .zip or .tar.gz), on `host`.
 ///
-/// On Windows, Windows' own `tar.exe`, by its place under `SystemRoot` in
-/// `env`: never a `tar` on `PATH`, since Git for Windows' GNU `tar` reads
-/// no zip and takes `C:` for a host. It is named whether or not it is
-/// there, so this is never an error.
+/// On Windows, Windows' own `tar.exe`, at its location under `SystemRoot`
+/// in `env`. It is never a `tar` on `PATH`, since Git for Windows' GNU
+/// `tar` reads no zip and takes `C:` for a host. The path is returned
+/// whether or not the file exists, so this is never an error.
 ///
 /// Elsewhere, the first runnable `tar` in an absolute directory of `PATH`
 /// (see `HostOs::can_run`), or [`FetchError::NoTar`].
@@ -233,13 +235,13 @@ mod tests {
         )
     }
 
-    /// `SystemRoot` decides which tar, so a GNU tar first on `PATH` is not
-    /// the one run; with no `SystemRoot`, Windows' usual place.
+    /// `SystemRoot` decides which tar runs, so a GNU tar first on `PATH` is
+    /// not used; with no `SystemRoot`, Windows' usual location is used.
     ///
     /// Mutation: run `tar` from `PATH`, or change the default; this test
     /// fails.
-    // Windows' own paths, which only Windows joins as written; Linux's way
-    // is `off_windows_tar_is_the_one_on_path`.
+    // These are Windows paths, which join as written only on Windows; the
+    // Linux case is `off_windows_tar_is_the_one_on_path`.
     #[cfg(windows)]
     #[test]
     fn tar_is_windows_own() {
@@ -254,7 +256,7 @@ mod tests {
     }
 
     /// Off Windows, the first `tar` in an absolute directory of `PATH`,
-    /// whatever `SystemRoot` says; with none, an error whose help says to
+    /// whatever `SystemRoot` is set to; with none, an error whose help says to
     /// install it.
     ///
     /// Mutation: take Windows' place for `HostOs::Linux`, take the last `tar`
@@ -298,7 +300,7 @@ mod tests {
     }
 
     /// Off Windows, a `tar` on `PATH` that cannot be run does not hide a
-    /// runnable one later on it, and alone is no `tar`.
+    /// runnable one later on it, and on its own is not found as a `tar`.
     ///
     /// Mutation: take any file named `tar`, dropping the execute check in
     /// `HostOs::can_run`; this test fails on Linux (Windows has no such
@@ -382,9 +384,9 @@ mod tests {
         );
     }
 
-    /// The help for a missing curl is the spec's for each system: Windows'
-    /// names its own curl and winget, elsewhere the distribution's
-    /// packages.
+    /// The help for a missing curl is the one the spec gives for each
+    /// system: on Windows it names Windows' own curl and winget; elsewhere,
+    /// the distribution's packages.
     ///
     /// Mutation: give either system the other's help; this test fails.
     #[test]
@@ -419,9 +421,13 @@ mod tests {
     /// A SHA-256 is read in lower case, and anything but 64 hexadecimal
     /// digits is refused; its short form is its first 16 digits.
     ///
-    /// Mutation: keep the text as written, accept another length or a
-    /// character that is not hexadecimal, or cut another length; this test
-    /// fails.
+    /// Mutations:
+    /// - keep the text as written
+    /// - accept another length
+    /// - accept a character that is not hexadecimal
+    /// - cut the short form at another length
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_digest_is_lower_cased_and_exactly_64_digits() {
         let upper = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855";

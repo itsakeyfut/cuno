@@ -1,6 +1,6 @@
-//! `cuno build`, `check` and `run`: resolve the settings, ready the
-//! toolchain, then hand the build to `cuno_build::pipeline`; `run` then runs
-//! the program. See `docs/en/specs/commands.md`, "`cuno build` / `cuno
+//! `cuno build`, `check` and `run`: resolve the settings, prepare the
+//! toolchain, then pass the build to `cuno_build::pipeline`; `run` then
+//! runs the program. See `docs/en/specs/commands.md`, "`cuno build` / `cuno
 //! check`".
 
 use std::ffi::OsString;
@@ -28,15 +28,15 @@ pub struct BuildArgs {
     pub target: Option<String>,
     /// `--locked` and `--offline`.
     pub fetching: crate::Fetching,
-    /// `-p`, the workspace members to build: none means where the command
-    /// ran decides (`docs/en/specs/manifest.md`, "Locating the workspace
-    /// and choosing targets").
+    /// `-p`, the workspace members to build: when empty, the directory the
+    /// command runs in decides (`docs/en/specs/manifest.md`, "Locating the
+    /// workspace and choosing targets").
     pub packages: Vec<String>,
 }
 
 /// The settings of a command that needs a project: build, check, run, test
-/// and clean. Outside a project the missing project is the error, whatever
-/// the settings say, so every such command says the same thing there
+/// and clean. Outside a project, the missing project is the error, whatever
+/// the settings contain, so every such command reports the same error there
 /// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
 pub(crate) fn in_project(
     resolved: Result<Settings, ConfigError>,
@@ -46,7 +46,7 @@ pub(crate) fn in_project(
         Ok(Some(_)) => {
             let settings = resolved.map_err(boxed)?;
             // A workspace's root holds no package; building every member
-            // from it comes with #786.
+            // from it is planned for #786.
             if settings.project.is_none()
                 && let Some(workspace) = &settings.workspace
             {
@@ -63,10 +63,10 @@ pub(crate) fn in_project(
     }
 }
 
-/// The settings of a build command or `cuno clean`: as [`in_project`], but
-/// a workspace's root, which holds no package, is taken too: there the
-/// command acts on every member (`docs/en/specs/manifest.md`, "Locating
-/// the workspace and choosing targets").
+/// The settings of a build command or `cuno clean`: like [`in_project`],
+/// but a workspace root, which holds no package, is accepted too; there the
+/// command acts on every member (`docs/en/specs/manifest.md`, "Locating the
+/// workspace and choosing targets").
 pub(crate) fn in_project_or_workspace(
     resolved: Result<Settings, ConfigError>,
     cwd: &Path,
@@ -80,10 +80,11 @@ pub(crate) fn in_project_or_workspace(
     }
 }
 
-/// The packages a build command acts on, resolved: outside a workspace the
-/// project; in one, the members `-p` names, or the member the command ran
-/// in, or at the root every member (`docs/en/specs/manifest.md`, "Locating
-/// the workspace and choosing targets").
+/// The packages a build command acts on, resolved: outside a workspace, the
+/// project. In a workspace, the members `-p` names, or the member the
+/// command ran in, or every member at the root
+/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+/// targets").
 pub(crate) fn chosen<'s>(
     settings: &'s Settings,
     packages: &[String],
@@ -107,11 +108,12 @@ pub(crate) fn chosen<'s>(
     .map_err(|e| Box::new(e) as Box<dyn CunoError>)
 }
 
-/// The members of `workspace` a command acts on, of `members` as resolved:
-/// those `packages` (`-p`) names, else `project`'s when it ran inside one,
-/// else every one (`docs/en/specs/manifest.md`, "Locating the workspace
-/// and choosing targets"). The one rule, for what is built and for what
-/// is fetched for it ("What is shared").
+/// The members of `workspace` a command acts on, out of the resolved
+/// `members`: those `packages` (`-p`) names, else `project`'s member when
+/// the command ran inside one, else every member
+/// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
+/// targets"). The same rule decides what is built and what is fetched for
+/// it ("What is shared").
 pub(crate) fn acted_on<'m>(
     workspace: &cuno_manifest::Workspace,
     members: &'m [ResolvedPackage],
@@ -144,8 +146,8 @@ pub(crate) fn acted_on<'m>(
     })
 }
 
-/// The one of `chosen` that `cuno run` runs: the only one with an
-/// executable to build. Two or more are a usage error naming them
+/// The member of `chosen` that `cuno run` runs: the only one with an
+/// executable to build. Two or more are a usage error that names them
 /// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
 /// targets").
 fn runnable<'s>(
@@ -161,7 +163,7 @@ fn runnable<'s>(
         .collect();
     match with_programs[..] {
         [one] => Ok(one),
-        // None has one: the first, whose build says so.
+        // None has one: return the first, whose build reports the error.
         [] => Ok(chosen[0]),
         _ => Err(Box::new(CommandError::WhichToRun {
             members: (with_programs.iter())
@@ -187,12 +189,13 @@ pub(crate) fn chosen_members<'s>(
     Ok(chosen)
 }
 
-/// The toolchain made ready for each of `chosen`, each with its own
-/// `[toolchain]`, as it would be from inside it, and refused when another
-/// compiler would be selected for one of them: members built together share
-/// one compiler (`docs/en/specs/manifest.md`, "What is shared"). Returns
-/// the first's.
-// Each argument answers its own question; a struct would only rename them.
+/// Prepares the toolchain for each of `chosen`, each with its own
+/// `[toolchain]`, as it would be from inside that member. Refused when a
+/// different compiler would be selected for one of them: members built
+/// together share one compiler (`docs/en/specs/manifest.md`, "What is
+/// shared"). Returns the first member's toolchain.
+// Each argument is a separate input; bundling them in a struct would only
+// rename them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ready_members(
     chosen: &[&ResolvedPackage],
@@ -226,9 +229,10 @@ pub(crate) fn ready_members(
         )?;
         readied.push((package.manifest.package.name.clone(), ready));
     }
-    // Every member's selected compiler, the ones not readied by selection
-    // alone: a workspace uses one compiler, whichever members a command
-    // builds (`docs/en/specs/manifest.md`, "What is shared").
+    // Every member's selected compiler, including those that selection
+    // alone does not prepare: a workspace uses one compiler, whichever
+    // members a command builds (`docs/en/specs/manifest.md`, "What is
+    // shared").
     let mut selections: Vec<(String, cuno_toolchain::select::Selected)> = (readied.iter())
         .map(|(name, ready)| (name.clone(), ready.selected.clone()))
         .collect();
@@ -282,7 +286,8 @@ pub enum Goal {
         nocapture: bool,
         /// `--junit`: where to write the JUnit report, as given.
         junit: Option<PathBuf>,
-        /// `--timeout`: seconds, over each package's `[test] timeout`.
+        /// `--timeout`: seconds, overriding each package's `[test]
+        /// timeout`.
         timeout: Option<u64>,
         /// `--fail-fast`: stop at the first failed test.
         fail_fast: bool,
@@ -292,17 +297,19 @@ pub enum Goal {
     Bench {
         /// The filter: run only the benchmarks whose names contain it.
         filter: Option<String>,
-        /// `--timeout`: seconds, over each package's `[test] timeout`.
+        /// `--timeout`: seconds, overriding each package's `[test]
+        /// timeout`.
         timeout: Option<u64>,
     },
 }
 
 /// Carries out `goal` for the project around `cwd` and returns the exit
-/// code: 0; for `cuno run` the program's; for `cuno test`, 1 when a test
+/// code: 0; for `cuno run`, the program's; for `cuno test`, 1 when a test
 /// failed or an executable's tests could not be listed. A failed build is
-/// an error, which exits 1 too. `settings` were resolved before dispatch;
+/// an error, which also exits 1. `settings` were resolved before dispatch;
 /// their error is reported after the command's own argument errors.
-// Each argument answers its own question; a struct would only rename them.
+// Each argument is a separate input; bundling them in a struct would only
+// rename them.
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     goal: Goal,
@@ -331,13 +338,13 @@ pub fn build(
         shell,
     )
     .map_err(boxed)?;
-    // The packages built: in a workspace those `-p` names, or where the
-    // command ran decides (`docs/en/specs/manifest.md`, "Locating the
-    // workspace and choosing targets").
+    // The packages built: in a workspace, those `-p` names, or else the
+    // directory the command ran in decides (`docs/en/specs/manifest.md`,
+    // "Locating the workspace and choosing targets").
     let mut chosen = chosen_members(&settings, &args.packages)?;
-    // `goal` is the command's; the pipeline gets its own, and the command's
-    // is still read after the build, for what `cuno run` and `cuno test` do
-    // with what was built.
+    // `goal` is the command's goal; the pipeline gets its own. The
+    // command's goal is still read after the build, for what `cuno run` and
+    // `cuno test` do with the result.
     let (pipeline_goal, run) = match &goal {
         Goal::Build => (pipeline::Goal::Build, None),
         Goal::Check { programs, tests } => (
@@ -363,7 +370,7 @@ pub fn build(
     }
     require_profile(profile, &chosen, settings.workspace.is_some())?;
     // The compiler, its environment, and its pairing with the standard
-    // library, checked for every member built before anything is built
+    // library are checked for every member built, before anything is built
     // (toolchain.md); members built together share one compiler.
     let runner = SystemRunner::new();
     let toolchain::Ready {
@@ -391,8 +398,8 @@ pub fn build(
                 .any(|p| p.manifest.profile_settings(profile).sanitize.address) =>
         {
             let dir = cuno_toolchain::flags::asan_runtime_dir(selected.kind, &selected.executable);
-            // Not found: the program will not start, which is said now
-            // rather than left to a code from Windows.
+            // Not found: the program will not start, so this is reported
+            // now rather than left to an exit code from Windows.
             if dir.is_none() {
                 shell.warning(format!(
                     "found no AddressSanitizer runtime (clang_rt.asan_dynamic-x86_64.dll) for {}; a program built with it will not start unless the DLL is on PATH",
@@ -447,8 +454,8 @@ pub fn build(
         })
         .collect();
     // Beside compile_commands.json, so editors format and analyse as cuno
-    // does (dev-tools.md, "Configuration"); a file that cannot be written
-    // or is the user's, only costs the editor.
+    // does (dev-tools.md, "Configuration"). A file that cannot be written,
+    // or that belongs to the user, only affects the editor.
     for package in &chosen {
         for warning in cuno_tools::write_editor_files(package.root(), &package.manifest) {
             shell.warning(warning);
@@ -461,18 +468,18 @@ pub fn build(
         None => chosen.clone(),
     };
     // An earlier run's report is removed before anything is built, so a
-    // failed build or a stopped run leaves none that looks current
+    // failed build or a stopped run does not leave one that looks current
     // (`testing.md`, "JUnit report"). A file that cannot be removed is
-    // the write's to report, after the tests.
+    // reported by the write, after the tests.
     if let Goal::Test {
         junit: Some(path), ..
     } = &goal
     {
         let _ = std::fs::remove_file(cwd.join(path));
     }
-    // Coverage's tools are found, and what cannot count refused, before
-    // anything is built; the earlier run's counts are removed with its
-    // report (`testing.md`, "Coverage").
+    // Coverage tools are located, and a compiler that cannot count is
+    // refused, before anything is built; the earlier run's counts are
+    // removed with its report (`testing.md`, "Coverage").
     let coverage_dir = cuno_build::layout::Layout::new(
         &settings.target_dir,
         profile,
@@ -499,8 +506,8 @@ pub fn build(
     };
     match &coverage {
         Some(coverage) => coverage.clear(),
-        // A report of an earlier run with coverage is not left to look like
-        // this one's (testing.md, "Coverage").
+        // A report from an earlier run with coverage is removed so it does
+        // not look like this run's (testing.md, "Coverage").
         None if matches!(goal, Goal::Test { .. }) => {
             let _ = std::fs::remove_dir_all(&coverage_dir);
         }
@@ -515,13 +522,13 @@ pub fn build(
         fail_fast,
     } = &goal
     {
-        // Each member's tests, in its own root, in the members' order; 0
-        // only when every member's succeeded.
+        // Each member's tests, run in its own root, in the members' order;
+        // 0 only when every member's tests succeeded.
         let mut succeeded = true;
         let mut suites: Vec<cuno_test::junit::Suite> = Vec::new();
         let members = chosen.len();
-        // Every test executable as built, which coverage reads its counts
-        // against.
+        // Every test executable as built; coverage reads the counts against
+        // them.
         let mut counted: Vec<PathBuf> = Vec::new();
         if let Some(coverage) = coverage.as_mut() {
             coverage.start(env, shell);
@@ -535,9 +542,10 @@ pub fn build(
                 .into_iter()
                 .map(|test| {
                     let other = test_framework(package.manifest.test.framework);
-                    // cuno's own runs the sources' tests, and a `tests/`
-                    // file's beside another framework's; the framework runs
-                    // the rest (`testing.md`, "Policy: A + B").
+                    // cuno's own runner runs the sources' tests, and a
+                    // `tests/` file's tests beside another framework's; the
+                    // framework runs the rest (`testing.md`, "Policy: A +
+                    // B").
                     let framework = match (&test.file, test.cuno_beside) {
                         (Some(_), false) => other,
                         (None, _) | (Some(_), true) => cuno_test::Framework::Cuno,
@@ -561,8 +569,8 @@ pub fn build(
                 })
                 .collect();
             // Beside the test build's own output, so `cuno clean` removes
-            // whatever an interrupted run leaves; each run makes a directory of
-            // its own there (`build.md`, "Output directory").
+            // whatever an interrupted run leaves; each run creates its own
+            // directory there (`build.md`, "Output directory").
             let layout = cuno_build::layout::Layout::new(
                 &settings.target_dir,
                 profile,
@@ -599,8 +607,8 @@ pub fn build(
                     filter: filter.as_deref(),
                     nocapture: *nocapture,
                     jobs,
-                    // The option over the package's own; `0` is no limit
-                    // (testing.md, "Execution").
+                    // The option overrides the package's own setting; `0`
+                    // means no limit (testing.md, "Execution").
                     timeout: Some(timeout.unwrap_or(package.manifest.test.timeout))
                         .filter(|&seconds| seconds > 0)
                         .map(std::time::Duration::from_secs),
@@ -621,13 +629,13 @@ pub fn build(
                 },
                 shell,
             );
-            // commands.md, "`cuno test [filter]`": 0 only when every test that was
-            // to run ran and none failed.
+            // commands.md, "`cuno test [filter]`": 0 only when every test
+            // that was meant to run ran and none failed.
             succeeded &= summary.succeeded();
             let (stopped, left) = (summary.stopped, summary.left);
             suites.extend(summary.suites);
-            // The packages after it do not run either, and the run says so
-            // when anything was left (testing.md, "Execution").
+            // The packages after it do not run either, and the run reports
+            // that when anything was left unrun (testing.md, "Execution").
             if stopped {
                 if left || more {
                     shell.note(
@@ -640,9 +648,9 @@ pub fn build(
         if let Some(coverage) = coverage.as_mut() {
             coverage.finish(&counted, env, cwd, shell);
         }
-        // Written once every test has run, whatever they did; a file that
-        // cannot be written leaves the exit code to the tests (`testing.md`,
-        // "JUnit report").
+        // Written once every test has run, whatever the results; a file
+        // that cannot be written leaves the exit code to the tests
+        // (`testing.md`, "JUnit report").
         if let Some(path) = junit {
             let path = cwd.join(path);
             if let Err(e) = write_whole(&path, &cuno_test::junit::xml(&suites)) {
@@ -655,9 +663,9 @@ pub fn build(
         return Ok(if succeeded { 0 } else { 1 });
     }
     if let Goal::Bench { filter, timeout } = &goal {
-        // Each member's benchmarks, in its own root, in the members' order;
-        // 0 only when every one measured (commands.md, "`cuno bench
-        // [filter]`").
+        // Each member's benchmarks, run in its own root, in the members'
+        // order; 0 only when every benchmark measured (commands.md, "`cuno
+        // bench [filter]`").
         let mut succeeded = true;
         for (package, built) in chosen.iter().zip(built) {
             let root = package.root();
@@ -669,7 +677,7 @@ pub fn build(
                 build_target,
             );
             // As for tests, a shared dependency's DLL is beside the
-            // program's executables, found on `PATH` on Windows.
+            // program's executables and is found on `PATH` on Windows.
             let bench_env = match build_target.os() {
                 cuno_toolchain::TargetOs::Windows => {
                     let mut path = std::ffi::OsString::from(layout.profile_dir());
@@ -724,9 +732,10 @@ pub fn build(
                 reason: e.to_string(),
             }) as Box<dyn CunoError>
         })?;
-    // An exit code cuno names, a crash or a DLL that failed to load, and a
-    // signal are said; the code is returned all the same, a signal's as a
-    // shell gives it (commands.md, "Exit codes").
+    // An exit code cuno has a name for, such as a crash or a DLL that
+    // failed to load, and a signal are reported. The code is returned
+    // either way, a signal's as a shell reports it (commands.md, "Exit
+    // codes").
     let terminated = cuno_core::program::Termination::of(status);
     match terminated {
         cuno_core::program::Termination::Exited(code) => {
@@ -751,11 +760,12 @@ pub fn build(
     Ok(terminated.exit_code())
 }
 
-/// The coverage `packages` ask for in `profile`, or `None` when none does:
-/// what the compiler cannot count refused, and its tools found, before
-/// anything is built (`testing.md`, "Coverage"). `root` is the project's,
-/// or the workspace's.
-// Each argument answers its own question; a struct would only rename them.
+/// The coverage `packages` ask for in `profile`, or `None` when none does.
+/// A compiler that cannot count is refused, and its tools are located,
+/// before anything is built (`testing.md`, "Coverage"). `root` is the
+/// project's root, or the workspace's.
+// Each argument is a separate input; bundling them in a struct would only
+// rename them.
 #[allow(clippy::too_many_arguments)]
 fn prepare_coverage(
     packages: &[&ResolvedPackage],
@@ -801,8 +811,8 @@ fn prepare_coverage(
         let found = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
         found.is_absolute().then_some(found)
     };
-    // A link, such as a distribution's `/usr/bin/clang`, is looked beside
-    // where it leads too.
+    // For a link, such as a distribution's `/usr/bin/clang`, the tools are
+    // also looked for beside the link's target.
     let real = std::fs::canonicalize(&selected.executable).ok();
     let tools = cuno_toolchain::coverage::coverage_tools(
         selected.kind,
@@ -854,8 +864,8 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
-/// The runner's framework for the one `[test] framework` names. A match,
-/// so a framework the manifest accepts is one the runner can run.
+/// The runner's framework for the one `[test] framework` names. A match, so
+/// every framework the manifest accepts is one the runner can run.
 fn test_framework(framework: cuno_manifest::Framework) -> cuno_test::Framework {
     match framework {
         cuno_manifest::Framework::Cuno => cuno_test::Framework::Cuno,
@@ -876,8 +886,9 @@ pub(crate) fn profile_named(release: bool, name: Option<&str>) -> Profile {
     }
 }
 
-/// That each of `packages` has `profile`; a workspace's member that does
-/// not is named, as each member defines its own (`build.md`, "Profiles").
+/// Checks that each of `packages` has `profile`; a workspace member that
+/// does not is named, as each member defines its own profiles (`build.md`,
+/// "Profiles").
 pub(crate) fn require_profile(
     profile: Profile,
     packages: &[&ResolvedPackage],
@@ -893,10 +904,10 @@ pub(crate) fn require_profile(
     }
 }
 
-/// The error for `--profile` naming `profile`: with `package`, the
-/// workspace's member being built that lacks it; without, no package of
-/// the project has it. The help lists the profiles of `having`: that
-/// member for a build, every package for `cuno clean`.
+/// The error for `--profile` naming `profile`. With `package`, it is the
+/// workspace member being built that lacks it; without, no package of the
+/// project has it. The help lists the profiles of `having`: that member for
+/// a build, every package for `cuno clean`.
 pub(crate) fn unknown_profile(
     profile: Profile,
     package: Option<String>,
@@ -922,8 +933,8 @@ pub(crate) fn unknown_profile(
     })
 }
 
-/// `--target`, which the build commands and lint take and nothing yet
-/// supports (`docs/en/specs/commands.md`, "Available for build commands
+/// `--target`, which the build commands and lint accept and nothing
+/// supports yet (`docs/en/specs/commands.md`, "Available for build commands
 /// (`build` / `run` / `check` / `test` / `bench`)").
 pub(crate) fn refuse_target(target: Option<&str>) -> Result<(), Box<dyn CunoError>> {
     match target {
@@ -1189,8 +1200,8 @@ impl CunoError for CommandError {
 mod tests {
     use super::*;
 
-    /// A coverage tool that is missing is named with where it was looked
-    /// for and what to do, MSVC's as Visual Studio's, GCC's help naming
+    /// A missing coverage tool is named with where it was looked for and
+    /// what to do: MSVC's as part of Visual Studio, and GCC's help naming
     /// its own tool (`docs/en/specs/testing.md`, "Coverage").
     ///
     /// Mutation: name MSVC's as beside `cl.exe`; give GCC LLVM's help;
@@ -1237,8 +1248,8 @@ mod tests {
     /// (`docs/en/specs/manifest.md`, "Locating the workspace and choosing
     /// targets", "What is shared").
     ///
-    /// Mutation: act on every member whatever `-p` or the place says; this
-    /// test fails.
+    /// Mutation: act on every member whatever `-p` or the directory says;
+    /// this test fails.
     #[test]
     fn a_command_acts_on_the_members_chosen() {
         let package = |name: &str| {
@@ -1276,15 +1287,19 @@ mod tests {
         assert!(acted_on(&workspace, &members, None, &["nope".to_owned()]).is_err());
     }
 
-    /// `--release` is `release`, no option `dev`, and `--profile` the
-    /// profile it names; each package built must have it, a workspace's
-    /// member that does not is named, and the help lists the profiles that
-    /// package has (`build.md`, "Profiles").
+    /// `--release` selects `release`, no option selects `dev`, and
+    /// `--profile` selects the profile it names. Each package built must
+    /// have it; a workspace member that does not is named, and the help
+    /// lists the profiles that package has (`build.md`, "Profiles").
     ///
-    /// Mutation: let `--release` lose to `--profile`, accept a profile a
-    /// package does not define, name the member outside a workspace, or
-    /// leave a custom profile out of the help or list a built-in one twice;
-    /// this test fails.
+    /// Mutations:
+    /// - let `--release` lose to `--profile`
+    /// - accept a profile a package does not define
+    /// - name the member outside a workspace
+    /// - leave a custom profile out of the help, or list a built-in one
+    ///   twice
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_profile_is_one_each_package_built_has() {
         let package = |name: &str, profiles: &str| {

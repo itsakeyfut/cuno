@@ -85,12 +85,17 @@ fn spec() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SPEC)).unwrap()
 }
 
-/// Mutation: add `cuno-manifest = { path = "../cuno-manifest" }` to
-/// `crates/cuno-toolchain/Cargo.toml` under `[dependencies]`, under
-/// `[target.'cfg(windows)'.dependencies]`, under `[build-dependencies]`, as
-/// `[dependencies.cuno-manifest]`, or renamed (`m = { path = ..., package =
-/// "cuno-manifest" }`); or give the root `Cargo.toml` a `[dependencies]`
-/// entry for `cuno-build`; this test fails each time.
+/// Mutations:
+/// - add `cuno-manifest = { path = "../cuno-manifest" }` to
+///   `crates/cuno-toolchain/Cargo.toml`:
+///   - under `[dependencies]`
+///   - under `[target.'cfg(windows)'.dependencies]`
+///   - under `[build-dependencies]`
+///   - as `[dependencies.cuno-manifest]`
+///   - renamed (`m = { path = ..., package = "cuno-manifest" }`)
+/// - give the root `Cargo.toml` a `[dependencies]` entry for `cuno-build`
+///
+/// Each of these makes this test fail.
 #[test]
 fn crate_dependencies_follow_architecture() {
     let allowed = allowed_from_spec(&spec());
@@ -362,8 +367,8 @@ fn only_cuno_deps_runs_git() {
     assert!(spawning.is_empty(), "{spawning:?}");
 }
 
-/// What a child program is not given of the environment is decided in
-/// cuno-core's `child.rs` alone: no other production code names a
+/// Which environment variables a child program does not receive is
+/// decided in cuno-core's `child.rs` alone: no other production code names a
 /// variable from its lists. One name from each list stands for it; test
 /// modules keep their own copies on purpose, as oracles that notice a
 /// name dropped from a list (`docs/en/specs/architecture.md`, "What goes

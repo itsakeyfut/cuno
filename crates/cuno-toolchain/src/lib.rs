@@ -19,7 +19,7 @@ mod target;
 mod version;
 
 /// The host, defined in `cuno-core` so that every crate takes the same
-/// type; re-exported for the crates that know it from here.
+/// type; re-exported for the crates that import it from here.
 pub use cuno_core::HostOs;
 pub use error::ToolchainError;
 pub use run::{Output, Runner, SystemRunner, TOOL_TIMEOUT};

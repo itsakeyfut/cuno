@@ -34,7 +34,7 @@ use cuno_manifest::{CliSettings, ConfigError, Inputs, Settings};
 pub use cuno_toolchain::HostOs;
 use cuno_toolchain::{Target, ToolchainError};
 
-/// What only the process has, collected by the binary and handed in as
+/// What only the process has, collected by the binary and passed in as
 /// values: no library reads the process itself (`docs/en/specs/
 /// architecture.md`, "Dependencies between crates").
 pub struct Process {
@@ -63,12 +63,14 @@ pub struct Process {
     pub stderr: Box<dyn Write>,
     /// Whether standard error is a terminal.
     pub stderr_is_terminal: bool,
-    /// The width of the terminal standard error writes to, in columns,
-    /// when it can be told.
+    /// The width of the terminal standard error writes to, in columns, when
+    /// it can be determined.
     pub stderr_width: Option<usize>,
-    /// Standard input: the answer to a question cuno asks.
+    /// Standard input, from which cuno reads the answer to a question it
+    /// asks.
     pub stdin: Box<dyn BufRead>,
-    /// Whether standard input is a terminal; cuno only asks one that is.
+    /// Whether standard input is a terminal; cuno asks a question only on a
+    /// terminal.
     pub stdin_is_terminal: bool,
 }
 
@@ -87,9 +89,9 @@ pub struct Process {
 )]
 struct Cli {
     // The line below is the help text `cuno --help` prints for this option,
-    // pinned by tests/cli.rs. `None` when not given: `[term] color`, then
-    // NO_COLOR, apply only then (docs/en/specs/commands.md, "Available for
-    // all commands").
+    // pinned by tests/cli.rs. `None` when not given: only then do `[term]
+    // color` and then NO_COLOR apply (docs/en/specs/commands.md, "Available
+    // for all commands").
     /// Coloring
     #[arg(long, value_name = "WHEN", value_enum, global = true)]
     color: Option<Color>,
@@ -225,9 +227,10 @@ enum Command {
     },
     /// Analyse the package's code with clang-tidy
     // The build commands' --target, --target-dir and -j are declared again
-    // here rather than through `BuildOpts`, which would bring --release and
-    // --profile, which lint refuses (docs/en/specs/dev-tools.md, "Target
-    // files"); the help text says what each does for lint.
+    // here rather than through `BuildOpts`, which would also bring
+    // --release and --profile, which lint refuses
+    // (docs/en/specs/dev-tools.md, "Target files"); the help text describes
+    // what each does for lint.
     Lint {
         /// Fix what clang-tidy can, in the sources themselves
         #[arg(long)]
@@ -469,11 +472,11 @@ enum IdeCommand {
     },
 }
 
-/// The `--color` the command line gives, read before clap parses it so
-/// that what clap prints follows it too: the last one before a bare `--`
-/// (what follows belongs to the program `cuno run` runs), as
-/// `--color <when>` or `--color=<when>`. A value that is not one of
-/// `--color`'s counts as none, so the usage error it causes is colored as if
+/// The `--color` given on the command line, read before clap parses it so
+/// that clap's own output follows it too: the last one before a bare `--`
+/// (what follows belongs to the program `cuno run` runs), written as
+/// `--color <when>` or `--color=<when>`. A value that is not valid for
+/// `--color` counts as none, so the usage error it causes is colored as if
 /// `--color` were not given.
 fn color_before_parsing(args: &[OsString]) -> Option<ColorChoice> {
     let mut found = None;
@@ -501,10 +504,10 @@ fn color_before_parsing(args: &[OsString]) -> Option<ColorChoice> {
     found.flatten()
 }
 
-/// Whether what clap makes is written with its colors on a stream, by
-/// [`cuno_core::colors`] with no configured choice: clap prints before the
-/// files are read. Never clap's own `Auto`, which reads `CLICOLOR_FORCE`, a
-/// variable cuno does not read.
+/// Whether clap's output is written with its colors on a stream, as decided
+/// by [`cuno_core::colors`] with no configured choice, since clap prints
+/// before the config files are read. Never clap's own `Auto`, which reads
+/// `CLICOLOR_FORCE`, a variable cuno does not read.
 fn parser_color(given: Option<ColorChoice>, no_color: bool, terminal: bool) -> clap::ColorChoice {
     if cuno_core::colors(given, None, no_color, terminal) {
         clap::ColorChoice::Always
@@ -533,7 +536,7 @@ impl From<Color> for ColorChoice {
 }
 
 /// Carries out the command line `process` holds and returns the exit code
-/// for the binary to end with.
+/// the binary exits with.
 pub fn run(process: Process) -> i32 {
     let Process {
         args,
@@ -560,8 +563,8 @@ pub fn run(process: Process) -> i32 {
     let stderr_color = parser_color(given, no_color, stderr_is_terminal);
     // An alias is replaced by what it stands for before anything is parsed
     // (`docs/en/specs/manifest.md`, "`[alias]`").
-    // Without a current directory no project is found, and its error is
-    // the command's to report.
+    // Without a current directory no project is found, and reporting that
+    // error is left to the command.
     let expanded = match &cwd {
         Ok(dir) => expand_alias(args, &env, dir, host, cores),
         Err(_) => Ok(args),
@@ -574,14 +577,14 @@ pub fn run(process: Process) -> i32 {
             return report(&mut shell, &error);
         }
     };
-    // On `--version`, `--help` and usage errors, what clap made is printed
-    // and its code returned: 0 for the first two and 2 for a usage error, as
-    // the spec's exit codes require. What clap makes carries its styles
+    // On `--version`, `--help` and usage errors, clap's output is printed
+    // and its code returned: 0 for the first two and 2 for a usage error,
+    // as the spec's exit codes require. clap's output carries its styles
     // whatever color the command is given; whether they are written is
     // decided per stream, in `print_clap`.
     let cli = match Cli::command().try_get_matches_from(&args) {
-        // Formatted against the command, as `Cli::parse` does, so such an
-        // error would carry the usage line too.
+        // Formatted against the command, as `Cli::parse` does, so that such
+        // an error also carries the usage line.
         Ok(matches) => match Cli::from_arg_matches(&matches) {
             Ok(cli) => cli,
             Err(e) => {
@@ -600,8 +603,8 @@ pub fn run(process: Process) -> i32 {
         stderr_is_terminal,
     );
     shell.set_width(stderr_width);
-    // Once, for every command that builds or lays out a build; only those
-    // report a host cuno cannot build on.
+    // Computed once, for every command that builds or lays out a build;
+    // only those commands report a host cuno cannot build on.
     let build_target = Target::native(host);
     let given = Values {
         env: &env,
@@ -623,8 +626,7 @@ pub fn run(process: Process) -> i32 {
     }
 }
 
-/// The names cuno's own commands answer to, as clap knows them, `help`
-/// included.
+/// The names of cuno's own commands as clap knows them, `help` included.
 fn command_names() -> Vec<String> {
     let cli = Cli::command();
     let mut names: Vec<String> = cli
@@ -636,10 +638,11 @@ fn command_names() -> Vec<String> {
     names
 }
 
-/// That none of `aliases` takes a built-in command's name, and each
-/// expands to one: an alias cannot change what a command does, nor run
-/// another alias (`docs/en/specs/manifest.md`, "`[alias]`"). Checked here,
-/// not where the configs are read, as only the CLI knows its commands.
+/// Checks that no alias in `aliases` takes a built-in command's name, and
+/// that each expands to a built-in command: an alias cannot change what a
+/// command does, nor run another alias (`docs/en/specs/manifest.md`,
+/// "`[alias]`"). Checked here, not where the configs are read, because only
+/// the CLI knows its commands.
 fn check_aliases(
     aliases: &std::collections::BTreeMap<String, cuno_manifest::Alias>,
 ) -> Result<(), ConfigError> {
@@ -672,7 +675,7 @@ fn check_aliases(
 
 /// The options every command takes, which may come before an alias as
 /// before a command (`docs/en/specs/manifest.md`, "`[alias]`"), each with
-/// whether it takes a value as the next argument.
+/// whether it takes the next argument as its value.
 const GLOBAL_OPTIONS: [(&str, bool); 5] = [
     ("--color", true),
     ("-v", false),
@@ -681,11 +684,12 @@ const GLOBAL_OPTIONS: [(&str, bool); 5] = [
     ("--quiet", false),
 ];
 
-/// `args` with an alias the configs define in place of the word that
-/// names it: the first argument after the options every command takes.
-/// They are returned as they are when that word is a command or no alias,
-/// or an option comes that is not one of those, all of which clap then
-/// reports. The configs are read only when the word is not a command.
+/// `args` with the word that names an alias replaced by the alias the
+/// configs define: that word is the first argument after the options every
+/// command takes. `args` are returned unchanged when that word is a command
+/// or not an alias, or when an option other than those comes first; clap
+/// then reports any error. The configs are read only when the word is not a
+/// command.
 fn expand_alias(
     args: Vec<OsString>,
     env: &Env,
@@ -711,13 +715,14 @@ fn expand_alias(
     if command_names().iter().any(|c| c == first) {
         return Ok(args);
     }
-    // Without a cuno home no config is read, and the command reports it.
+    // Without a cuno home no config is read, and the command reports the
+    // error.
     let Ok(home) = cuno_core::cuno_home(env, host) else {
         return Ok(args);
     };
     // Offline: nothing reaches the network before the command's own
-    // options, `--offline` among them, are parsed. A base from Git not yet
-    // fetched is an error here, as it is for `--offline`.
+    // options, `--offline` among them, are parsed. A base from Git that has
+    // not been fetched yet is an error here, as it is under `--offline`.
     let bases = quiet_bases(&home, cuno_deps::Network::Offline, env, host, cwd);
     let settings = cuno_manifest::resolve(Inputs {
         cwd,
@@ -738,9 +743,9 @@ fn expand_alias(
     Ok(expanded)
 }
 
-/// What clap made for `--help`, `--version` or a usage error, written where
-/// clap writes it (stdout for the first two, stderr for an error) in that
-/// stream's color, and its exit code.
+/// Writes clap's output for `--help`, `--version` or a usage error where
+/// clap writes it (stdout for the first two, stderr for an error), in that
+/// stream's color, and returns its exit code.
 fn print_clap(
     error: &clap::Error,
     stdout_color: clap::ColorChoice,
@@ -753,12 +758,12 @@ fn print_clap(
     } else {
         (stdout, stdout_color)
     };
-    // A usage error quotes the argument as it is, so its text is escaped as
-    // cuno's messages are, its own color kept (`commands.md`, "Format").
-    // Help and version, the "errors" on standard output, hold no value
-    // cuno did not write and are written as clap made them. Without color,
-    // clap's own rendering drops any escape sequence, the argument's
-    // included. A failed write (a closed stream) is ignored, as clap
+    // A usage error quotes the argument as given, so its text is escaped as
+    // cuno's messages are, keeping its own color (`commands.md`, "Format").
+    // Help and version, the "errors" on standard output, contain no value
+    // cuno did not write, and are written as clap made them. Without color,
+    // clap's own rendering drops any escape sequence, including the
+    // argument's. A failed write (a closed stream) is ignored, as clap
     // ignores it: the exit code stays clap's.
     if !error.use_stderr() {
         let _ = write_styled(out.as_mut(), &error.render(), color);
@@ -777,9 +782,9 @@ fn print_clap(
     error.exit_code()
 }
 
-/// `text` written plain, or with its colors when `color` says so. clap's
-/// own printing writes to the process's streams and exits, which a library
-/// may not, so what clap makes is written here to the streams given.
+/// Writes `text` plain, or with its colors when `color` is set. clap's own
+/// printing writes to the process's streams and exits, which a library may
+/// not do, so clap's output is written here to the given streams.
 fn write_styled(
     out: &mut dyn Write,
     text: &clap::builder::StyledStr,
@@ -792,8 +797,8 @@ fn write_styled(
     out.flush()
 }
 
-/// The values the commands take from [`Process`], borrowed once the
-/// standard streams have gone to the shell and to the usage.
+/// The values the commands take from [`Process`], borrowed after the
+/// standard streams have been moved into the shell and the usage output.
 #[derive(Clone, Copy)]
 struct Values<'a> {
     env: &'a Env,
@@ -803,8 +808,9 @@ struct Values<'a> {
     temp: &'a Path,
     exe: &'a Result<PathBuf, String>,
     cores: NonZeroU32,
-    /// Whether standard output is a terminal, where data escapes what cuno
-    /// did not write (`docs/en/specs/commands.md`, "Format").
+    /// Whether standard output is a terminal, in which case data output
+    /// escapes text cuno did not write (`docs/en/specs/commands.md`,
+    /// "Format").
     stdout_is_terminal: bool,
 }
 
@@ -816,8 +822,9 @@ impl Values<'_> {
             .map_err(|e| Box::new(CwdError(e)) as Box<dyn CunoError>)
     }
 
-    /// What builds on this host make programs for, or the error a command
-    /// that builds reports on a host cuno cannot build on (exit code 3).
+    /// The target that builds on this host produce programs for, or, on a
+    /// host cuno cannot build on, the error a building command reports
+    /// (exit code 3).
     fn build_target(&self) -> Result<Target, Box<dyn CunoError>> {
         self.build_target
             .clone()
@@ -825,9 +832,9 @@ impl Values<'_> {
     }
 }
 
-/// A workspace's members read as they are written, no dependency
-/// resolved, for a command that needs their settings and builds nothing;
-/// none outside a workspace.
+/// A workspace's members read as written, with no dependency resolved, for
+/// a command that needs their settings and builds nothing; none outside a
+/// workspace.
 pub(crate) fn members_as_written(
     settings: &Settings,
     env: &cuno_core::Env,
@@ -859,11 +866,11 @@ pub(crate) fn members_as_written(
     Ok(members)
 }
 
-/// A reader of bases from Git for a package read after the settings were:
-/// its own base was recorded then, and a base another project names is
-/// that project's to record, so only a commit recorded is used, nothing is
-/// written and nothing shown (`docs/en/specs/manifest.md`, "Fetching and
-/// recording").
+/// A reader of bases from Git for a package read after the settings were.
+/// Its own base was recorded at that point, and a base another project
+/// names is recorded by that project, so only an already recorded commit is
+/// used; nothing is written and nothing is shown
+/// (`docs/en/specs/manifest.md`, "Fetching and recording").
 pub(crate) fn quiet_bases<'a>(
     home: &Path,
     network: cuno_deps::Network,
@@ -887,7 +894,8 @@ pub(crate) fn quiet_bases<'a>(
     )
 }
 
-/// What resolving settings is given, the reader of a base from Git aside.
+/// The inputs to resolving settings, apart from the reader of a base from
+/// Git.
 struct Inputs0<'a> {
     cwd: &'a Path,
     env: &'a cuno_core::Env,
@@ -896,7 +904,7 @@ struct Inputs0<'a> {
     cli: &'a CliSettings,
 }
 
-/// What a writer kept, to be shown later through the command's shell.
+/// What a writer buffered, to be shown later through the command's shell.
 #[derive(Clone, Default)]
 struct Captured(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
 
@@ -910,16 +918,16 @@ impl std::io::Write for Captured {
     }
 }
 
-/// The settings `inputs` resolve to, a base from Git fetched and recorded
-/// as `fetching` allows (`forget`: resolved again, as `cuno update` does),
-/// what was fetched shown before the settings' warnings
+/// The settings `inputs` resolve to, with a base from Git fetched and
+/// recorded as `fetching` allows (`forget`: resolved again, as `cuno
+/// update` does), and what was fetched shown before the settings' warnings
 /// (`docs/en/specs/manifest.md`, "Fetching and recording").
 ///
-/// The settings come back with `[term] color` applied to `shell` before
-/// the warnings they raised are printed, so every command colors as
-/// configured (`docs/en/specs/commands.md`, "Available for all commands").
-/// An error comes back before any configuration file is applied, so it is
-/// shown as `--color` and `NO_COLOR` alone decide.
+/// The settings are returned with `[term] color` applied to `shell` before
+/// their warnings are printed, so every command colors as configured
+/// (`docs/en/specs/commands.md`, "Available for all commands"). An error is
+/// returned before any configuration file is applied, so it is shown as
+/// `--color` and `NO_COLOR` alone decide.
 fn resolve_settings(
     inputs: Inputs0<'_>,
     fetching: Fetching,
@@ -939,7 +947,8 @@ fn resolve_settings(
     } else {
         ColorChoice::Never
     };
-    // Told as the command tells: `-q` leaves its status lines out.
+    // Reported the way the command reports: `-q` leaves its status lines
+    // out.
     let mut told = Shell::new(Box::new(printed.clone()), Some(color), env, false);
     told.set_verbosity(shell.verbosity());
     let bases = cuno_deps::GitBases::new(
@@ -969,7 +978,7 @@ fn resolve_settings(
     shell.raw(&printed.0.borrow());
     let loaded = loaded?;
     check_aliases(&loaded.value.aliases)?;
-    // A base the lock records that the Cuno.toml beside it names no more.
+    // A base the lock records that the Cuno.toml beside it no longer names.
     let lock_dir = (loaded.value.workspace.as_ref().map(|w| w.root.clone()))
         .or_else(|| loaded.value.project.as_ref().map(|p| p.root().to_owned()));
     if let Some(dir) = lock_dir
@@ -1006,7 +1015,7 @@ impl Default for Fetching {
     }
 }
 
-/// `path` as a command's argument gave it (`cuno new`, `cuno init`, `cuno
+/// `path` as given in a command's argument (`cuno new`, `cuno init`, `cuno
 /// add --path`), resolved against `cwd` the way every path the user writes
 /// is (`cuno_manifest`'s `resolve_path`): a path that depends on the
 /// current drive is refused, with the same error wherever it was given.
@@ -1041,8 +1050,8 @@ impl CunoError for DriveRelativePath {
     }
 }
 
-/// Whether a command fetches the tools a recipe builds with: one that
-/// builds does, one that only reads the graph does not
+/// Whether a command fetches the tools a recipe builds with: a command that
+/// builds does, and one that only reads the graph does not
 /// (`docs/en/specs/dependencies.md`, "Building").
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tools {
@@ -1055,12 +1064,13 @@ pub(crate) enum Tools {
 /// `settings` with the project's dependencies resolved, fetched as
 /// `fetching` allows (`docs/en/specs/dependencies.md`, "Resolution" and
 /// "When sources are fetched and what is used"), and their warnings
-/// printed: for the commands that build or analyse the package, which see
-/// the same dependencies. `cuno fmt` reads none, as it formats the
-/// package's own files alone. A command calls it once its own arguments are
-/// checked, so that an error in them is reported before anything is
-/// fetched.
-// The host and the target travel apart (`cuno_toolchain::Target`).
+/// printed. Used by the commands that build or analyse the package, which
+/// all see the same dependencies. `cuno fmt` resolves none, as it formats
+/// only the package's own files. A command calls this once its own
+/// arguments are checked, so that an error in them is reported before
+/// anything is fetched.
+// The host and the target are separate parameters
+// (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn with_dependencies(
     mut settings: Settings,
@@ -1073,8 +1083,8 @@ pub(crate) fn with_dependencies(
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<Settings, ConfigError> {
-    // A workspace resolves every member together, whichever are built
-    // (`docs/en/specs/manifest.md`, "What is shared").
+    // A workspace resolves every member together, whichever members are
+    // built (`docs/en/specs/manifest.md`, "What is shared").
     if let Some(workspace) = settings.workspace.clone() {
         let all = deps::with_resolve_options(
             &settings,
@@ -1093,10 +1103,10 @@ pub(crate) fn with_dependencies(
                     options,
                     shell,
                 )?;
-                // Fetched for the members the command acts on, not for one
-                // it does not build (`docs/en/specs/manifest.md`, "What is
-                // shared"); a `-p` naming no member is refused once the
-                // settings are, so it fetches nothing.
+                // Fetched for the members the command acts on, not for a
+                // member it does not build (`docs/en/specs/manifest.md`,
+                // "What is shared"). A `-p` naming no member is refused
+                // once the settings are resolved, so it fetches nothing.
                 if tools == Tools::Fetch {
                     let acted = build::acted_on(
                         &workspace,
@@ -1185,8 +1195,8 @@ pub(crate) fn with_dependencies(
         }
         // For each dependency's `Compiling` line, as `cuno tree` shows it
         // (commands.md, "`cuno build` / `cuno check`"). The lock's root
-        // entry shows as empty and is left out: the project's line names its
-        // compiler instead.
+        // entry would show as empty and is left out: the project's line
+        // names its compiler instead.
         settings.dependency_sources = resolved
             .lock
             .packages
@@ -1199,8 +1209,8 @@ pub(crate) fn with_dependencies(
     Ok(settings)
 }
 
-/// `cuno new`'s settings: the user's `[term]` alone, applied to `shell`,
-/// since the project around the new package is not its own
+/// `cuno new`'s settings: only the user's `[term]`, applied to `shell`,
+/// since the project around the new package is not the new package's own
 /// (`docs/en/specs/commands.md`, "Available for all commands").
 fn resolve_user_settings(
     env: &Env,
@@ -1217,8 +1227,8 @@ fn resolve_user_settings(
 }
 
 /// Carries out the parsed command line and returns the exit code. Every
-/// error a command can meet comes back here rather than being printed where
-/// it happens; `doctor` prints its problems itself and only says how many.
+/// error a command can hit is returned here rather than printed where it
+/// happens; `doctor` prints its problems itself and only reports how many.
 /// `help_color` is how the usage printed with no command is colored.
 fn dispatch(
     cli: Cli,
@@ -1238,7 +1248,7 @@ fn dispatch(
         command,
     } = cli;
 
-    // Before anything is written, so no status line escapes `-q`.
+    // Before anything is written, so no status line bypasses `-q`.
     shell.set_verbosity(if quiet {
         Verbosity::Quiet
     } else if verbose {
@@ -1403,9 +1413,9 @@ fn dispatch(
                 check, &package, resolved, env, &cwd, given.host, given.temp, shell,
             );
         }
-        // --target-dir and -j reach lint through the settings, layered as the
-        // build commands' are; --target is refused as theirs is, after the
-        // settings are resolved and before anything is written
+        // --target-dir and -j reach lint through the settings, layered as
+        // the build commands' are; --target is refused as theirs is, after
+        // the settings are resolved and before anything is written
         // (docs/en/specs/dev-tools.md, "Target files").
         Some(Command::Lint {
             fix,
@@ -1700,9 +1710,9 @@ fn dispatch(
             };
         }
         Some(Command::SelfCmd { command }) => {
-            // Every layer, as for any command but `cuno new`
-            // (docs/en/specs/commands.md, "Available for all commands"):
-            // a broken configuration file stops it like any other.
+            // Every layer, as for any command except `cuno new`
+            // (docs/en/specs/commands.md, "Available for all commands"): a
+            // broken configuration file stops it like any other command.
             let cwd = given.cwd()?;
             resolve_settings(
                 Inputs0 {
@@ -1792,12 +1802,12 @@ impl CunoError for CwdError {
     }
 }
 
-/// `cuno new` / `cuno init`'s `--compiler`, judged as the build commands'
-/// `--compiler` is (an unknown name is their error), and not
-/// looked for on this machine (`commands.md`, "`cuno new <path>`"). It
-/// goes through the same `Choices` the build reads, with the command line
-/// alone set, so the error is theirs to the letter; `host` only decides a
-/// default, which a given name never reaches.
+/// `cuno new` / `cuno init`'s `--compiler`, checked as the build commands'
+/// `--compiler` is (an unknown name gives their error), and not searched
+/// for on this machine (`commands.md`, "`cuno new <path>`"). It goes
+/// through the same `Choices` the build reads, with only the command line
+/// set, so the error is exactly theirs; `host` only decides a default,
+/// which is never reached when a name is given.
 fn written_compiler(
     name: Option<&str>,
     host: HostOs,
@@ -1865,8 +1875,8 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// Every option clap takes before a command is one the search for an
-    /// alias steps over, with or without a value as clap has it.
+    /// Every option clap accepts before a command is one that the alias
+    /// search skips over, with or without a value as clap defines it.
     ///
     /// Mutation: add a global option without listing it, or list one with
     /// the wrong arity; this test fails.
@@ -1892,9 +1902,9 @@ mod tests {
         assert_eq!(found, listed);
     }
 
-    /// `--profile`'s help, which clap takes from a doc comment and cannot
-    /// ask `Profile` for, names every profile `Profile` has, for every
-    /// command that takes it.
+    /// `--profile`'s help, which clap takes from a doc comment and so
+    /// cannot take from `Profile`, names every profile `Profile` has, for
+    /// every command that accepts it.
     ///
     /// Mutation: add a profile to `Profile` without naming it in the help,
     /// or drop `release` from one command's help; this test fails.
@@ -1957,8 +1967,9 @@ mod tests {
         buffered: bool,
     }
 
-    /// `cuno <args>` run with `setup`, in a directory holding no project and
-    /// a cuno home of its own: the exit code, stdout and stderr.
+    /// Runs `cuno <args>` with `setup`, in a directory holding no project
+    /// and with its own cuno home. Returns the exit code, stdout and
+    /// stderr.
     fn run_with(args: &[&str], setup: Setup) -> (i32, String, String) {
         run_on(HostOs::Windows, args, setup)
     }
@@ -2009,16 +2020,19 @@ mod tests {
     const ESC: char = '\u{1b}';
 
     /// On a host cuno cannot build on yet, every command that builds or
-    /// depends on the build stops with exit code 3, naming the host and
-    /// where cuno builds; every command that does not depend on the OS never
+    /// depends on the build stops with exit code 3, naming the host and the
+    /// hosts cuno builds on. A command that does not depend on the OS never
     /// reports it (it may fail here for reasons of its own)
     /// (`docs/en/specs/toolchain.md`, "Linux").
     ///
-    /// Mutation: give `clean`, `lint`, `doctor`, the dependency commands or
-    /// the build commands `Target::native(HostOs::Windows).unwrap()` in
-    /// place of `given.build_target()?`; call `given.build_target()?` at the
-    /// top of the `fmt` arm; or change the help in `ToolchainError`'s
-    /// `UnsupportedHost`; this test fails.
+    /// Mutations:
+    /// - give `clean`, `lint`, `doctor`, the dependency commands or the
+    ///   build commands `Target::native(HostOs::Windows).unwrap()` in place
+    ///   of `given.build_target()?`
+    /// - call `given.build_target()?` at the top of the `fmt` arm
+    /// - change the help in `ToolchainError`'s `UnsupportedHost`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_unsupported_host_stops_exactly_the_commands_that_build() {
         let macos = HostOs::Other("freebsd");
@@ -2060,14 +2074,18 @@ mod tests {
         }
     }
 
-    /// Each stream is colored by whether it is the terminal, not the other:
-    /// help and the usage on stdout, a usage error and cuno's own `error:`
-    /// on stderr (`docs/en/specs/commands.md`, "Available for all
-    /// commands").
+    /// Each stream is colored according to whether it is a terminal, not
+    /// according to the other stream: help and the usage on stdout, a usage
+    /// error and cuno's own `error:` on stderr
+    /// (`docs/en/specs/commands.md`, "Available for all commands").
     ///
-    /// Mutation: decide a stream's color from the other stream's terminal,
-    /// give the shell stdout's, write clap's message in the other stream's
-    /// color, or color the usage with stderr's; this test fails.
+    /// Mutations:
+    /// - decide a stream's color from the other stream's terminal
+    /// - give the shell stdout's color
+    /// - write clap's message in the other stream's color
+    /// - color the usage with stderr's color
+    ///
+    /// Each makes this test fail.
     #[test]
     fn each_stream_is_colored_by_its_own_terminal() {
         for (stdout_tty, stderr_tty) in [(true, false), (false, true)] {
@@ -2118,7 +2136,7 @@ mod tests {
         assert!(out.starts_with("Everything C/C++"), "{out}");
     }
 
-    /// What clap makes is flushed, so it is not lost in a buffered stream
+    /// clap's output is flushed, so it is not lost in a buffered stream
     /// when the process ends.
     ///
     /// Mutation: leave out the flush in `write_styled`; this test fails.
@@ -2152,10 +2170,14 @@ mod tests {
         color_before_parsing(&args)
     }
 
-    /// Mutation: read only one of the two spellings, take the first
-    /// `--color` instead of the last, read past `--`, or keep an earlier
-    /// value past an invalid one, a missing one or one that is not Unicode;
-    /// this test fails.
+    /// Mutations:
+    /// - read only one of the two spellings
+    /// - take the first `--color` instead of the last
+    /// - read past `--`
+    /// - keep an earlier value past an invalid one, a missing one, or one
+    ///   that is not Unicode
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_color_is_read_before_parsing() {
         assert_eq!(
@@ -2192,8 +2214,9 @@ mod tests {
         }
     }
 
-    /// Mutation: hand clap its own `Auto`, let NO_COLOR beat a choice given,
-    /// or ignore it with none; this test fails.
+    /// Mutation: pass clap its own `Auto`, let NO_COLOR override a choice
+    /// that was given, or ignore NO_COLOR when none was given; this test
+    /// fails.
     #[test]
     fn what_clap_prints_follows_cunos_order() {
         use clap::ColorChoice as Clap;
@@ -2219,7 +2242,7 @@ mod tests {
     }
 
     /// `cuno self uninstall` through the whole command line: without `-y`
-    /// and with no terminal it refuses, with `-y` (or `--yes`) it removes.
+    /// and with no terminal it refuses; with `-y` (or `--yes`) it removes.
     /// The cuno it runs as is placed outside its home, so no `PATH` is
     /// edited and nothing is left running.
     ///
@@ -2271,10 +2294,10 @@ mod tests {
         }
     }
 
-    /// `path` written with `content` and made runnable, through `cp`, so
-    /// that no descriptor of this process writes it: one inherited by a
-    /// program another test thread starts would make running it fail with
-    /// `ETXTBSY` (`put_executable` in `tests/support`, #671).
+    /// Writes `path` with `content` and makes it executable, through `cp`,
+    /// so that no descriptor of this process writes it. A descriptor
+    /// inherited by a program another test thread starts would make running
+    /// it fail with `ETXTBSY` (`put_executable` in `tests/support`, #671).
     #[cfg(unix)]
     fn script(path: &Path, content: &str) {
         use std::os::unix::fs::PermissionsExt;
@@ -2295,7 +2318,7 @@ mod tests {
     /// `cuno self update` on Linux, through the whole command line: the
     /// host reaches the update, which downloads the Linux tar.gz (never the
     /// zip) with the `curl` on `PATH` and unpacks it with the `tar` on
-    /// `PATH`. Both are scripts that note each run; the curl serves a
+    /// `PATH`. Both are scripts that record each run; the curl serves a
     /// release newer than any cuno, and only the Linux archive's names.
     ///
     /// Mutation: pass any other host than the one given to the update at

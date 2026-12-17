@@ -1,7 +1,7 @@
-//! Whether two paths are the same place, or one lies inside the other: the
-//! one answer every crate asks (`docs/en/specs/project-layout.md`, "Source
+//! Whether two paths are the same place, or one lies inside the other: one
+//! check that every crate uses (`docs/en/specs/project-layout.md`, "Source
 //! collection and linking"; `docs/en/specs/architecture.md`, "What goes in
-//! `cuno-core`"). Only comparing uses where a path leads; the path a caller
+//! `cuno-core`"). Only the comparison resolves where a path leads; the path a caller
 //! goes on to use or show stays as written, unless the caller normalizes it
 //! with [`lexical`] on purpose (the output directory is, once).
 
@@ -20,7 +20,8 @@ use crate::env::fold;
 /// drive with its root nor a share with a server and a name has no plain
 /// form either: `C:` alone is that drive's current directory, and `\\s\` a
 /// path on the current drive. See docs/en/specs/build.md, "Output
-/// directory". A `\\.\` path is not this rule's, and is left as it is.
+/// directory". This rule does not apply to a `\\.\` path, which is left as
+/// it is.
 pub fn plain(path: &Path) -> Option<PathBuf> {
     let mut parts = path.components().peekable();
     let Some(Component::Prefix(prefix)) = parts.next() else {
@@ -86,7 +87,7 @@ pub fn lexical(path: &Path) -> PathBuf {
 }
 
 /// Where a path leads, ready to be compared many times: work out the
-/// [`Place`] of each path once, then ask it as often as needed.
+/// [`Place`] of each path once, then compare it as often as needed.
 #[derive(Clone, Debug)]
 pub struct Place {
     /// The path as the file system names it: see [`Place::of`].
@@ -101,7 +102,8 @@ impl Place {
     /// short name is where it leads; the part that does not exist yet is
     /// kept as written. The existing part is compared as the file system
     /// spells it, and only the rest is folded when `case` ignores case,
-    /// since no folding table cuno could hold is the file system's own. A
+    /// since no case-folding table cuno could carry matches the file
+    /// system's own. A
     /// relative path is only resolved by name, since a library does not
     /// read the process's current directory.
     pub fn of(path: &Path, case: NameCase) -> Place {
@@ -155,7 +157,7 @@ pub fn relative(path: &Path, dir: &Path, case: NameCase) -> Option<PathBuf> {
     Place::of(path, case).relative(&Place::of(dir, case))
 }
 
-/// `path` resolved as [`Place::of`] says, and how many of its leading
+/// `path` resolved as [`Place::of`] describes, and how many of its leading
 /// components the file system spelled.
 fn resolve(path: &Path) -> (PathBuf, usize) {
     let path = lexical(path);
@@ -337,8 +339,8 @@ mod tests {
 
     /// Names the file system holds are compared as it spells them: `σ` and
     /// `ς` are two files on NTFS, though simple upper-casing makes both
-    /// `Σ` (APFS, macOS's, takes them for one name, so that half is not
-    /// asked there). Only a part not there yet is folded.
+    /// `Σ` (APFS, macOS's file system, treats them as one name, so that half
+    /// is not checked there). Only a part that does not exist yet is folded.
     ///
     /// Mutation: fold the existing part too, or fold nothing; this test
     /// fails.
@@ -407,12 +409,13 @@ mod tests {
             Some(r"\\srv\share\x")
         );
         assert_eq!(plain_of("out").as_deref(), Some("out"));
-        // A device-namespace path is not this rule's: left as it is.
+        // This rule does not apply to a device-namespace path: it is left as
+        // it is.
         assert_eq!(plain_of(r"\\.\C:\x").as_deref(), Some(r"\\.\C:\x"));
     }
 
-    /// A `\\?\` path whose plain form would name another place has none:
-    /// under the prefix each of these is a literal name.
+    /// A `\\?\` path whose plain form would name another place has no plain
+    /// form: under the prefix each of these is a literal name.
     ///
     /// Mutation: drop any one of the rules in `plain` or `survives`; this
     /// test fails, naming the path.

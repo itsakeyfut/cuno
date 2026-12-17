@@ -27,8 +27,8 @@
 extern "C" {
 #endif
 
-/* One registration, in static storage the benchmark's own macro places.
- * `next` is the runtime's. */
+/* One registration, in static storage allocated by the benchmark's macro.
+ * The runtime owns `next`. */
 typedef struct cuno_bench_entry {
     const char *name;
     const char *file;
@@ -38,10 +38,12 @@ typedef struct cuno_bench_entry {
 } cuno_bench_entry;
 
 void cuno_bench_register(cuno_bench_entry *entry);
-/* Ends the sample running, if one is, and starts the next: how many times
- * the loop's body runs in it, or 0 once the benchmark has its samples. */
+/* Ends the running sample, if any, and starts the next one. Returns how
+ * many times the loop's body runs in the new sample, or 0 once the
+ * benchmark has all its samples. */
 size_t cuno_bench_next(void);
-/* The loop's body ran every time a sample asked: not left by `break`. */
+/* Records that the loop's body ran as many times as the sample requested,
+ * that is, the loop was not left by `break`. */
 void cuno_bench_ran(void);
 
 /* What cuno_bench_keep stores into, so its value counts as used. */
@@ -56,12 +58,12 @@ extern const volatile void *volatile cuno_bench_sink_pointer;
 #define CUNO_BENCH_CAT2(a, b) a##b
 #define CUNO_BENCH_CAT(a, b) CUNO_BENCH_CAT2(a, b)
 
-/* Registration before main, as cuno/test.h's: a static object's initialiser
- * in C++, the constructor attribute for Clang and GCC, and the CRT's
- * initialiser section for the MSVC compiler, whose pointer the linker is
- * told to keep (/include) so that /GL and /LTCG do not drop it. A
- * benchmark executable holds one file of the user's, so the pointer's name
- * needs no part of its own for the file. Clang warns about __COUNTER__
+/* Registers before main, the same way cuno/test.h does: a static object's
+ * initialiser in C++, the constructor attribute for Clang and GCC, and the
+ * CRT's initialiser section for the MSVC compiler. For MSVC, the linker is
+ * told to keep the pointer (/include) so that /GL and /LTCG do not drop it.
+ * A benchmark executable holds only one of the user's files, so the
+ * pointer's name does not need a per-file part. Clang warns about __COUNTER__
  * under -Wpedantic, which cuno_bench turns off around itself. */
 #if defined(__clang__)
 #define CUNO_BENCH_COUNTER_QUIET                                                               \
@@ -111,22 +113,23 @@ extern const volatile void *volatile cuno_bench_sink_pointer;
     CUNO_BENCH_REGISTER(id, cuno_bench_register(&CUNO_BENCH_CAT(cuno_bench_entry_, id)))       \
     static void CUNO_BENCH_CAT(cuno_bench_body_, id)(void)
 
-/* The samples, then the iterations of each: the body runs as many times
- * as the runtime says, timed by it around the inner loop. The inner loop
- * tells the runtime when it ran out, so a `break` from it, which the outer
- * loop would otherwise go on from, is a benchmark that left its loop
- * rather than a sample of one iteration counted as many. */
+/* The outer loop runs the samples and the inner loop the iterations of
+ * each. The body runs as many times as the runtime requests, and the
+ * runtime times the inner loop. When the inner loop completes, it reports
+ * so to the runtime. A `break` from the inner loop skips that report, so
+ * the runtime records a benchmark that left its loop, instead of the
+ * outer loop continuing and counting one iteration as a full sample. */
 #define cuno_bench_loop                                                                        \
     for (size_t cuno_bench_n_ = cuno_bench_next(); cuno_bench_n_ != 0;                         \
          cuno_bench_n_ = cuno_bench_next())                                                    \
         for (size_t cuno_bench_i_ = cuno_bench_n_;                                             \
              cuno_bench_i_ != 0 || (cuno_bench_ran(), 0); --cuno_bench_i_)
 
-/* The value counts as used, so the optimiser keeps what computes it. GCC
- * and Clang (clang-cl included) are told so by an empty assembly statement
- * that reads it; MSVC, which has none for x64, by a store to a volatile
- * object, or in C++ by reading the object's first byte through a volatile
- * pointer after its address escapes. The macro takes `...`, so a value
+/* Marks the value as used, so the optimiser keeps the code that computes
+ * it. For GCC and Clang (clang-cl included), an empty assembly statement
+ * reads it. MSVC has no inline assembly for x64, so it stores the value to
+ * a volatile object, or in C++ reads the object's first byte through a
+ * volatile pointer after its address escapes. The macro takes `...`, so a value
  * written with a comma (`P{x, 1}`, a compound literal) is one argument. */
 #if defined(__cplusplus)
 #if defined(__GNUC__) || defined(__clang__)
@@ -135,8 +138,9 @@ template <class T> inline void cuno_bench_keep_value(T const &value) {
 #if defined(__clang__)
     asm volatile("" : : "r,m"(value) : "memory");
 #else
-    // GCC takes "r,m" as leave to copy the value first, all of it, inside
-    // what is timed: what fits no register is read where it is.
+    // With "r,m", GCC may first copy the whole value inside the timed
+    // code. A value that does not fit in a register uses "m", so it is
+    // read in place.
     if constexpr (std::is_trivially_copyable_v<T> && sizeof(T) <= sizeof(void *)) {
         asm volatile("" : : "r,m"(value) : "memory");
     } else {
@@ -162,7 +166,7 @@ template <class T> inline void cuno_bench_keep_value(T const &value) {
 #else
 /* MSVC's C: a function per kind of value, chosen by type, so that no
  * conversion an argument cannot take is ever written for it. A function
- * pointer is no data pointer to it: pass one converted to `uintptr_t`. */
+ * pointer is not a data pointer here: convert it to `uintptr_t` first. */
 static __inline void cuno_bench_keep_integer(long long value) { cuno_bench_sink_integer = value; }
 static __inline void cuno_bench_keep_floating(double value) { cuno_bench_sink_floating = value; }
 static __inline void cuno_bench_keep_long_double(long double value) {

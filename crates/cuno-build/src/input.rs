@@ -64,10 +64,10 @@ impl CompileSettings {
 
 /// The settings compile_commands.json's commands are made with, whatever is
 /// built: `compile_settings` in the `dev` profile, compiled, with
-/// `CUNO_TEST` defined (`docs/en/specs/build.md`, "Output"). One function,
-/// as the pipeline writes the file with them and `cuno doctor`'s clang-tidy
-/// check analyses with them, which a second copy of the three values would
-/// let drift apart (`docs/en/specs/toolchain.md`, "Minimum compiler
+/// `CUNO_TEST` defined (`docs/en/specs/build.md`, "Output"). The pipeline
+/// writes the file with them and `cuno doctor`'s clang-tidy check analyses
+/// with them, so they come from one function: a second copy of the three
+/// values could drift apart (`docs/en/specs/toolchain.md`, "Minimum compiler
 /// versions").
 pub fn editor_settings(
     package: Option<&ResolvedPackage>,
@@ -97,7 +97,7 @@ pub fn editor_settings(
 /// public headers and then `bundled`, the directory of cuno's bundled
 /// headers, on the include path; and for a library, its `<NAME>_API`
 /// (`project-layout.md`, "Libraries").
-// Each argument answers its own question; a struct would only rename them.
+// Each argument is a separate input; bundling them in a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 pub fn compile_settings(
     package: Option<&ResolvedPackage>,
@@ -121,13 +121,13 @@ pub fn compile_settings(
     let standard = manifest.package.standard(lang);
     let mut build =
         manifest.build_settings(Os::from(target.os()), CompilerName::from(kind), profile);
-    // Only a project's own `[lib]`: outside a project the defaults have
-    // none. After the user's own defines, which may not name it (the
-    // manifest refuses that).
+    // Only a project's own `[lib]` defines the macro: outside a project the
+    // defaults have none. It comes after the user's own defines, which may
+    // not define it (the manifest refuses that).
     let lib = manifest.lib.as_ref().filter(|_| root.is_some());
-    // On Linux and macOS a shared library's mark is the same for itself and
-    // its dependents: what it marks is visible, its sources compiling with
-    // the rest hidden (`project-layout.md`, "Libraries").
+    // On Linux and macOS a shared library's macro has the same value for
+    // the library and its dependents: what it marks is visible, and the
+    // library's sources compile with everything else hidden (`project-layout.md`, "Libraries").
     let (export, import) = match target.os() {
         TargetOs::Windows => ("__declspec(dllexport)", "__declspec(dllimport)"),
         TargetOs::Linux | TargetOs::Macos => (VISIBLE, VISIBLE),
@@ -137,7 +137,7 @@ pub fn compile_settings(
             // The package's own compiles export nothing from a static or
             // header-only library.
             LibKind::Static | LibKind::HeaderOnly => "",
-            // Throughout the package itself: its body is compiled once,
+            // Exported throughout the package itself: its body is compiled once,
             // for the library and its own executables and tests alike
             // (`project-layout.md`, "Libraries").
             LibKind::Shared => export,
@@ -157,7 +157,7 @@ pub fn compile_settings(
     let mut dependency_headers = Vec::new();
     let mut system_headers = Vec::new();
     for dependency in &dependencies {
-        // The test framework `[test]` names is the test build's alone
+        // The test framework that `[test]` names is used by the test build only
         // (`docs/en/specs/testing.md`, "Requirements for B").
         let for_tests_alone = (package.into_iter())
             .flat_map(|p| {
@@ -173,10 +173,11 @@ pub fn compile_settings(
             continue;
         };
         // A library from the recipe index: headers the user cannot edit,
-        // and no `<NAME>_API`, which they do not use. Not as system headers
-        // where exceptions or RTTI are off, as compilers let code using
-        // them through there (`docs/en/specs/dependencies.md`, "Building
-        // together with dependencies").
+        // and no `<NAME>_API`, which they do not use. They are not system
+        // headers where exceptions or RTTI are off, because compilers do
+        // not report code that uses them in system headers
+        // (`docs/en/specs/dependencies.md`, "Building together with
+        // dependencies").
         if dependency.kind.from_index() {
             let headers = if build.exceptions && build.rtti {
                 &mut system_headers
@@ -292,10 +293,14 @@ defines = ["RELEASE_ONLY"]
         )
     }
 
-    /// Mutation: drop any layer (`[build]`, the host's `[platform]`, the
-    /// compiler's own table, the profile's), take another OS's or another
-    /// compiler's table, or leave `src/` or the bundled headers off the
-    /// include path, or put them in the other order; this test fails.
+    /// Mutations:
+    /// - drop any layer (`[build]`, the host's `[platform]`, the compiler's
+    ///   own table, the profile's)
+    /// - take another OS's or another compiler's table
+    /// - leave `src/` or the bundled headers off the include path
+    /// - put them in the other order
+    ///
+    /// Each makes this test fail.
     #[test]
     fn every_layer_for_this_host_compiler_and_profile_applies() {
         let m = manifest(LAYERED);
@@ -323,9 +328,13 @@ defines = ["RELEASE_ONLY"]
     /// off, its headers are ordinary ones (`docs/en/specs/dependencies.md`,
     /// "Building together with dependencies").
     ///
-    /// Mutation: treat only a direct dependency as from the index, define
-    /// its macro, make the cuno package's headers system ones, or keep the
-    /// system headers with RTTI or exceptions off; this test fails.
+    /// Mutations:
+    /// - treat only a direct dependency as from the index
+    /// - define its macro
+    /// - make the cuno package's headers system ones
+    /// - keep the system headers with RTTI or exceptions off
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_recipe_library_s_headers_are_system_ones_however_it_is_reached() {
         let package = |name: &str, root: &str, extra: &str| {
@@ -391,9 +400,13 @@ defines = ["RELEASE_ONLY"]
     /// defines, and put its public headers after `src/`, in the order
     /// written; a package without `[lib]`, or no package, gets neither.
     ///
-    /// Mutation: define the macro without `[lib]`, give it a value, put it
-    /// before the user's defines, or put the public headers anywhere but
-    /// after `src/`; this test fails.
+    /// Mutations:
+    /// - define the macro without `[lib]`
+    /// - give it a value
+    /// - put it before the user's defines
+    /// - put the public headers anywhere but after `src/`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_library_defines_its_api_and_reads_its_public_headers() {
         let m = manifest(
@@ -532,10 +545,10 @@ defines = ["RELEASE_ONLY"]
         );
     }
 
-    /// A package's compiles know the library its body builds: a static
-    /// one's, which Linux compiles position-independent, and a
-    /// header-only one's, which build none and so are compiled as a
-    /// program's (`docs/en/specs/build.md`, "Compiling").
+    /// A package's compiles know which library its body builds: a static
+    /// one, which Linux compiles position-independent, or a header-only
+    /// one, which builds no library, so its compiles are a program's
+    /// (`docs/en/specs/build.md`, "Compiling").
     ///
     /// Mutation: give a static library's compiles no library, or a
     /// header-only one's a static one; this test fails.

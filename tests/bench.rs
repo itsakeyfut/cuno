@@ -171,8 +171,8 @@ support::per_compiler! {
     ]
 }
 
-/// A benchmark that crashes fails alone, its process's end said under
-/// `failures:`, while the others measure; one with no `cuno_bench_loop`,
+/// A benchmark that crashes fails alone, and how its process ended is shown
+/// under `failures:`, while the others measure; one with no `cuno_bench_loop`,
 /// one with two, and one that leaves its loop with `break` fail with their
 /// reasons; one that runs past `--timeout` is stopped; the run exits 1.
 ///

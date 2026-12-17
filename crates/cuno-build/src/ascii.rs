@@ -1,6 +1,6 @@
-//! What a compiler whose tools open paths in the ANSI code page cannot
-//! build: the paths that would reach them not in ASCII however they are
-//! written. Refused before anything compiles (`docs/en/specs/toolchain.md`,
+//! Paths that a compiler whose tools open files through the ANSI code page
+//! cannot use: paths passed to those tools that are not ASCII in any form
+//! cuno can write them. They are refused before anything compiles (`docs/en/specs/toolchain.md`,
 //! "MinGW (GCC)").
 
 use std::path::{Path, PathBuf};
@@ -30,11 +30,11 @@ pub struct Linking<'a> {
     pub bins: &'a [Bin],
 }
 
-/// The first file LLVM's lld-link or llvm-lib would write, of `outputs`,
-/// whose directory holds `%`, which they cannot write into; written from
-/// the project root where it is inside it, as the build passes it. A `%`
-/// in the file's own name is written. Ok for a compiler whose links LLVM
-/// does not write (`docs/en/specs/toolchain.md`, "Linker").
+/// Returns the first of `outputs` that LLVM's lld-link or llvm-lib would
+/// write into a directory containing `%`, which they cannot write into.
+/// The path is relative to the project root when it is inside it, as the
+/// build passes it. A `%` in the file name itself is accepted. Returns Ok
+/// for a compiler whose links are not done by LLVM (`docs/en/specs/toolchain.md`, "Linker").
 pub fn check_percent<'a>(
     kind: CompilerKind,
     layout: &Layout,
@@ -55,14 +55,15 @@ pub fn check_percent<'a>(
     Ok(())
 }
 
-/// The first path `kind`'s tools would be given that is not ASCII, written
-/// from the project root where it is inside it (as the build writes it):
-/// the target directory, and for a build that links (`linking`), a
-/// `lib-dirs` directory, an executable's name, and the temporary directory
-/// its linker writes to: as Windows finds it, `TMP`, else `TEMP`, else
-/// `USERPROFILE` in `env`, the build's, which already holds the directory's
-/// short name where it has an ASCII one. Ok for a compiler whose tools open
-/// any path.
+/// Returns the first path passed to `kind`'s tools that is not ASCII,
+/// relative to the project root when it is inside it (as the build passes
+/// it). The paths checked are the target directory and, for a build that
+/// links (`linking`), each `lib-dirs` directory, each executable's name,
+/// and the temporary directory its linker writes to. That directory is
+/// found as Windows finds it: `TMP`, else `TEMP`, else `USERPROFILE` in
+/// `env`, the build's environment, which already holds the directory's
+/// ASCII short name where it has one. Returns Ok for a compiler whose
+/// tools open any path.
 pub fn check(
     kind: CompilerKind,
     layout: &Layout,
@@ -153,23 +154,28 @@ mod tests {
         }
     }
 
-    /// A project whose own path is not ASCII builds with GCC: what is
-    /// inside it is written from the root. A target directory that is not
-    /// ASCII written so, and for a build that links a library directory,
-    /// an executable's name, or the temporary directory (`TMP`, else
-    /// `TEMP`, else `USERPROFILE`) left without an ASCII short name where
-    /// the link would fail on it (with LTO, or a path the ANSI code page
-    /// cannot hold), are refused with the path, exit 3.
+    /// A project whose own path is not ASCII builds with GCC, because paths
+    /// inside it are passed relative to the root. These are refused with
+    /// the path, exit 3: a target directory that is not ASCII in that form,
+    /// and, for a build that links, a library directory, an executable's
+    /// name, or a temporary directory (`TMP`, else `TEMP`, else
+    /// `USERPROFILE`) without an ASCII short name where the link would fail
+    /// on it (with LTO, or a path the ANSI code page cannot hold).
     /// A check links nothing, so only the target directory counts there.
     /// Other compilers are never refused.
     ///
-    /// Mutation: skip any of the checks, check the absolute path of what is
-    /// inside the project, ignore `TEMP` or `USERPROFILE`, refuse the
-    /// temporary directory for a check or for a plain link the code page
-    /// holds, let LTO or a path it cannot hold through, or refuse another
-    /// compiler; this test fails.
-    // MinGW's GCC on Windows only: whether a path fits the ANSI code page
-    // is Windows' question (`fits_ansi_code_page` answers yes elsewhere).
+    /// Mutations:
+    /// - skip any of the checks
+    /// - check the absolute path of what is inside the project
+    /// - ignore `TEMP` or `USERPROFILE`
+    /// - refuse the temporary directory for a check, or for a plain link
+    ///   whose path the code page holds
+    /// - let LTO, or a path the code page cannot hold, through
+    /// - refuse another compiler
+    ///
+    /// Each makes this test fail.
+    // MinGW's GCC on Windows only: only Windows has an ANSI code page
+    // (`fits_ansi_code_page` returns true elsewhere).
     #[cfg(windows)]
     #[test]
     fn what_cannot_be_written_in_ascii_is_refused() {
@@ -243,7 +249,7 @@ mod tests {
         );
         // A temporary directory left without an ASCII short name: LTO's
         // link fails on it whatever the code page, a plain link only when
-        // the code page cannot hold it (U+20B9F no Windows code page holds).
+        // the code page cannot hold it (no Windows code page holds U+20B9F).
         let unheld = "C:/Users/\u{20B9F}/Temp";
         for temp in [
             env(&[("TEMP", "C:/Users/山田/Temp")]),
@@ -327,7 +333,7 @@ mod tests {
     /// and temporary directory none of which is ASCII are not refused,
     /// with or without LTO. The build's target decides, not the compiler.
     ///
-    /// Mutation: in `check`, ask `needs_ascii_paths` of a Windows target
+    /// Mutation: in `check`, call `needs_ascii_paths` with a Windows target
     /// instead of `layout.target()`; this test fails.
     #[test]
     fn gcc_building_for_linux_is_never_refused() {

@@ -37,10 +37,10 @@ impl fmt::Display for EditorFileWarning {
 
 /// Writes the files editors read so they format and analyse as cuno does,
 /// at the project `root`: `.clang-format` from `[fmt]` and `.clang-tidy`
-/// from `[lint]`. Only a file cuno
-/// wrote, which starts with its marker, is overwritten, and only when its
-/// content changes; a file the user wrote, a link or a directory is left
-/// and warned about (`docs/en/specs/dev-tools.md`, "Configuration").
+/// from `[lint]`. Only a file cuno wrote, which starts with its marker, is
+/// overwritten, and only when its content changes. A file the user wrote, a
+/// link or a directory is left alone with a warning
+/// (`docs/en/specs/dev-tools.md`, "Configuration").
 pub fn write_editor_files(root: &Path, manifest: &Manifest) -> Vec<EditorFileWarning> {
     let lang = manifest.package.lang;
     let format = format::clang_format_config(&manifest.fmt, lang);
@@ -178,9 +178,10 @@ mod tests {
         std::fs::remove_dir(dir.path().join(".x")).unwrap();
     }
 
-    /// Only a plain file without cuno's first line is the user's to take
-    /// in, as text or as why it is not; one cuno wrote, a directory, and
-    /// nothing at all are not, and each file is checked for its own mark.
+    /// Only a plain file without cuno's first line is read as the user's
+    /// file, either as its text or as the reason it cannot be read. A file
+    /// cuno wrote, a directory and a missing file are not read. Each file
+    /// is checked for its own mark.
     ///
     /// Mutation: read a generated file or a directory, swap the two marks,
     /// or skip a file that is not UTF-8; this test fails.

@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 
 use cuno_core::Env;
 
-/// The temporary directory programs started in `env` write in, as Windows
-/// finds it: `TMP`, else `TEMP`, else `USERPROFILE`. GCC is given its short
-/// name (`prepare`) and the build refuses what is left (`cuno-build`'s
-/// `ascii`), and the two must look at the same directory: were they to
-/// differ, the check would pass and the linker would fail on the path.
+/// The temporary directory that programs started in `env` write to, found
+/// as Windows finds it: `TMP`, else `TEMP`, else `USERPROFILE`. `prepare`
+/// gives GCC this directory's short name, and `cuno-build`'s `ascii` check
+/// refuses a path that is still not ASCII. Both must use the same
+/// directory: if they differed, the check would pass and the linker would
+/// fail on the path.
 pub fn temp_dir(env: &Env) -> Option<PathBuf> {
     ["TMP", "TEMP", "USERPROFILE"]
         .iter()
@@ -97,7 +98,8 @@ mod tests {
     use super::*;
     use cuno_core::NameCase;
 
-    /// `TMP` first, then `TEMP`, then `USERPROFILE`; none of them, none.
+    /// `TMP` first, then `TEMP`, then `USERPROFILE`; with none of them set,
+    /// there is no directory.
     ///
     /// Mutation: drop `TEMP` or `USERPROFILE`, or change the order; this
     /// test fails.
@@ -125,7 +127,7 @@ mod tests {
     /// ASCII always fits the ANSI code page; a character no Windows code
     /// page holds (U+20B9F, outside Shift_JIS's set) does not.
     ///
-    /// Mutation: answer true, or false, always; this test fails.
+    /// Mutation: always return true, or always return false; this test fails.
     #[cfg(windows)]
     #[test]
     fn ascii_fits_the_code_page_and_a_rare_ideograph_does_not() {

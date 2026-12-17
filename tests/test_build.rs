@@ -485,7 +485,8 @@ fn the_runner_judges_what_the_build_made() {
 }
 
 /// The registry a caller hands `cuno_build::toolchain::ready`, counting
-/// what it is asked and answering as the machine's does.
+/// the lookups it receives and returning what the machine's registry
+/// returns.
 #[cfg(windows)] // The registry is Windows'; nothing asks it on Linux.
 struct Counting(std::cell::Cell<usize>);
 

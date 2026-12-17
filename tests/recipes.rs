@@ -449,17 +449,25 @@ support::per_compiler! {
     /// and none of the user's flags or CMake settings; each has its line;
     /// the program runs with nothing beside it but what cuno put there (no
     /// GCC runtime DLL); `Cuno.lock` records version 2 with `index` and
-    /// `sha256`; and a build with nothing changed runs CMake no more.
+    /// `sha256`; and a build with nothing changed does not run CMake again.
     ///
-    /// Mutation: plan no recipe for a check, build with another compiler or
-    /// target, drop the recipe's options or `RelWithDebInfo` or the
-    /// runtime or the compiler's version, run the `cmake` on `PATH`, keep
-    /// the user's variables (in any case, `Fake_ROOT` and `Fake_DIR`
-    /// included), let CMake read its package registries,
-    /// give GCC no static runtime, name
-    /// a static library as a shared one, let the dependency's compiles not
-    /// wait, leave the DLL where CMake installed it, lock it as version 1,
-    /// or have the second build configure it again; this test fails.
+    /// Mutations:
+    /// - plan no recipe for a check
+    /// - build with another compiler or target
+    /// - drop the recipe's options, `RelWithDebInfo`, the runtime or the
+    ///   compiler's version
+    /// - run the `cmake` on `PATH`
+    /// - keep the user's variables (in any case, `Fake_ROOT` and `Fake_DIR`
+    ///   included)
+    /// - let CMake read its package registries
+    /// - give GCC no static runtime
+    /// - name a static library as a shared one
+    /// - let the dependency's compiles not wait
+    /// - leave the DLL where CMake installed it
+    /// - lock it as version 1
+    /// - have the second build configure it again
+    ///
+    /// Each of these makes this test fail.
     recipe_libraries_are_built_and_linked = built_and_linked,
     [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
@@ -836,11 +844,17 @@ fn built_and_linked(name: &str, compiler: Compiler) {
 /// exit code 1 (`dependencies.md`, "Building"). Its output, piped, has no
 /// progress line.
 ///
-/// Mutation: keep the old install, choose the newest version over the
-/// locked one, show the same version as an archive digest in `cuno
-/// update`, leave a DLL of the same size in place, map the static runtime
-/// to the DLL one, call CMake's failure a link's, hide its output, or
-/// draw the progress line off a terminal; this test fails.
+/// Mutations:
+/// - keep the old install
+/// - choose the newest version over the locked one
+/// - show the same version as an archive digest in `cuno update`
+/// - leave a DLL of the same size in place
+/// - map the static runtime to the DLL one
+/// - report CMake's failure as a link failure
+/// - hide its output
+/// - draw the progress line when not on a terminal
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_recipe_s_build_follows_its_version() {
     let Some((name, _)) = COMPILERS
@@ -882,7 +896,7 @@ fn a_recipe_s_build_follows_its_version() {
         "{}",
         update.stderr
     );
-    // 1.1.0 installs no extra.h, and the old one is gone.
+    // 1.1.0 does not install extra.h, and the old copy has been removed.
     let stale = cuno(&p, &["build", "--compiler", name], Some(&path));
     assert_eq!(stale.code, Some(1), "{}", stale.stderr);
     assert!(stale.stderr.contains("extra.h"), "{}", stale.stderr);
@@ -955,10 +969,14 @@ fn a_recipe_s_build_follows_its_version() {
 /// and nothing is built; `cuno tree` needs no CMake
 /// (`docs/en/specs/dependencies.md`, "The index and recipes").
 ///
-/// Mutation: read the local index when none is set, skip the name check,
-/// take a version
-/// that does not meet the requirement, skip the SHA-256 check, or fetch
-/// the tools to resolve; this test fails.
+/// Mutations:
+/// - read the local index when none is set
+/// - skip the name check
+/// - take a version that does not meet the requirement
+/// - skip the SHA-256 check
+/// - fetch the tools to resolve
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_recipe_that_cannot_be_used_is_an_error() {
     let wrong = "0".repeat(64);
@@ -1028,9 +1046,13 @@ fn configured(run: &Run) -> bool {
 /// key is built again; and a build another cuno holds is waited for,
 /// saying so (`docs/en/specs/dependencies.md`, "Building").
 ///
-/// Mutation: build in the project, leave the runtime (off macOS) or the
-/// options out of the key, trust a directory by its name without its
-/// `.id`, or skip the lock; this test fails.
+/// Mutations:
+/// - build in the project
+/// - leave the runtime (off macOS) or the options out of the key
+/// - trust a directory by its name without its `.id`
+/// - skip the lock
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_recipe_build_is_shared_by_its_key() {
     let Some((name, _)) = COMPILERS
@@ -1101,8 +1123,8 @@ fn a_recipe_build_is_shared_by_its_key() {
     let run = in_dir("app", &["run", "--compiler", name]);
     assert_eq!(run.stdout.trim(), "43", "{}", run.stderr);
     // An `.id` naming another key, while another cuno holds the directory:
-    // nothing of it is touched until the other lets go; then it is emptied
-    // and built again, and the wait was said.
+    // none of it is touched until the other releases it; then it is emptied
+    // and built again, and the wait is reported.
     let dir = latest_build(&p, "mini");
     let mut id = dir.as_os_str().to_owned();
     id.push(".id");
@@ -1317,9 +1339,14 @@ fn sdl3_is_added_and_runs() {
 /// are errors that write nothing (`docs/en/specs/commands.md`, "`cuno
 /// add`").
 ///
-/// Mutation: take the oldest version, write the condition when none was
-/// given, write `Cuno.toml` before resolving, keep an entry's `path`, or
-/// accept `--version` with a name; this test fails.
+/// Mutations:
+/// - take the oldest version
+/// - write the condition when none was given
+/// - write `Cuno.toml` before resolving
+/// - keep an entry's `path`
+/// - accept `--version` with a name
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_library_is_added_from_the_index_by_name() {
     const APP: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n";
@@ -1679,9 +1706,13 @@ fn a_recipe_build_too_deep_for_cmake_stops_first() {
 /// shows them; one the recipe lacks is refused, naming those it has
 /// (`docs/en/specs/dependencies.md`, "features (conditional features)").
 ///
-/// Mutation: ignore the features, keep only those of the package that
-/// reaches the library first, leave them out of the build's key, or
-/// accept one the recipe lacks; this test fails.
+/// Mutations:
+/// - ignore the features
+/// - keep only those of the package that reaches the library first
+/// - leave them out of the build's key
+/// - accept one the recipe lacks
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_feature_turns_on_the_recipe_s_settings_for_it() {
     let Some((name, _)) = COMPILERS
@@ -1864,11 +1895,15 @@ fn features_asked_by_many_packages_are_gathered_in_one_pass() {
 /// [`SYSTEM_LINK`], which the linker finds anyway; the Vulkan SDK test
 /// below links from the installation.
 ///
-/// Mutation: imply `system` for a recipe without versions, skip the
-/// version check, read the version from somewhere else, record it as a
-/// recipe's, leave the installation's headers out of the build, or
-/// collect the installation's `src/` as the package's body; this test
-/// fails.
+/// Mutations:
+/// - imply `system` for a recipe without versions
+/// - skip the version check
+/// - read the version from somewhere else
+/// - record it as a recipe's
+/// - leave the installation's headers out of the build
+/// - collect the installation's `src/` as the package's body
+///
+/// Each of these makes this test fail.
 #[test]
 fn an_installed_library_is_used_where_its_recipe_says() {
     let Some((compiler, _)) = COMPILERS
@@ -1903,7 +1938,7 @@ fn an_installed_library_is_used_where_its_recipe_says() {
         )
         .unwrap();
         // A `src/` beside them, as `/usr/src` holds kernel sources on a
-        // Linux system: an installation is no package of cuno's.
+        // Linux system: an installation is not a cuno package.
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/stray.c"), "int stray;\n").unwrap();
         root.display().to_string()
@@ -2012,7 +2047,7 @@ fn an_installed_library_is_used_where_its_recipe_says() {
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
     assert_eq!(ran.stdout.trim(), "2");
 
-    // A recipe that says nothing of an installation.
+    // A recipe that does not mention an installation.
     let version = pack(&p, &mini("1.0.0", false), None);
     recipe(&p, "mini", "shared", "", &version);
     let p = p.file(
@@ -2091,14 +2126,18 @@ fn the_vulkan_sdk_is_used_as_installed() {
 /// its installation (a static library built here, which no other directory
 /// holds), found by a relative variable from wherever cuno runs, used
 /// installed or built but never both, and meeting every package's
-/// requirement, each failure said where it is written
+/// requirement, each failure reported at the place it is written
 /// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
 /// etc.)").
 ///
-/// Mutation: leave the installation's library directory off the link, read
-/// a relative variable from the project, let a later package's `system`
-/// differ from the first's, check only the first package's requirement, or
-/// give an error an empty help; this test fails.
+/// Mutations:
+/// - leave the installation's library directory off the link
+/// - read a relative variable from the project
+/// - let a later package's `system` differ from the first's
+/// - check only the first package's requirement
+/// - give an error an empty help
+///
+/// Each of these makes this test fail.
 #[test]
 fn an_installed_library_is_one_library_for_the_graph() {
     let Some((compiler, _)) = COMPILERS
@@ -2221,9 +2260,13 @@ fn an_installed_library_is_one_library_for_the_graph() {
 /// With exceptions off, they are ordinary headers, so the library's `try`
 /// stops the build as the program's own would.
 ///
-/// Mutation: pass its headers as ordinary include paths, leave out
-/// `/external:W0`, define its macro, or keep them system headers with
-/// exceptions off; this test fails.
+/// Mutations:
+/// - pass its headers as ordinary include paths
+/// - leave out `/external:W0`
+/// - define its macro
+/// - keep them system headers with exceptions off
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
     let mut p = Project::new();
@@ -2323,10 +2366,16 @@ fn a_recipe_library_s_headers_do_not_fail_the_program_s_warnings() {
 /// missing is named (`docs/en/specs/dependencies.md`, "vendor (dependencies
 /// kept in the repository)").
 ///
-/// Mutation: fetch despite `[vendor]`, read it in cuno update, skip the
-/// warning of an ignored config, build a recipe from the fetched
-/// source, keep the build of the unedited copy, overwrite an edited copy,
-/// or leave the record out; this test fails.
+/// Mutations:
+/// - fetch despite `[vendor]`
+/// - read it in cuno update
+/// - skip the warning of an ignored config
+/// - build a recipe from the fetched source
+/// - keep the build of the unedited copy
+/// - overwrite an edited copy
+/// - leave the record out
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_vendored_project_builds_from_its_copies() {
     let Some((name, _)) = COMPILERS
@@ -2879,10 +2928,16 @@ fn a_header_only_recipe_links_what_its_os_needs() {
 /// `include` the archive lacks, and one naming a file are each an error
 /// (`docs/en/specs/dependencies.md`, "The index and recipes").
 ///
-/// Mutation: leave the headers off the package, point them at the
-/// archive's top, keep a `.` in their path, plan a recipe build for it,
-/// skip the directory check or accept a file, drop its license or its
-/// lock record, or skip the feature check for it; this test fails.
+/// Mutations:
+/// - leave the headers off the package
+/// - point them at the archive's top
+/// - keep a `.` in their path
+/// - plan a recipe build for it
+/// - skip the directory check, or accept a file
+/// - drop its license or its lock record
+/// - skip the feature check for it
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_header_only_recipe_is_used_with_nothing_built() {
     let source = Source {
@@ -3053,11 +3108,16 @@ fn git(dir: &Path, args: &[&str]) {
 /// `v1.2.0-rc.1` and `v2.0.0`, and each release's archive sits under its
 /// tag as written.
 ///
-/// Mutation: list the tags even when the lock meets the requirement, fetch
-/// a recorded version from its tag as the pattern spells it (`v1.1.0`),
-/// list them offline, take the newest of every major version, take the
-/// verified release's archive without its digest, or accept a recorded
-/// digest that is not the verified one; this test fails.
+/// Mutations:
+/// - list the tags even when the lock meets the requirement
+/// - fetch a recorded version from its tag as the pattern spells it
+///   (`v1.1.0`)
+/// - list them offline
+/// - take the newest of every major version
+/// - take the verified release's archive without its digest
+/// - accept a recorded digest that is not the verified one
+///
+/// Each of these makes this test fail.
 #[test]
 fn an_upstream_recipe_finds_its_releases() {
     let p = Project::new().file(
@@ -3244,11 +3304,17 @@ fn an_upstream_recipe_finds_its_releases() {
 /// `cuno tree` shows its features and license (`docs/en/specs/
 /// dependencies.md`, "The index and recipes").
 ///
-/// Mutation: compile the archive's `src/` instead of the list, drop a
-/// feature's sources or its include, leave its dependencies out of the
-/// written manifest or tell them apart by line text, compile a feature's
-/// sources while it is off, count the library as the user's own, compile
-/// it with the package's warnings, or drop its license; this test fails.
+/// Mutations:
+/// - compile the archive's `src/` instead of the list
+/// - drop a feature's sources or its include
+/// - leave its dependencies out of the written manifest, or tell them apart
+///   by line text
+/// - compile a feature's sources while it is off
+/// - count the library as the user's own
+/// - compile it with the package's warnings
+/// - drop its license
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_listed_recipe_is_compiled_from_its_sources_and_features() {
     let Some(&(name, compiler)) = COMPILERS

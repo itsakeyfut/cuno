@@ -162,8 +162,13 @@ fn an_archive_is_locked_by_its_hash() {
 /// message, and the lock is kept; one not in the cache is refused offline;
 /// an `http://` URL, or an archive cuno cannot read, is refused.
 ///
-/// Mutation: skip the hash check, fetch under `--offline`, or accept another
-/// scheme or kind of archive; this test fails.
+/// Mutations:
+/// - skip the hash check
+/// - fetch under `--offline`
+/// - accept another scheme
+/// - accept another kind of archive
+///
+/// Each of these makes this test fail.
 #[test]
 fn an_archive_that_changed_is_refused() {
     if !compiler_here() {
@@ -276,10 +281,15 @@ fn an_archives_own_paths_stay_inside_it() {
 /// SHA-256, with the full value beside it, and an upper-case SHA-256 in the
 /// lock reads as lower case. `tar`'s option variables do not reach it.
 ///
-/// Mutation: check no first bytes, let two names that fold alike through,
-/// restore an archive's times, name the directory by another prefix or
-/// write no full value, compare the recorded SHA-256 as written, or pass
-/// [`TAR_OPTIONS`] to `tar`; this test fails.
+/// Mutations:
+/// - check no first bytes
+/// - let two names that fold alike through
+/// - restore an archive's times
+/// - name the directory by another prefix, or write no full value
+/// - compare the recorded SHA-256 as written
+/// - pass [`TAR_OPTIONS`] to `tar`
+///
+/// Each of these makes this test fail.
 #[test]
 fn an_archive_is_read_as_it_is() {
     if !compiler_here() {

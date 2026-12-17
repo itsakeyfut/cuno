@@ -27,7 +27,7 @@ pub use dependency::{
     NOT_YET_DEPENDENCY_KEYS, dependency_value_refusal, version_requirement,
 };
 
-/// A value read from a file, with what cuno read past.
+/// A value read from a file, with the warnings reported while reading it.
 #[derive(Clone, Debug)]
 pub struct Loaded<T> {
     /// The value.
@@ -41,7 +41,7 @@ pub struct Loaded<T> {
 pub struct Manifest {
     /// `[package]`.
     pub package: Package,
-    /// `[toolchain] compiler`, as written; judged where the compiler is
+    /// `[toolchain] compiler`, as written; validated where the compiler is
     /// selected, since a name a higher layer overrides is not an error.
     pub compiler: Option<String>,
     /// A member's workspace's `[workspace.toolchain] compiler`, below its
@@ -273,8 +273,8 @@ pub struct ProfileTable {
     pub debug_assertions: Option<bool>,
     /// `lto`.
     pub lto: Option<bool>,
-    /// `sanitize`; `Some` of none when a layer writes `[]`, which clears
-    /// what an earlier one asked for.
+    /// `sanitize`; `Some` of an empty list when a layer writes `[]`, which
+    /// clears what an earlier one asked for.
     pub sanitize: Option<cuno_toolchain::flags::Sanitizers>,
     /// `coverage`.
     pub coverage: Option<bool>,
@@ -310,8 +310,8 @@ pub fn check_name(name: &str) -> bool {
 /// `.clang-format` written from it, as its path and why: a key that is not a
 /// clang-format option name (a letter, then letters and digits), or a
 /// string with a control character (`docs/en/specs/dev-tools.md`,
-/// "`[fmt]`"). Whether the option and its value are right is clang-format's
-/// to say.
+/// "`[fmt]`"). Whether the option and its value are valid is for
+/// clang-format to decide.
 pub fn unreadable_by_clang_format(path: &str, table: &toml::Table) -> Option<(String, String)> {
     for (key, value) in table {
         let name = key.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -331,8 +331,8 @@ pub fn unreadable_by_clang_format(path: &str, table: &toml::Table) -> Option<(St
     None
 }
 
-/// `key` as one part of a dotted TOML path: bare when TOML reads it so,
-/// else quoted, so the location is found whatever the key holds.
+/// `key` as one part of a dotted TOML path: bare when TOML would read it
+/// as a bare key, else quoted, so the location is found whatever the key holds.
 fn quoted_key(key: &str) -> String {
     let bare = !key.is_empty()
         && key
@@ -642,8 +642,8 @@ struct LintLayer {
 pub struct Test {
     /// `framework`.
     pub framework: Framework,
-    /// Where `framework` is written, when it is: where a framework fetched
-    /// for the tests is said to come from.
+    /// Where `framework` is written, when it is: reported as the origin of
+    /// a framework fetched for the tests.
     pub location: Option<crate::Location>,
     /// `timeout`: how many seconds one test may run before it is stopped,
     /// `0` for no limit (`docs/en/specs/testing.md`, "Execution").
@@ -807,8 +807,8 @@ impl Profile {
 /// writes directly in the output directory, which is where a profile
 /// builds, then those Windows lets no file take (`docs/en/specs/build.md`,
 /// "Profiles"). The tests `a_profile_s_directory_is_its_own` (cuno-build)
-/// and `the_ide_directory_is_reserved_from_profiles` (cuno-cli) hold the
-/// first part to the directories cuno writes.
+/// and `the_ide_directory_is_reserved_from_profiles` (cuno-cli) check that
+/// the first part matches the directories cuno writes.
 pub const RESERVED_PROFILE_NAMES: [&str; 27] = [
     "debug", "release", "recipes", "ide", "cross", "con", "prn", "aux", "nul", "com1", "com2",
     "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5",
@@ -868,8 +868,8 @@ choices!(
         GoogleTest = "googletest",
         /// Catch2, fetched through its recipe.
         Catch2 = "catch2",
-        /// doctest, fetched through its recipe, its implementation and
-        /// main cuno's.
+        /// doctest, fetched through its recipe, with its implementation and
+        /// `main` provided by cuno.
         Doctest = "doctest",
     }
 );
@@ -1029,7 +1029,7 @@ pub struct GitBase {
     pub file: PathBuf,
 }
 
-/// What gives the file of a base from Git: fetched into the cache and
+/// The source of the file for a base from Git: fetched into the cache and
 /// recorded in `Cuno.lock`, by a crate that may fetch
 /// (`docs/en/specs/manifest.md`, "Fetching and recording").
 pub trait BaseFiles {
@@ -1038,8 +1038,8 @@ pub trait BaseFiles {
     fn file(&self, base: &GitBase, dir: &Path) -> Result<PathBuf, ConfigError>;
 }
 
-/// No base from Git can be given: for what reads a `Cuno.toml` that cannot
-/// name one, such as a recipe's or a base's own.
+/// A source that gives no base from Git, for reading a `Cuno.toml` that
+/// cannot name one, such as a recipe's or a base's own.
 pub struct NoBases;
 
 impl BaseFiles for NoBases {
@@ -1249,8 +1249,8 @@ pub(crate) fn parse_member(
     parse(text, file, root, Some(inherited), bases)
 }
 
-/// Reads `text` as a `Cuno.toml` in no workspace, a base from Git it
-/// names given by `bases`.
+/// Reads `text` as a `Cuno.toml` outside any workspace; `bases` gives the
+/// file of a base from Git it names.
 pub(crate) fn parse_alone(
     text: &str,
     file: &Path,
@@ -1382,7 +1382,7 @@ pub(crate) fn read_inherited(
     Ok((inherited, warnings))
 }
 
-/// `text`, a base settings file that messages call `file`, in `dir`: its
+/// Reads `text`, a base settings file in `dir` that messages call `file`: its
 /// `[build]`, `[build.<compiler>]`, `[toolchain]`, `[fmt]` and `[lint]`,
 /// checked as a package's are; any other table, a key holding a path, and
 /// a custom rule are refused at their places (`docs/en/specs/manifest.md`,
@@ -1464,9 +1464,9 @@ pub(crate) fn read_base(
     ))
 }
 
-/// `written`, a path from the file messages call `file`, as messages show
-/// it: from the same place, `.` and `..` resolved without losing a `..`
-/// that leaves it.
+/// `written`, a path relative to the file messages call `file`, as
+/// messages show it: relative to the same place, with `.` and `..`
+/// resolved but a `..` that leaves that place kept.
 fn shown_beside(file: &Path, written: &Path) -> PathBuf {
     use std::path::Component;
     if written.is_absolute() {
@@ -1574,7 +1574,7 @@ fn constraints_over(inherited: Option<&Inherited>, own: Constraints) -> Constrai
 struct Check<'a> {
     doc: &'a Doc<'a>,
     root: &'a Path,
-    /// What gives the file of a base from Git.
+    /// The source of the file for a base from Git.
     bases: &'a dyn BaseFiles,
     /// The dotted paths of keys nothing read; turned into warnings at the end.
     unknown: Vec<String>,
@@ -1645,7 +1645,7 @@ impl Check<'_> {
                 } else {
                     match &value {
                         // LLVM's YAML reader refuses a control character and
-                        // these three, so the whole file would be unread.
+                        // these three, so the whole file would not be read.
                         toml::Value::String(s)
                             if s.chars().any(|c| {
                                 c.is_control() || matches!(c, '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}')
@@ -1712,8 +1712,8 @@ impl Check<'_> {
 
     /// The profiles `raw` writes under `at` (`profile`, or
     /// `workspace.profile`), each checked, with a member's workspace's
-    /// under them: a member's profile of a workspace's name is laid over
-    /// it value by value, and cannot change its `inherits`
+    /// under them: a member's profile with the name of a workspace profile
+    /// is laid over it value by value, and cannot change its `inherits`
     /// (`docs/en/specs/manifest.md`, "Inherited settings"). Returns every
     /// profile, the `.build` tables written here, and the names written
     /// here.
@@ -1730,8 +1730,8 @@ impl Check<'_> {
             .chain(profiles.keys().map(|p| p.as_str().to_owned()))
             .collect();
         let written: BTreeSet<Profile> = raw.keys().map(|n| Profile::named(n)).collect();
-        // A name the workspace writes in another case is the workspace's
-        // file's as much as this one's, so both are named.
+        // A name that differs only in case from one the workspace writes
+        // involves both files, so the error names both.
         if let Some(inherited) = inherited {
             for name in raw.keys() {
                 if let Some(theirs) = (inherited.profiles.keys())
@@ -2692,7 +2692,7 @@ impl Check<'_> {
             .find(|lib| lib.contains(['/', '\\']))
         {
             let path = format!("{prefix}.links");
-            // A linker flag with a path in it (`-L/x`) is no path to a
+            // A linker flag with a path in it (`-L/x`) is not a path to a
             // library: it belongs in `link-flags`.
             let (what, help) = if lib.starts_with('-') {
                 ("a flag", "put it in `link-flags`".to_owned())
@@ -3064,8 +3064,13 @@ mod tests {
 
     use cuno_core::ExitClass;
 
-    /// Mutation: allow a leading digit, `-` or `_`, another character, or
-    /// an empty name; or refuse `-` or `_` after the first; this test fails.
+    /// Mutations:
+    /// - allow a leading digit, `-` or `_`
+    /// - allow another character
+    /// - allow an empty name
+    /// - refuse `-` or `_` after the first character
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_package_name_follows_the_rule() {
         for good in ["app", "my-game", "a_1", "A"] {
@@ -3189,14 +3194,18 @@ mod tests {
 
     /// `[lib]` alone is a static library with `include/` for its public
     /// headers; `public-headers` is resolved against the root, in the order
-    /// written; no `[lib]` is no library.
+    /// written; without `[lib]` there is no library.
     ///
     /// An empty `public-headers` is none; `[lib]` is what reserves the
     /// macro.
     ///
-    /// Mutation: default `kind` to `header-only`, leave `public-headers` as
-    /// written, read `[]` as the default, or refuse the macro without
-    /// `[lib]`; this test fails.
+    /// Mutations:
+    /// - default `kind` to `header-only`
+    /// - leave `public-headers` as written
+    /// - read `[]` as the default
+    /// - refuse the macro without `[lib]`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn lib_reads_its_kind_and_public_headers() {
         let lib = |rest: &str| read(&with(rest)).unwrap().value.lib;
@@ -3216,7 +3225,7 @@ mod tests {
             lib("[lib]\npublic-headers = []\n").map(|l| l.public_headers),
             Some(Vec::new())
         );
-        // Without `[lib]`, the macro is anyone's to define.
+        // Without `[lib]`, any code may define the macro.
         assert!(read(&with("[build]\ndefines = [\"APP_API\"]\n")).is_ok());
         assert_eq!(
             lib("[lib]\nkind = \"header-only\"\npublic-headers = [\"b\", \"a/../c\"]\n"),
@@ -3858,8 +3867,13 @@ indent-width = 2
         }
     }
 
-    /// Mutation: turn any of these into an error, drop its warning, report
-    /// it on another line, or keep the value it ignores; this test fails.
+    /// Mutations:
+    /// - turn any of these into an error
+    /// - drop its warning
+    /// - report it on another line
+    /// - keep the value it ignores
+    ///
+    /// Each makes this test fail.
     #[test]
     fn what_is_read_past_is_warned_about_at_its_line() {
         let text = with(concat!(
@@ -4190,9 +4204,13 @@ indent-width = 2
     /// its `unity-exclude` to the other's, as every list
     /// (`manifest.md`, "Settings layering").
     ///
-    /// Mutation: drop the lower layer's exclusions, let a layer that sets
-    /// no `unity` turn it off, or drop the lower layer's header or let it
-    /// win over a `""`; this test fails.
+    /// Mutations:
+    /// - drop the lower layer's exclusions
+    /// - let a layer that sets no `unity` turn it off
+    /// - drop the lower layer's header
+    /// - let the lower layer's header win over a `""`
+    ///
+    /// Each makes this test fail.
     #[test]
     fn unity_settings_are_laid_over_another_layer() {
         let glob = |w: &str| UnityExclude {
@@ -4243,12 +4261,17 @@ indent-width = 2
     /// A value `[fmt]` or `[lint]` cannot take is an error at its line, and
     /// an unknown key there is a warning, the rest still read.
     ///
-    /// Mutation: accept an unknown style or preset, a zero width or a
-    /// string for `use-tabs`, a `*` in a check option's check, an option
-    /// name or value type clang-tidy's file cannot hold, a control
-    /// character or U+FEFF in a value, an unquoted odd key in an error's
-    /// place, or a check name's `.` unexplained, or ignore an unknown key
-    /// silently; this test fails.
+    /// Mutations:
+    /// - accept an unknown style or preset
+    /// - accept a zero width or a string for `use-tabs`
+    /// - accept a `*` in a check option's check
+    /// - accept an option name or value type clang-tidy's file cannot hold
+    /// - accept a control character or U+FEFF in a value
+    /// - show an odd key unquoted in an error's place
+    /// - leave a check name's `.` unexplained
+    /// - ignore an unknown key silently
+    ///
+    /// Each makes this test fail.
     #[test]
     fn fmt_and_lint_values_are_checked() {
         for (rest, key) in [
@@ -4532,10 +4555,14 @@ indent-width = 2
     /// it, or a placeholder in a later command's program are refused at the
     /// rule's key (`build.md`, "Custom rules", "Errors").
     ///
-    /// Mutation: accept both keys, or an empty command; read only the
-    /// first of `commands`; check the program, or `{out}`, of the first
-    /// command alone; name a later command's error as `command`'s; this
-    /// test fails.
+    /// Mutations:
+    /// - accept both keys
+    /// - accept an empty command
+    /// - read only the first of `commands`
+    /// - check the program, or `{out}`, of the first command alone
+    /// - name a later command's error as `command`'s
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_rule_runs_its_commands_in_order() {
         let rule = |keys: &str| {
@@ -4634,7 +4661,7 @@ indent-width = 2
     }
 
     /// Every case the spec makes an error when the settings are read is
-    /// one, a configuration error (exit code 3) at the rule's key
+    /// reported as a configuration error (exit code 3) at the rule's key
     /// (`build.md`, "Custom rules", "Errors").
     ///
     /// Mutation: accept any one of these cases; this test fails.
@@ -4755,10 +4782,14 @@ indent-width = 2
         }
     }
 
-    /// Mutation: warn about `unity` / `precompiled-header` at their defaults,
-    /// report an unknown platform once per key inside it, split a quoted key
-    /// at its dot, report an error in a later `[[bin]]` at the first, or name
-    /// cuno's own types in a message; this test fails.
+    /// Mutations:
+    /// - warn about `unity` / `precompiled-header` at their defaults
+    /// - report an unknown platform once per key inside it
+    /// - split a quoted key at its dot
+    /// - report an error in a later `[[bin]]` at the first
+    /// - name cuno's own types in a message
+    ///
+    /// Each makes this test fail.
     #[test]
     fn messages_are_about_what_the_user_wrote() {
         let loaded = read(&with("[build]\nunity = false\nprecompiled-header = \"\"\n")).unwrap();

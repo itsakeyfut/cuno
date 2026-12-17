@@ -245,7 +245,7 @@ fn milestones_released() -> Vec<u32> {
 
 /// No row of either language's guide calls something not yet supported
 /// and names a milestone whose release is out: what that milestone
-/// delivered is said as what cuno does today (`roadmap.md`; the guide's
+/// delivered is described as what cuno does today (`roadmap.md`; the guide's
 /// legend, "Not yet supported (Mn)").
 ///
 /// Mutation: put back `Not yet supported (M5, `cuno init`)` in the English

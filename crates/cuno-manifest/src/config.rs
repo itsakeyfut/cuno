@@ -13,8 +13,8 @@ use crate::read::{Doc, key};
 use crate::{ConfigError, Loaded, Location, resolve_path};
 
 /// A directory a file names, such as `[build] target-dir`, kept with how
-/// and where it was written: it is judged where the layers are merged,
-/// since every layer's value is checked, winning or not
+/// and where it was written. It is validated where the layers are merged,
+/// because every layer's value is checked, whether it wins or not
 /// (`docs/en/specs/build.md`, "Output directory").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocatedDir {
@@ -27,14 +27,14 @@ pub struct LocatedDir {
     pub location: Location,
 }
 
-/// One `config.toml`; `None` where it does not say.
+/// One `config.toml`; `None` where it does not set a value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Config {
     /// `[build] target-dir`.
     pub target_dir: Option<LocatedDir>,
     /// `[build] jobs`.
     pub jobs: Option<NonZeroU32>,
-    /// `[toolchain] compiler`, as written; judged where the compiler is
+    /// `[toolchain] compiler`, as written; validated where the compiler is
     /// selected.
     pub compiler: Option<String>,
     /// `[toolchain.paths]`, each resolved against the file's base.
@@ -54,9 +54,9 @@ pub struct Config {
 }
 
 /// One `[alias]` entry: the arguments it stands for, and where it is
-/// written. The CLI, which alone knows its commands, refuses an alias that
-/// takes a command's name or runs no command, at this entry
-/// (`docs/en/specs/manifest.md`, "`[alias]`").
+/// written. The CLI is the only part that knows its commands, so it rejects
+/// an alias that takes a command's name or runs no command, and reports
+/// the error at this entry (`docs/en/specs/manifest.md`, "`[alias]`").
 #[derive(Clone, Debug, PartialEq)]
 pub struct Alias {
     /// What it expands to, split on white space when written as a string;
@@ -468,9 +468,14 @@ mod tests {
     /// and the file still reads as the same configuration with the new
     /// compiler.
     ///
-    /// Mutation: write the file from the new key alone, drop its comments,
-    /// set the key at the top level, leave the file written beside it in
-    /// place, or not make the directory; this test fails.
+    /// Mutations:
+    /// - write the file from the new key alone
+    /// - drop its comments
+    /// - set the key at the top level
+    /// - leave the file written beside it in place
+    /// - not make the directory
+    ///
+    /// Each makes this test fail.
     #[test]
     fn writing_the_default_keeps_the_rest_of_the_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -555,7 +560,7 @@ mod tests {
             assert!(err.to_string().contains("config.toml"), "{err}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         }
-        // Reported as reading reports it: with where.
+        // Reported the way reading reports it: with its location.
         std::fs::write(&path, "[toolchain\n").unwrap();
         let err = write_user_compiler(&path, "gcc").unwrap_err();
         assert!(err.detail()[0].contains("config.toml:1:"), "{err}");
@@ -625,9 +630,15 @@ mod tests {
     /// that expands to nothing are errors at the entry
     /// (`docs/en/specs/manifest.md`, "`[alias]`").
     ///
-    /// Mutation: keep a string whole, split a list entry, or accept an
-    /// empty expansion, an empty name, a name starting with `-`, or a
-    /// number; this test fails.
+    /// Mutations:
+    /// - keep a string whole
+    /// - split a list entry
+    /// - accept an empty expansion
+    /// - accept an empty name
+    /// - accept a name starting with `-`
+    /// - accept a number
+    ///
+    /// Each makes this test fail.
     #[test]
     fn an_alias_is_read_as_its_arguments() {
         let loaded = read(
@@ -668,10 +679,14 @@ rr = [\"run\", \"--bin\", \"my app\"]
         }
     }
 
-    /// Mutation: stop warning about a cache that would be ignored (`auto`
-    /// included), warn about `none`, warn about `[alias]`, which is read,
-    /// warn about the default cache, or keep an unknown tool; this test
-    /// fails.
+    /// Mutations:
+    /// - stop warning about a cache that would be ignored (`auto` included)
+    /// - warn about `none`
+    /// - warn about `[alias]`, which is read
+    /// - warn about the default cache
+    /// - keep an unknown tool
+    ///
+    /// Each makes this test fail.
     #[test]
     fn what_is_read_past_is_warned_about() {
         let loaded = read(concat!(

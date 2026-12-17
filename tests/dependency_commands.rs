@@ -145,9 +145,13 @@ fn a_dependency_s_path_is_written_as_it_is_into_a_pipe() {
 /// nowhere, `http://` included, whose own error would show the URL
 /// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`").
 ///
-/// Mutation: drop the check, check it after the `https://` check, give
-/// the error no help line, or show a name holding credentials given to
-/// `cuno add`; this test fails.
+/// Mutations:
+/// - drop the check
+/// - check it after the `https://` check
+/// - give the error no help line
+/// - show a name holding credentials given to `cuno add`
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_source_holding_credentials_is_refused_unshown() {
     for url in [
@@ -211,9 +215,13 @@ fn a_source_holding_credentials_is_refused_unshown() {
 /// Adding it again replaces its entry; a source that cannot be fetched
 /// writes nothing.
 ///
-/// Mutation: lose a comment or the line endings, write `Cuno.toml` or
-/// `Cuno.lock` after a failed fetch, add a second entry for a name already
-/// there, or print another line; this test fails.
+/// Mutations:
+/// - lose a comment or the line endings
+/// - write `Cuno.toml` or `Cuno.lock` after a failed fetch
+/// - add a second entry for a name already there
+/// - print another line
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_git_library_is_added_and_built() {
     if !compiler_here() {
@@ -270,9 +278,13 @@ fn a_git_library_is_added_and_built() {
 /// one, and updates `Cuno.lock`; a name that is not a dependency removes
 /// none.
 ///
-/// Mutation: write the path as given, drop the comment above a removed
-/// entry, remove the names found before a missing one, or leave the lock;
-/// this test fails.
+/// Mutations:
+/// - write the path as given
+/// - drop the comment above a removed entry
+/// - remove the names found before a missing one
+/// - leave the lock
+///
+/// Each of these makes this test fail.
 #[test]
 fn paths_are_added_and_removed() {
     let p = Project::new();
@@ -383,9 +395,13 @@ fn update_moves_what_is_named() {
 /// go to standard error. `cuno fetch` prints only what it fetched and
 /// locked, and nothing when there is nothing to do.
 ///
-/// Mutation: order children otherwise, repeat what lies below a package
-/// seen before, print the tree on standard error, or print more from
-/// `cuno fetch`; this test fails.
+/// Mutations:
+/// - order children otherwise
+/// - repeat what lies below a package seen before
+/// - print the tree on standard error
+/// - print more from `cuno fetch`
+///
+/// Each of these makes this test fail.
 #[test]
 fn the_tree_and_fetch_say_what_they_should() {
     let p = Project::new();
@@ -436,9 +452,14 @@ fn the_tree_and_fetch_say_what_they_should() {
 /// Each usage error the spec names exits with 2, and a name alone exits
 /// with 3 as not available yet.
 ///
-/// Mutation: accept two sources, a reference without `--git`, a name with
-/// a source, or `--offline` for `cuno update`; or give a name alone
-/// another exit code; this test fails.
+/// Mutations:
+/// - accept two sources
+/// - accept a reference without `--git`
+/// - accept a name with a source
+/// - accept `--offline` for `cuno update`
+/// - give a name alone another exit code
+///
+/// Each of these makes this test fail.
 #[test]
 fn the_commands_refuse_what_the_spec_refuses() {
     let p = Project::new()
@@ -484,12 +505,18 @@ fn the_commands_refuse_what_the_spec_refuses() {
 /// refused with a help and stays read-only on every host; a source is
 /// fetched once; no temporary file is left.
 ///
-/// Mutation: write `--url` under another key or record another hash,
-/// ignore `--offline`, map `--rev` or `--branch` to another key, drop or
-/// keep `--version` wrongly, write either file before resolving, write
-/// `Cuno.lock` when `Cuno.toml` cannot be written, drop the read-only
-/// check (on Linux the file is replaced), fetch twice, or leave the
-/// temporary file; this test fails.
+/// Mutations:
+/// - write `--url` under another key, or record another hash
+/// - ignore `--offline`
+/// - map `--rev` or `--branch` to another key
+/// - drop `--version`, or keep it where it should be dropped
+/// - write either file before resolving
+/// - write `Cuno.lock` when `Cuno.toml` cannot be written
+/// - drop the read-only check (on Linux the file is replaced)
+/// - fetch twice
+/// - leave the temporary file
+///
+/// Each of these makes this test fail.
 #[test]
 fn add_writes_what_it_is_given() {
     let p = Project::new();
@@ -628,11 +655,16 @@ fn add_writes_what_it_is_given() {
 /// source with its place there, and `├──` continues with `│`; `cuno fetch`
 /// keeps resolution's warnings to itself, which `cuno tree` shows.
 ///
-/// Mutation: decide what to update while walking, show another number of
-/// digits or no `v`, print `Updating` for a record that did not move,
-/// remove only the first name or print a name twice, drop the place inside
-/// a source, draw the wrong continuation, or show warnings from `cuno
-/// fetch` or hide them from `cuno tree`; this test fails.
+/// Mutations:
+/// - decide what to update while walking
+/// - show another number of digits, or no `v`
+/// - print `Updating` for a record that did not move
+/// - remove only the first name, or print a name twice
+/// - drop the place inside a source
+/// - draw the wrong continuation
+/// - show warnings from `cuno fetch`, or hide them from `cuno tree`
+///
+/// Each of these makes this test fail.
 #[test]
 fn update_tree_and_remove_follow_the_graph() {
     let p = Project::new();

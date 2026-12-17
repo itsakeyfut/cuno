@@ -191,7 +191,8 @@ impl Sanitizers {
             .collect()
     }
 
-    /// The sanitizers `names` holds, or the first name that is none.
+    /// The sanitizers `names` holds, or the first name that is not a
+    /// sanitizer.
     pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Sanitizers, &'a str> {
         let mut out = Sanitizers::default();
         for name in names {

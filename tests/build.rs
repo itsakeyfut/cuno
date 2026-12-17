@@ -75,9 +75,13 @@ fn assert_built(run: &Run, compiler: &str, profile: &str, optimization: &str) {
 /// and runs; and the output is the two lines and nothing else, cl's
 /// file-name echo included.
 ///
-/// Mutation: link a bin without the body, compile the C source as C++,
-/// show cl's file-name line, or print any line the spec does not; this
-/// test fails.
+/// Mutations:
+/// - link a bin without the body
+/// - compile the C source as C++
+/// - show cl's file-name line
+/// - print any line the spec does not
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn each_compiler_builds_and_links_every_executable() {
@@ -623,8 +627,13 @@ int main(int argc, char** argv) {
 /// it runs, and runs the program in the project root with the arguments
 /// after `--`; the program's exit code is cuno's.
 ///
-/// Mutation: drop the arguments, run in the target directory or where cuno
-/// was started, or return 0; this test fails.
+/// Mutations:
+/// - drop the arguments
+/// - run in the target directory
+/// - run where cuno was started
+/// - return 0
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn run_passes_the_arguments_root_and_exit_code() {
@@ -662,7 +671,7 @@ fn run_passes_the_arguments_root_and_exit_code() {
 }
 
 /// Started in the root, the `Running` line names the executable relative
-/// to it; `-q` prints nothing of cuno's own.
+/// to it; `-q` suppresses cuno's own output.
 ///
 /// Mutation: always show the full path, or show it under `-q`; this test
 /// fails.
@@ -759,8 +768,13 @@ fn run_chooses_with_bin() {
 /// by compiling (`build.md`, "Always-on flags"); and a second check with
 /// nothing changed checks nothing.
 ///
-/// Mutation: link in check mode, write objects on clang or clang-cl, report
-/// success on an error, or check everything again; this test fails.
+/// Mutations:
+/// - link in check mode
+/// - write objects on clang or clang-cl
+/// - report success on an error
+/// - check everything again
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn check_writes_no_object_and_checks_only_what_changed() {
@@ -991,9 +1005,13 @@ fn a_build_writes_the_clang_tidy_editors_read() {
 /// warned about, and one that cannot be written is a warning, the build
 /// going on (docs/en/specs/dev-tools.md, "Configuration").
 ///
-/// Mutation: stop writing it, overwrite a hand-written one, write YAML
-/// clang-format refuses, or fail the build on a write error; this test
-/// fails.
+/// Mutations:
+/// - stop writing it
+/// - overwrite a hand-written one
+/// - write YAML that clang-format refuses
+/// - fail the build on a write error
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn a_build_writes_the_clang_format_editors_read() {
@@ -1056,9 +1074,14 @@ fn a_build_writes_the_clang_format_editors_read() {
 /// each naming the test build's object as its `output`, and is written when
 /// a compile fails (docs/en/specs/build.md, "Output").
 ///
-/// Mutation: write it from the built profile's graph, without the test
-/// define, with the program's objects as the outputs, leave a source out,
-/// or only after the build succeeds; this test fails.
+/// Mutations: write it
+/// - from the built profile's graph
+/// - without the test define
+/// - with the program's objects as the outputs
+/// - with a source left out
+/// - only after the build succeeds
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn compile_commands_hold_the_dev_commands_whatever_is_built() {
@@ -1140,9 +1163,14 @@ int main(void) {
 /// without failing on an argument it does not use. The exit status alone
 /// is not enough: a missing header is reported as a diagnostic.
 ///
-/// Mutation: leave out the include directories or the MSVC version, write
-/// `INCLUDE` with `-isystem`, leave cl's `/std:c++23`, or write `/c`; this
-/// test fails.
+/// Mutations:
+/// - leave out the include directories
+/// - leave out the MSVC version
+/// - write `INCLUDE` with `-isystem`
+/// - leave cl's `/std:c++23`
+/// - write `/c`
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn compile_commands_analyse_the_program_that_was_built() {
@@ -1311,9 +1339,14 @@ fn the_build_uses_the_configured_toolchain_paths() {
 /// When cuno colors its output, Clang's diagnostics are colored too, and
 /// with color off nothing is (docs/en/specs/commands.md, "Format").
 ///
-/// Mutation: pass Clang no color flags, or only `-fcolor-diagnostics`,
-/// which writes no escape codes through a pipe on Windows, put them after
-/// the arguments, or leave them out of what `-v` shows; this test fails.
+/// Mutations:
+/// - pass Clang no color flags
+/// - pass Clang only `-fcolor-diagnostics`, which writes no escape codes
+///   through a pipe on Windows
+/// - put the color flags after the arguments
+/// - leave them out of what `-v` shows
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn clangs_diagnostics_are_colored_when_cunos_output_is() {
@@ -1717,9 +1750,13 @@ fn check_targets_package(broken: &str) -> Project {
 /// the body with `CUNO_TEST`), and `--all-targets` both, as `cargo check`
 /// chooses its targets (`commands.md`, "`cuno build` / `cuno check`").
 ///
-/// Mutation: ignore `--tests` or `--all-targets`, check the tests by
-/// default, check the program under `--tests`, or check the test build
-/// without `CUNO_TEST`; this test fails.
+/// Mutations:
+/// - ignore `--tests` or `--all-targets`
+/// - check the tests by default
+/// - check the program under `--tests`
+/// - check the test build without `CUNO_TEST`
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn check_chooses_its_targets_as_cargo_check_does() {
@@ -2005,8 +2042,13 @@ fn a_plain_program_builds_and_runs_with_gcc_and_clang() {
 /// a shell would, with GCC and with Clang (`docs/en/specs/commands.md`,
 /// "Exit codes").
 ///
-/// Mutation: return 1 for a signal, drop the error line or the name, or
-/// give an unnamed signal a name; this test fails.
+/// Mutations:
+/// - return 1 for a signal
+/// - drop the error line
+/// - drop the signal's name
+/// - give an unnamed signal a name
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(target_os = "linux")]
 fn run_reports_a_signal_and_exits_128_plus_its_number() {
@@ -2161,9 +2203,13 @@ fn a_link_and_an_archive_past_the_command_line_limit_build() {
 /// `target/<name>/`; `dev` and `release` are untouched by it
 /// (`docs/en/specs/build.md`, "Profiles").
 ///
-/// Mutation: drop the parent's `[profile.<parent>.build]` or its
-/// `debug-assertions`, drop the profile's own define, or build into the
-/// parent's directory; this test fails.
+/// Mutations:
+/// - drop the parent's `[profile.<parent>.build]`
+/// - drop the parent's `debug-assertions`
+/// - drop the profile's own define
+/// - build into the parent's directory
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_custom_profile_inherits_its_parent_and_builds_apart() {
     let project = Project::new()
@@ -2246,9 +2292,14 @@ fn a_project_under_a_percent_directory_builds_with_the_clangs() {
 /// nothing (`cuno check`, a header-only library) is not refused
 /// (`docs/en/specs/toolchain.md`, "Linker").
 ///
-/// Mutation: let a `%` directory through to the link, refuse a `%` in a
-/// file's name, refuse a build that links nothing, refuse for MSVC, or
-/// leave clang-cl out; this test fails.
+/// Mutations:
+/// - let a `%` directory through to the link
+/// - refuse a `%` in a file's name
+/// - refuse a build that links nothing
+/// - refuse for MSVC
+/// - leave clang-cl out
+///
+/// Each of these makes this test fail.
 #[test]
 #[cfg(windows)]
 fn an_output_directory_holding_percent_is_refused_for_the_clangs() {

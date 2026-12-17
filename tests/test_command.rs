@@ -137,9 +137,14 @@ fn a_test_writes_where_the_build_measured() {
 /// with its place, its values and its output, the crash with its exit
 /// code on Windows and its signal on Linux, and the other tests still run.
 ///
-/// Mutation: exit 0 on a failure, trust a crashed test's exit code, drop
-/// the crash code's or the signal's name, count a test killed by a signal
-/// as passed, or hide a failure's output; this test fails.
+/// Mutations:
+/// - exit 0 on a failure
+/// - trust a crashed test's exit code
+/// - drop the name of the crash code or of the signal
+/// - count a test killed by a signal as passed
+/// - hide a failure's output
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_failing_test_exits_1_with_its_output() {
     let extra = "cuno_test(\"add is wrong\") { std::puts(\"said before failing\"); cuno_check_eq(add(2, 2), 5); }\n\
@@ -291,11 +296,15 @@ fn an_unlisted_executable_exits_1() {
 /// that ends it, and an `abort` without the text all fail, each saying why
 /// (`testing.md`, "Tests that expect a crash").
 ///
-/// Mutation: pass a test that ends normally or with exit code 0, ignore
-/// the text or match it only at the start, take a failed check or a
-/// `require` for a crash, fail a skip, keep the first declaration, or
-/// take a stop before the declaration for the expected one; this test
-/// fails.
+/// Mutations:
+/// - pass a test that ends normally or with exit code 0
+/// - ignore the text, or match it only at the start
+/// - take a failed check or a `require` for a crash
+/// - fail a skip
+/// - keep the first declaration
+/// - take a stop before the declaration for the expected one
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_test_that_expects_a_crash() {
     let crashes = r#"#include <cstdio>
@@ -367,11 +376,16 @@ cuno_test("last one counts") { cuno_expect_crash("first"); cuno_expect_crash("se
 ///
 /// A failed build leaves no report, an earlier one removed before it.
 ///
-/// Mutation: drop the failure or the error element, a failure's `info`
-/// or its standard error, time a test as anything but its own seconds,
-/// skip writing when a test failed, resolve the path from the project's root, fail the run
-/// when the file cannot be written, or leave an earlier report in place
-/// before building; this test fails.
+/// Mutations:
+/// - drop the failure or the error element
+/// - drop a failure's `info` or its standard error
+/// - time a test as anything but its own seconds
+/// - skip writing when a test failed
+/// - resolve the path from the project's root
+/// - fail the run when the file cannot be written
+/// - leave an earlier report in place before building
+///
+/// Each of these makes this test fail.
 #[test]
 fn junit_reports_every_test() {
     let Some(&(name, _)) = COMPILERS.iter().find(|&&(_, c)| here(c)) else {
@@ -507,11 +521,15 @@ fn junit_reports_every_test() {
 /// `cuno lint`'s compile_commands.json, of the dev profile, refuses the
 /// same.
 ///
-/// Mutation: leave the sanitizer flag out of the compile or of the clang
-/// and clang-cl link, leave `/Oi` off cl's compile, leave the DLL off
-/// `PATH`, let MSVC take
-/// `"undefined"` or MinGW's GCC `"address"`, or write compile_commands.json
-/// without refusing; this test fails.
+/// Mutations:
+/// - leave the sanitizer flag out of the compile, or out of the clang and
+///   clang-cl link
+/// - leave `/Oi` off cl's compile
+/// - leave the DLL off `PATH`
+/// - let MSVC take `"undefined"`, or MinGW's GCC `"address"`
+/// - write compile_commands.json without refusing
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_sanitizer_profile_catches_an_overflow() {
     let manifest = |extra: &str| {
@@ -763,10 +781,14 @@ fn a_test_in_a_header_two_sources_include_is_refused() {
 /// directory (`commands.md`, "`cuno test [filter]`"; `build.md`, "Output
 /// directory").
 ///
-/// Mutation: run the tests elsewhere than the root, hand them another
-/// environment, build `dev` whatever the profile, show `Running` under
-/// `-q` or relative to the root, or leave the run's directory; this test
-/// fails.
+/// Mutations:
+/// - run the tests elsewhere than the root
+/// - hand them another environment
+/// - build `dev` whatever the profile
+/// - show `Running` under `-q`, or relative to the root
+/// - leave the run's directory
+///
+/// Each of these makes this test fail.
 #[test]
 fn a_release_run_from_a_subdirectory() {
     let probe = "cuno_test(\"sees its world\") {\n\
@@ -969,10 +991,13 @@ fn no_test_is_lost(name: &str, compiler: Compiler) {
 /// the runtime leaves none of its own behind (`docs/en/specs/testing.md`,
 /// "Common rules", "Bundled runtime").
 ///
-/// Mutation: allocate the registration in `cuno_test_register` or in C++'s
-/// registration again, allocate in a check that passes, or free the
-/// argument copies after the test runs rather than before; this test
-/// fails.
+/// Mutations:
+/// - allocate the registration in `cuno_test_register`
+/// - allocate it again in C++'s registration
+/// - allocate in a check that passes
+/// - free the argument copies after the test runs rather than before
+///
+/// Each of these makes this test fail.
 #[cfg(windows)]
 #[test]
 fn the_runtime_leaves_no_leak_of_its_own() {
@@ -1238,7 +1263,7 @@ fn fail_fast_stops_at_the_first_failure() {
         run.stderr
     );
     // The packages after it in a workspace do not run either, and the run
-    // says so though nothing of the failing package was left.
+    // reports this even though no part of the failing package was left.
     let member = |name: &str, test: &str| {
         (
             format!("{name}/Cuno.toml"),

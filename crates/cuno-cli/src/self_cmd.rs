@@ -1,8 +1,9 @@
-//! `cuno self update` and `cuno self uninstall`: cuno updating itself to the
-//! latest release, and removing itself. How it was installed, the release,
-//! the replacement and the removal are `cuno_self`'s; this module only
-//! gathers the values, asks and prints. See `docs/en/specs/commands.md`,
-//! "`cuno self update`" and "`cuno self uninstall`".
+//! `cuno self update` and `cuno self uninstall`: cuno updating itself to
+//! the latest release, and removing itself. Detecting how it was installed,
+//! fetching the release, replacing the executable and removing it are done
+//! in `cuno_self`; this module only gathers the values, asks and prints.
+//! See `docs/en/specs/commands.md`, "`cuno self update`" and "`cuno self
+//! uninstall`".
 
 use std::path::{Path, PathBuf};
 
@@ -31,8 +32,8 @@ fn method_of(exe: &Path, env: &Env, host: HostOs) -> Result<Method, Box<dyn Cuno
 }
 
 /// Refuses `cuno self update` on a host cuno publishes no release for (exit
-/// code 3), in the words a build there is refused with, rather than giving
-/// it another system's executable.
+/// code 3), with the same message a build there is refused with, rather
+/// than installing another system's executable.
 ///
 /// The hosts are the ones a release archive is named for
 /// (`cuno_self::release::archive_name`), so the two cannot disagree.
@@ -43,14 +44,15 @@ fn refuse_unreleased(host: HostOs) -> Result<(), Box<dyn CunoError>> {
         Err(cuno_self::SelfError::NoRelease { os }) => {
             Err(Box::new(ToolchainError::UnsupportedHost { os }))
         }
-        // `archive_name` fails with `NoRelease` alone today; any other
-        // error it gains is still reported, not taken for a release.
+        // `archive_name` fails only with `NoRelease` today; any other error
+        // it gains is still reported, not mistaken for a missing release.
         Err(other) => Err(Box::new(other)),
     }
 }
 
 /// `cuno self update`. How cuno was installed is decided first, so that a
-/// cuno cargo installed is pointed to cargo even with no curl at hand.
+/// cuno installed by cargo is pointed to cargo even when curl is not
+/// available.
 pub fn update(
     exe: &Result<PathBuf, String>,
     env: &Env,
@@ -71,9 +73,9 @@ fn boxed(e: SelfError) -> Box<dyn CunoError> {
     Box::new(e)
 }
 
-/// The update of an installed cuno at `exe`, running `current`, from what
-/// `fetch` serves: what an earlier update left aside is removed, then the
-/// latest release is installed if it is newer, and the outcome printed.
+/// Updates an installed cuno at `exe`, running `current`, from what `fetch`
+/// serves: the copy an earlier update set aside is removed, then the latest
+/// release is installed if it is newer, and the outcome is printed.
 #[allow(clippy::too_many_arguments)]
 fn updated(
     exe: &Path,
@@ -116,8 +118,8 @@ fn updated(
 }
 
 /// `cuno self uninstall`. The cuno home is checked to be cuno's own before
-/// anything is asked, and nothing is removed until the answer is yes (or
-/// `-y` was given).
+/// the user is asked anything, and nothing is removed until the answer is
+/// yes (or `-y` was given).
 pub fn uninstall(
     exe: &Result<PathBuf, String>,
     env: &Env,
@@ -140,9 +142,10 @@ pub fn uninstall(
     )
 }
 
-/// What put cuno on `PATH` on `host`: the registry's entry on Windows,
-/// `install.sh`'s line in the start-up files under `HOME` on Linux, and on
-/// any other system as on Linux, `install.sh`'s way being any Unix's.
+/// What put cuno on `PATH` on `host`: the registry entry on Windows, and
+/// `install.sh`'s line in the start-up files under `HOME` on Linux. Any
+/// other system is treated like Linux, since `install.sh` works the same on
+/// any Unix.
 fn path_setup(host: HostOs, env: &Env) -> Box<dyn PathSetup> {
     match host {
         HostOs::Windows => Box::new(RegistryPath { env: env.clone() }),
@@ -150,9 +153,9 @@ fn path_setup(host: HostOs, env: &Env) -> Box<dyn PathSetup> {
     }
 }
 
-/// [`uninstall()`] with what put cuno on `PATH`, and what removes the rest
-/// of the home once cuno has exited, given: tests touch neither the
-/// registry, the user's start-up files nor a real process.
+/// [`uninstall()`] with what put cuno on `PATH`, and with what removes the
+/// rest of the home once cuno has exited, both passed in: tests touch
+/// neither the registry, nor the user's start-up files, nor a real process.
 #[allow(clippy::too_many_arguments)]
 fn uninstall_with(
     exe: &Result<PathBuf, String>,
@@ -179,9 +182,9 @@ fn uninstall_with(
         if !input.is_terminal {
             return Err(boxed(SelfError::NoAnswer));
         }
-        // The paths come from `CUNO_HOME` and the executable's place: each
-        // line is written escaped, cuno's own line breaks between them, so
-        // the question cannot read otherwise than it is.
+        // The paths come from `CUNO_HOME` and the executable's location.
+        // Each line is written escaped, with cuno's own line breaks between
+        // them, so the question cannot be made to read as something else.
         let mut lines = vec!["This removes:".to_owned(), format!("  {}", home.display())];
         if uninstall::undoes_path(method, host) {
             lines.extend(path.planned(&home).iter().map(|item| format!("  {item}")));
@@ -192,7 +195,7 @@ fn uninstall_with(
         }
         shell.text("Continue? [y/N] ");
         let mut answer = String::new();
-        // An unreadable answer is no answer: nothing is removed.
+        // An answer that cannot be read counts as no: nothing is removed.
         let _ = input.stdin.read_line(&mut answer);
         let answer = answer.trim();
         if !(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes")) {
@@ -237,7 +240,8 @@ mod tests {
     /// given, `CUNO_HOME` and `CARGO_HOME` included.
     ///
     /// Mutation: ignore `CUNO_HOME` or `CARGO_HOME`; this test fails.
-    // Drive letters and `\` separators are plain names off Windows.
+    // Off Windows, drive letters and `\` separators are ordinary name
+    // characters.
     #[cfg(windows)]
     #[test]
     fn the_homes_come_from_the_environment() {
@@ -279,8 +283,8 @@ mod tests {
     #[cfg(not(windows))]
     const HOST: HostOs = HostOs::Linux;
 
-    /// A release server whose latest is `latest`, serving the host's
-    /// archive of an executable holding `b"new"`, and its SHA-256.
+    /// A release server whose latest release is `latest`, serving the
+    /// host's archive of an executable holding `b"new"`, and its SHA-256.
     struct Release {
         latest: &'static str,
         zip: Vec<u8>,
@@ -338,9 +342,9 @@ mod tests {
         }
     }
 
-    /// Runs the update of an installed `cuno.exe` (`cuno` on Linux)
-    /// holding `b"old"`, with a stale copy left aside beside it, running
-    /// `current`: the result, what was printed, the executable's bytes, and
+    /// Runs the update of an installed `cuno.exe` (`cuno` on Linux) holding
+    /// `b"old"`, running `current`, with a stale copy set aside beside it.
+    /// Returns the result, what was printed, the executable's bytes, and
     /// whether the stale copy is gone.
     fn run(latest: &'static str, current: &str) -> (i32, String, Vec<u8>) {
         let home = tempfile::tempdir().unwrap();
@@ -367,9 +371,9 @@ mod tests {
         (code, out.text(), std::fs::read(&exe).unwrap())
     }
 
-    /// Up to date, newer than the latest, and older: each says so in the
-    /// spec's words and exits 0, and only the older one is replaced; any
-    /// earlier copy left aside is removed first.
+    /// Up to date, newer than the latest, and older: each is reported in
+    /// the spec's words and exits 0, and only the older one is replaced.
+    /// Any copy an earlier update set aside is removed first.
     ///
     /// Mutation: reword a status line, invert the comparison, or skip
     /// removing the copy left aside; this test fails.
@@ -399,8 +403,8 @@ mod tests {
                 b"new".to_vec()
             )
         );
-        // A release candidate is shown with its `-rc.n`, and goes on to its
-        // final release (`commands.md`, "`cuno self update`").
+        // A release candidate is shown with its `-rc.n`, and is updated to
+        // its final release (`commands.md`, "`cuno self update`").
         assert_eq!(
             run("0.2.0", "0.3.0-rc.1"),
             (
@@ -449,8 +453,8 @@ mod tests {
         );
     }
 
-    /// The case the environment compares names with is the case paths are
-    /// compared with.
+    /// The case rule the environment compares names with is the one paths
+    /// are compared with.
     ///
     /// Mutation: pass another `NameCase`; this test fails.
     // Windows compares names without case; Linux does not.
@@ -464,7 +468,7 @@ mod tests {
         );
     }
 
-    /// A `PATH` that says it held the entry, and records the ask.
+    /// A `PATH` that reports it held the entry, and records the request.
     #[derive(Default)]
     struct FakePath(std::cell::RefCell<Vec<PathBuf>>);
 
@@ -513,7 +517,7 @@ mod tests {
         }
 
         /// Runs the uninstall with `answer` on a standard input that is a
-        /// terminal or not: the result's exit code, and what was printed.
+        /// terminal or not. Returns the exit code and what was printed.
         fn run(&self, yes: bool, answer: &str, terminal: bool) -> (i32, String) {
             let out = Captured::default();
             let mut shell = Shell::new(Box::new(out.clone()), None, &self.env, false);
@@ -522,8 +526,8 @@ mod tests {
                 stdin: &mut stdin,
                 is_terminal: terminal,
             };
-            // Windows, where no `PATH` is undone for a cuno placed by hand
-            // or by cargo; Linux's way is
+            // Windows, where no `PATH` entry is removed for a cuno placed
+            // by hand or by cargo; for Linux, see
             // `a_cargo_installed_cuno_on_linux_names_the_line_too`.
             let code = match uninstall_with(
                 &Ok(self.exe.clone()),
@@ -549,8 +553,8 @@ mod tests {
     }
 
     /// The question shows the home it would remove with its value escaped,
-    /// so a `CUNO_HOME` holding a bidirectional override cannot make it read
-    /// as another path (`docs/en/specs/commands.md`, "Format").
+    /// so a `CUNO_HOME` holding a bidirectional override cannot make it
+    /// look like another path (`docs/en/specs/commands.md`, "Format").
     ///
     /// Mutation: write the question with `raw`; this test fails.
     #[test]
@@ -585,8 +589,8 @@ mod tests {
         assert!(home.exists());
     }
 
-    /// Without `-y`, nothing is removed until the answer is yes; with no
-    /// terminal to answer it is a usage error, asked of nobody.
+    /// Without `-y`, nothing is removed until the answer is yes. With no
+    /// terminal to answer on, it is a usage error and no question is asked.
     ///
     /// Mutation: take end of input or `n` as yes, remove before asking, or
     /// wait on a standard input that is not a terminal; this test fails.
@@ -624,8 +628,8 @@ mod tests {
         );
     }
 
-    /// A cuno cargo installed loses its home and is pointed to cargo for
-    /// the rest; no `PATH` is edited for it.
+    /// A cuno installed by cargo has its home removed and is pointed to
+    /// cargo for the rest; no `PATH` is edited for it.
     ///
     /// Mutation: give it the installer's treatment, or drop the help; this
     /// test fails.
@@ -689,8 +693,8 @@ mod tests {
         );
     }
 
-    /// A `PATH` in the registry's words, answering `present`, recording
-    /// the homes it was asked to undo for.
+    /// A `PATH` modeled on the registry: it reports `present`, and records
+    /// the homes it was asked to remove the entry for.
     struct AnsweringPath {
         present: bool,
         asked: std::cell::RefCell<Vec<PathBuf>>,
@@ -710,10 +714,10 @@ mod tests {
         }
     }
 
-    /// Uninstalls the installer's cuno, at `<home>\bin\cuno.exe`, answering
-    /// `answer`, with a `PATH` that holds the entry or not and a remover of
-    /// the rest that fails or not: the exit code, what was printed, and the
-    /// home the remover was given.
+    /// Uninstalls the installer's cuno, at `<home>\bin\cuno.exe`, with the
+    /// answer `answer`, a `PATH` that holds the entry or not, and a remover
+    /// of the rest that fails or not. Returns the exit code, what was
+    /// printed, and the home the remover was given.
     fn run_installer(
         answer: &str,
         present: bool,
@@ -769,12 +773,16 @@ mod tests {
     }
 
     /// The installer's cuno: the question names the `PATH` entry too, `y`
-    /// is a yes, the entry's removal is said, and the rest of the home is
-    /// handed to the remover that runs once cuno exits.
+    /// counts as yes, the entry's removal is reported, and the rest of the
+    /// home is handed to the remover that runs once cuno exits.
     ///
-    /// Mutation: leave the `PATH` line out of the question, take only `yes`
-    /// as a yes, say the `PATH` line whatever was removed, or never start
-    /// the remover; this test fails.
+    /// Mutations:
+    /// - leave the `PATH` line out of the question
+    /// - accept only `yes` as a yes
+    /// - report the `PATH` line whatever was removed
+    /// - never start the remover
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_installers_cuno_names_its_path_entry_and_leaves_the_rest_to_go() {
         let (code, out, given, s) = run_installer("y\n", true, false);
@@ -817,9 +825,9 @@ mod tests {
     }
 
     /// The installer's cuno on Linux: the question and the report name each
-    /// start-up file the installer's line comes out of, in the spec's
-    /// words; the whole home goes, the running `cuno` with it; and no
-    /// remover is started.
+    /// start-up file the installer's line is removed from, in the spec's
+    /// words; the whole home is removed, including the running `cuno`; and
+    /// no remover is started.
     ///
     /// Mutation: leave the files out of the question or the report, or
     /// start the remover on Linux; this test fails.
@@ -886,9 +894,9 @@ mod tests {
         );
     }
 
-    /// On Linux a cuno cargo installed has `install.sh`'s line taken out
-    /// too, named in the question and the report before the home and the
-    /// pointer to cargo (`commands.md`, "`cuno self uninstall`").
+    /// On Linux, `install.sh`'s line is removed for a cuno installed by
+    /// cargo too, and named in the question and the report before the home
+    /// and the pointer to cargo (`commands.md`, "`cuno self uninstall`").
     ///
     /// Mutation: name the line only for the installer's cuno, as on
     /// Windows; this test fails.
@@ -926,9 +934,9 @@ mod tests {
         assert_eq!(*path.0.borrow(), [s.home()]);
     }
 
-    /// A host with no release of cuno's is refused an update, in the words
-    /// a build there is refused with (exit code 3), before curl is looked
-    /// for; Windows, Linux and macOS go on.
+    /// An update on a host cuno publishes no release for is refused, with
+    /// the message a build there is refused with (exit code 3), before curl
+    /// is looked for; Windows, Linux and macOS proceed.
     ///
     /// Mutation: let another host through, or refuse Windows, Linux or
     /// macOS; this test fails.
@@ -942,8 +950,9 @@ mod tests {
         assert_eq!(refused.exit_class().code(), 3);
     }
 
-    /// Linux, and any other system, undoes `install.sh`'s line in the
-    /// start-up files under `HOME`, and Windows the registry's `PATH` entry.
+    /// On Linux and any other system, uninstalling removes `install.sh`'s
+    /// line from the start-up files under `HOME`; on Windows it removes the
+    /// registry's `PATH` entry.
     ///
     /// Mutation: swap the two, give another system Windows' way, or read the
     /// start-up files from elsewhere than `HOME`; this test fails.

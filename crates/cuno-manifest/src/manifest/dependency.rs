@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 /// The keys of a dependency refused as not available yet, as the spec
 /// lists them (`docs/en/specs/manifest.md`, "Items not implemented");
-/// `tests/spec_not_yet.rs` holds the two the same.
+/// `tests/spec_not_yet.rs` checks that this list and the spec's match.
 pub const NOT_YET_DEPENDENCY_KEYS: [&str; 4] = ["link", "default-features", "optional", "package"];
 
 /// One entry of `[dependencies]`.
@@ -156,8 +156,8 @@ impl DependencyKey {
 pub enum DependencyRefusal {
     /// Empty, or only white space.
     Empty,
-    /// What is said of it after "which": what the tool that would take it
-    /// cannot take, such as "git cannot take as a reference name", or the
+    /// The text shown after "which": what the tool that would take the
+    /// value cannot take, such as "git cannot take as a reference name", or the
     /// form cuno allows, such as "is not an https:// or file:// URL".
     Because(&'static str),
     /// A URL holding credentials, which is never shown
@@ -166,8 +166,8 @@ pub enum DependencyRefusal {
 }
 
 impl DependencyRefusal {
-    /// What is said of `value` after the place it was written: `is empty`,
-    /// or `is "<value>", which <reason>`.
+    /// The text reported for `value` after the place it was written:
+    /// `is empty`, or `is "<value>", which <reason>`.
     pub fn said_of(self, value: &str) -> String {
         match self {
             DependencyRefusal::Empty => "is empty".to_owned(),
@@ -195,11 +195,11 @@ impl DependencyRefusal {
 }
 
 /// Whether `value` names credentials where git or curl would send them:
-/// past an optional scheme (`https:`), any `/` or `\` and up to the first
-/// `/`, `?` or `#`, an `@`; but for a user name alone (no `:`, `%3A` or
-/// `@`) where ssh takes one, after a scheme holding `ssh` or in the
-/// `<user>@<host>:<path>` form, which has no place for a password
-/// (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`").
+/// an `@` after an optional scheme (`https:`) and any `/` or `\`, and
+/// before the first `/`, `?` or `#`. A user name alone (no `:`, `%3A` or
+/// `@`) is not credentials where ssh takes one: after a scheme containing
+/// `ssh`, or in the `<user>@<host>:<path>` form, which has no place for a
+/// password (`docs/en/specs/dependencies.md`, "Writing `[dependencies]`").
 fn holds_credentials(value: &str) -> bool {
     // A scheme: a letter, then letters, digits, `+`, `-` or `.`.
     let (scheme, rest) = match value.split_once(':') {
@@ -226,8 +226,8 @@ fn holds_credentials(value: &str) -> bool {
     !(ssh && bare)
 }
 
-/// Why `value`, written for `key`, is refused, or `None`; checked in this
-/// order, the first that applies answering:
+/// Why `value`, written for `key`, is refused, or `None`. The checks run in
+/// this order, and the first that applies gives the reason:
 /// - empty;
 /// - for `git` and `url`, credentials, before anything whose message
 ///   would show the value;
@@ -272,16 +272,17 @@ pub fn dependency_value_refusal(key: DependencyKey, value: &str) -> Option<Depen
     None
 }
 
-/// `text`, a dependency's `version`, as a requirement, or why it is not
-/// one: written in `Cuno.toml` or given to `cuno add --version`
+/// Parses `text`, a dependency's `version`, as a requirement, or returns
+/// why it is not one. The text is written in `Cuno.toml` or given to
+/// `cuno add --version`
 /// (`docs/en/specs/dependencies.md`, "Versions").
 pub fn version_requirement(text: &str) -> Result<semver::VersionReq, String> {
     semver::VersionReq::parse(text).map_err(|e| e.to_string())
 }
 
 /// The keys a dependency's table takes: a key cuno does not know is
-/// reported as everywhere else, since a mistyped `tag` would otherwise pick
-/// the default branch without a word.
+/// reported as everywhere else, since a mistyped `tag` would otherwise
+/// silently pick the default branch.
 pub(crate) const KNOWN: &[&str] = &[
     "git",
     "tag",
@@ -466,8 +467,8 @@ impl Check<'_> {
         }
         // Exactly one source is written, as counted above.
         let source = if let Some(path) = &table.path {
-            // Normalized, so `../dep` is shown and compiled with as the
-            // directory it names.
+            // Normalized, so `../dep` is shown and used for compiling as
+            // the directory it names.
             let path = self.path(&format!("{prefix}.path"), path)?;
             DependencySource::Path(cuno_core::paths::lexical(&path))
         } else if let Some(url) = table.git {
@@ -677,7 +678,7 @@ impl Check<'_> {
                     format!("`{path}` in {file} is neither true nor false"),
                 ));
             };
-            // The member's own word, whatever the workspace's says
+            // The member's own value wins over the workspace's
             // (`docs/en/specs/manifest.md`, "`[workspace.dependencies]`").
             dependency.allow_build = allow;
         }
@@ -690,11 +691,17 @@ mod tests {
     use super::super::tests::{MINIMAL, read, root, with};
     use super::*;
 
-    /// The values a dependency's keys may not hold, with what is said of
-    /// each, wherever it was written.
+    /// The values a dependency's keys may not hold, with the text reported
+    /// for each, wherever it was written.
     ///
-    /// Mutation: accept a leading `-`, `..` in a reference, an empty value
-    /// or an `http://` URL, or change what is said of one; this test fails.
+    /// Mutations:
+    /// - accept a leading `-`
+    /// - accept `..` in a reference
+    /// - accept an empty value
+    /// - accept an `http://` URL
+    /// - change the text reported for one
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_dependency_value_is_refused_with_its_reason() {
         use DependencyKey::{Branch, Git, Tag, Url};
@@ -835,11 +842,18 @@ mod tests {
     /// not credentials (`docs/en/specs/dependencies.md`, "Writing
     /// `[dependencies]`").
     ///
-    /// Mutation: drop the check, allow `ssh://` a password, look past the
-    /// first `/`, `?` or `#`, stop at the extra `/` of `https:///`, take the
-    /// first `@` rather than the last, compare the scheme's case, check
-    /// only values with `://`, check it after the `https://` check, or give
-    /// it no help; this test fails.
+    /// Mutations:
+    /// - drop the check
+    /// - allow `ssh://` a password
+    /// - look past the first `/`, `?` or `#`
+    /// - stop at the extra `/` of `https:///`
+    /// - take the first `@` rather than the last
+    /// - compare the scheme's case
+    /// - check only values with `://`
+    /// - check it after the `https://` check
+    /// - give it no help
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_url_holding_credentials_is_refused_unshown() {
         use DependencyKey::{Git, Url};
@@ -850,7 +864,7 @@ mod tests {
             (Url, "https://u:SECRET@h/x.zip"),
             (Url, "http://u:SECRET@h/x.zip"),
             (Url, "file://SECRET@h/x.zip"),
-            // As git and curl read them, the secret still sent.
+            // Forms that git and curl still read as sending the secret.
             (Git, "https:///u:SECRET@h/r.git"),
             (Url, "http:u:SECRET@h/x.zip"),
             (Url, "//u:SECRET@h/x.zip"),
