@@ -1,6 +1,6 @@
 # Building a library
 
-With cuno, a library package is one command away. Static, shared or header-only is a one-line switch in `Cuno.toml`, and other packages can use it straight away.
+This page covers how to create a library package, choose its kind from static, shared and header-only, and use it from other packages. The kind is switched with one line in `Cuno.toml`.
 
 ## Creating a library package
 
@@ -16,7 +16,7 @@ geom/
 └── tests/geom.cpp        # integration tests that use only the public headers
 ```
 
-When `Cuno.toml` has `[lib]`, the package builds one library. It's named after the package, and it's made of the sources in `src/` ([Commands specification](../specs/commands.md#files-generated-with---lib), [Project layout specification](../specs/project-layout.md#libraries)).
+When `Cuno.toml` has `[lib]`, the package builds one library. It is named after the package, and it is made of the sources in `src/` ([Commands specification](../specs/commands.md#files-generated-with---lib), [Project layout specification](../specs/project-layout.md#libraries)).
 
 ```toml
 [package]
@@ -28,7 +28,7 @@ cxx-std = "c++20"
 kind = "static"
 ```
 
-Building and testing? Same commands as always.
+Building and testing use the same commands as for an executable package.
 
 ```sh
 cuno build   # build the library
@@ -36,14 +36,14 @@ cuno test    # run the in-source tests and the tests in tests/
 ```
 
 - `cuno build` puts the library in `target/debug/lib/` (`geom.lib` or `libgeom.a`). Only the shared library itself (the DLL on Windows, the `.so` on Linux) goes in `target/debug/`, right next to the executables, so an executable finds it in its own directory ([Project layout specification](../specs/project-layout.md#libraries), [Build specification](../specs/build.md#output-directory)).
-- In a library package with no executable, `cuno run` is an error. Drop in `src/main.cpp` (`src/main.c` in C) and the same package builds an executable too.
-- Got an existing directory you want to turn into a library? `cuno init --lib` ([Commands specification](../specs/commands.md#cuno-init-path)).
+- In a library package with no executable, `cuno run` is an error. Adding `src/main.cpp` (`src/main.c` in C) lets the same package build an executable too.
+- To turn an existing directory into a library, use `cuno init --lib` ([Commands specification](../specs/commands.md#cuno-init-path)).
 
 ## Public headers and `GEOM_API`
 
 A dependent sees only the public header directory (`include/` by default), never `src/`. The layout `cuno new --lib` sets up has you include a public header through a directory named after the package, as in `#include <geom/geom.h>` ([Project layout specification](../specs/project-layout.md#libraries)).
 
-Building a shared library for both Windows and Linux? You've probably written this macro more times than you'd like:
+Building a shared library for both Windows and Linux usually means writing a macro like this:
 
 ```cpp
 #if defined(_WIN32)
@@ -57,7 +57,7 @@ Building a shared library for both Windows and Linux? You've probably written th
 #endif
 ```
 
-And on the CMake side, a definition to drive that macro and a setting to hide everything else:
+The CMake side also needs a definition for that macro and a setting that hides what is not exported:
 
 ```cmake
 add_library(geom SHARED src/geom.cpp)
@@ -66,7 +66,7 @@ target_compile_definitions(geom PRIVATE GEOM_BUILDING)
 set_target_properties(geom PROPERTIES CXX_VISIBILITY_PRESET hidden)
 ```
 
-In cuno, you mark what you export with `GEOM_API`. That's it. The macro isn't defined anywhere in your code.
+In cuno, you mark the declarations to export with `GEOM_API`. The macro is not defined anywhere.
 
 ```cpp
 #pragma once
@@ -80,11 +80,11 @@ GEOM_API int add(int a, int b);
 
 Mark exported functions and variables with `<package name in upper case>_API` (`MY_LIB_API` for `my-lib`). cuno defines the macro, so don't define it yourself ([Project layout specification](../specs/project-layout.md#libraries)).
 
-- In a shared library, it becomes `__declspec(dllexport)` / `__declspec(dllimport)` on Windows and `visibility("default")` on Linux and macOS. No more memorizing how each compiler and OS spells it.
-- In a static or header-only library, it's empty. Switch to shared later and your headers don't change.
-- Only what's marked `_API` is exported, on Linux too. A missing mark shows up the same way on every OS, instead of ambushing you as a link error the first time someone builds on Windows.
+- In a shared library, it becomes `__declspec(dllexport)` / `__declspec(dllimport)` on Windows and `visibility("default")` on Linux and macOS. There is no need to memorize how each compiler and OS spells it.
+- In a static or header-only library, it is empty. Switching to shared later does not require rewriting the headers.
+- Only what is marked `_API` is exported, on Linux too. A missing mark shows up the same way on every OS, instead of first appearing as a link error on Windows.
 
-Change the public header directory with `[lib] public-headers`. Prefer Unreal Engine's `Public/`? Write:
+The public header directory can be changed with `[lib] public-headers`. To put headers in `Public/`, Unreal Engine style, write:
 
 ```toml
 [lib]
@@ -93,7 +93,7 @@ public-headers = ["Public"]
 
 ## Choosing a kind
 
-Want a shared library? Change `kind` to `shared`. Done.
+The kind of library is chosen with `[lib] kind`. For a shared library, set it to `shared`.
 
 | `kind` | Produces | How it is used |
 |---|---|---|
@@ -103,10 +103,10 @@ Want a shared library? Change `kind` to `shared`. Done.
 
 ([Configuration files specification](../specs/manifest.md#lib), [Build specification](../specs/build.md#building-a-library))
 
-- On Linux, cuno compiles the sources of `static` and `shared` libraries with `-fPIC`. Pull a static library into a shared one later, and the link just works ([Build specification](../specs/build.md#compiling)).
-- With `static` or `shared`, an empty `src/` is an error that points you to `header-only`. Depending on the compiler, a library with no sources is either not produced or empty, and it only blows up once a dependent uses it.
+- On Linux, cuno compiles the sources of `static` and `shared` libraries with `-fPIC`. A static library pulled into a shared library later does not fail to link ([Build specification](../specs/build.md#compiling)).
+- With `static` or `shared`, an empty `src/` is an error that points to `header-only`. Depending on the compiler, a library with no sources is either not produced or empty, and it only breaks once a dependent uses it.
 - The other way round, `header-only` with sources in `src/` is an error, because those sources would never reach a dependent.
-- With `shared`, if nothing is marked `_API`, MSVC doesn't produce the import library `.lib`. cuno fails that link and tells you why ([Project layout specification](../specs/project-layout.md#libraries)).
+- With `shared`, if nothing is marked `_API`, MSVC does not produce the import library `.lib`. cuno fails that link and shows the reason ([Project layout specification](../specs/project-layout.md#libraries)).
 
 ## Using it from other packages
 
@@ -136,11 +136,11 @@ int main() {
 2 + 3 = 5
 ```
 
-No include paths. No link flags. It just runs.
+The dependent writes no include paths and no link settings.
 
 - cuno builds the dependency's library with the same compiler and the same settings, adds its public header directory to the include path, and links the library ([Dependencies specification](../specs/dependencies.md#building-together-with-dependencies)).
-- How a dependency is linked is decided by that package's `[lib] kind`. For a shared library, the DLL lands next to the dependent's executable, so `cuno run` starts it as is. No copying DLLs around by hand.
-- When a license puts conditions on distribution, such as linking an LGPL library statically, the build warns you ([Dependencies specification](../specs/dependencies.md#linking)).
+- How a dependency is linked is decided by that package's `[lib] kind`. For a shared library, the DLL is placed next to the dependent's executable, so `cuno run` starts it as is. There is no need to copy DLLs by hand.
+- When a license puts conditions on distribution, such as linking an LGPL library statically, the build warns ([Dependencies specification](../specs/dependencies.md#linking)).
 
 ## Planned
 

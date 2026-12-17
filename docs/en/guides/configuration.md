@@ -1,6 +1,6 @@
 # Configuration
 
-What goes in `Cuno.toml`, how settings per compiler, OS and profile stack up, and how your own machine's settings fit on top.
+This page covers what to write in `Cuno.toml` and how, and how settings per compiler, OS and profile and settings per machine are layered.
 
 ## Three configuration files
 
@@ -26,17 +26,7 @@ version = "0.1.0"
 cxx-std = "c++20"   # for a C package: c-std = "c17"
 ```
 
-More warnings, and warnings as errors. In CMake, that meant spelling the flags out per compiler:
-
-```cmake
-if(MSVC)
-  target_compile_options(mygame PRIVATE /W4 /WX)
-else()
-  target_compile_options(mygame PRIVATE -Wall -Wextra -Werror)
-endif()
-```
-
-In cuno, you write this. cuno passes `/W4 /WX` to MSVC and clang-cl, and `-Wall -Wextra -Werror` to Clang and GCC ([Build specification](../specs/build.md#settings-and-flags)). No more juggling flags per compiler.
+To raise the warning level and treat warnings as errors, write the following. cuno passes `/W4 /WX` to MSVC and clang-cl, and `-Wall -Wextra -Werror` to Clang and GCC ([Build specification](../specs/build.md#settings-and-flags)).
 
 ```toml
 [build]
@@ -62,7 +52,7 @@ lib-dirs = ["third_party/lib"]
 
 ## Adding settings per condition
 
-Define `NOMINMAX` only on Windows, add a flag only for MSVC, define a macro only in debug builds. In CMake, that's a tangle of `if` blocks and generator expressions:
+Conditional settings, such as defining `NOMINMAX` only on Windows, adding a flag only for MSVC or defining a macro only in debug builds, are written in CMake by combining `if` and generator expressions.
 
 ```cmake
 if(WIN32)
@@ -77,7 +67,7 @@ endif()
 target_compile_definitions(mygame PRIVATE $<$<CONFIG:Debug>:GAME_DEBUG>)
 ```
 
-In cuno, each condition is just a table, and its settings are added to `[build]`:
+In cuno, settings written in a table per OS, compiler or profile are added to `[build]`.
 
 ```toml
 [platform.windows.build]   # only when building for Windows
@@ -106,7 +96,7 @@ The layering order is `[build]`, `[platform.<OS>.build]`, `[build.<compiler>]`, 
 
 ## Looking up raw flags
 
-Tempted to write a raw flag? First check whether a cuno setting already covers it. `-Werror` and `/WX` are written as `warnings-as-errors = true`, `/W4` and `-Wall` as `warnings`, and the flags that turn off exceptions or RTTI as `exceptions` and `rtti`. A cuno setting becomes a flag with the same meaning on every compiler. Which setting becomes which flag is in the table in [Build specification](../specs/build.md#settings-and-flags).
+Before writing a raw flag, first check whether a cuno setting can express it. `-Werror` and `/WX` are written as `warnings-as-errors = true`, `/W4` and `-Wall` as `warnings`, and the flags that turn off exceptions or RTTI as `exceptions` and `rtti`. A cuno setting becomes a flag with the same meaning on every compiler. Which setting becomes which flag is in the table in [Build specification](../specs/build.md#settings-and-flags).
 
 Write only what cuno's settings do not cover, in `flags` of `[build.<compiler>]` and in `link-flags` of `[build]`. The flags you can write are in each compiler's documentation. `link-flags` takes linker flags as they are. With Clang and GCC, cuno passes each one with its own `-Xlinker`, so `-Wl,` is not needed ([Build specification](../specs/build.md#linking)).
 
@@ -119,7 +109,7 @@ Write only what cuno's settings do not cover, in `flags` of `[build.<compiler>]`
 
 ## Settings per machine
 
-You want Clang on your machine. Your LLVM lives somewhere unusual. Settings like these, which differ by person or machine, do not go in `Cuno.toml`; write them in `.cuno/config.toml` or the user-level `config.toml` ([Configuration files specification](../specs/manifest.md#items)).
+Settings that differ by person or machine, such as using Clang on your machine or having LLVM installed in an unusual place, do not go in `Cuno.toml`; write them in `.cuno/config.toml` or the user-level `config.toml` ([Configuration files specification](../specs/manifest.md#items)).
 
 ```toml
 # .cuno/config.toml
@@ -147,11 +137,11 @@ When the same item is set in several places, the one highest in this list is use
 5. The user-level `config.toml`
 6. Default values
 
-What the project decides in `Cuno.toml` takes precedence over a person's global settings. To change something only for this project on this machine, put it in `.cuno/config.toml`. Done.
+What the project decides in `Cuno.toml` takes precedence over a person's global settings. To change something only for this project on this machine, put it in `.cuno/config.toml`.
 
 - A `target-dir` written in `.cuno/config.toml` or `Cuno.toml` must stay inside the project; one pointing outside is an error. To put the output outside the project (on a faster disk, say), set it in the per-user `config.toml`, `CUNO_TARGET_DIR` or `--target-dir` ([Build specification](../specs/build.md#output-directory)).
 
-- Want the same compiler in every project? Run `cuno toolchain default <compiler>` once; it writes the user-level `[toolchain] compiler` for you ([Commands specification](../specs/commands.md#cuno-toolchain-default-compiler)).
+- To use the same compiler in every project, run `cuno toolchain default <compiler>` once. It is written to the user-level `[toolchain] compiler` ([Commands specification](../specs/commands.md#cuno-toolchain-default-compiler)).
 - An environment variable whose value is empty is treated as not set. To drop it for a single run, write `CUNO_TARGET_DIR= cuno build`.
 
 ## Writing paths

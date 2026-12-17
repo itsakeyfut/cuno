@@ -1,10 +1,10 @@
 # Migrating from other tools
 
-Coming from CMake, Visual Studio, ctest, clang-format or friends? This page answers one question, tool by tool: "I used to do this. How do I do it in cuno?" Migrations usually drag several tools along at once, so it's all on one page. Read the sections you need, top to bottom.
+This page lists, tool by tool in tables, how to do in cuno what you did with CMake, Visual Studio, ctest, clang-format and others. A migration usually involves several tools at once, so everything is on one page, where the related sections can be read one after another.
 
 ## Side by side
 
-Here's a pretty typical `CMakeLists.txt`: C++20, an extra header directory, a macro, `d3d12` to link, and warnings as errors.
+Here is a typical `CMakeLists.txt`: C++20, an extra header directory, a macro, `d3d12` to link, and warnings as errors.
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
@@ -21,7 +21,7 @@ else()
 endif()
 ```
 
-And here's the same thing in cuno:
+In cuno, the same thing is written like this:
 
 ```toml
 # Cuno.toml
@@ -38,9 +38,9 @@ warnings = "all"
 warnings-as-errors = true
 ```
 
-No source list: every source under `src/` gets compiled. No per-compiler `if` either: cuno turns `warnings` and `warnings-as-errors` into the right flags for whichever compiler you picked ([Compiler guide](compilers.md)).
+There is no source list: every source under `src/` is compiled. There is no per-compiler `if` either: cuno turns `warnings` and `warnings-as-errors` into the flags of the compiler it selected ([Compiler guide](compilers.md)).
 
-And building goes from a two-step configure-and-build to one command:
+Building is one command, not the two steps of generating and building:
 
 ```sh
 # CMake
@@ -50,8 +50,6 @@ cmake --build build
 # cuno
 cuno build
 ```
-
-Boom. That's the whole build.
 
 ## How to read this page
 

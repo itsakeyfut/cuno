@@ -1,22 +1,10 @@
 # コンパイラごとのガイド
 
-cuno は Windows で、MSVC（cl）、Clang（clang と clang-cl）、GCC（MinGW-w64）を使えます。どれを使っても、書く `Cuno.toml` は同じです。
-
-このページでは、コンパイラごとに、cuno が見つけられるように入れる方法、cuno に場所を教える方法、ほかのコンパイラと違うところをまとめます。
+このページでは、cuno が Windows で使える MSVC（cl）、Clang（clang と clang-cl）、GCC（MinGW-w64）について、cuno が見つけられるように入れる方法、cuno に場所を教える方法、ほかのコンパイラと違うところをまとめます。どれを使っても、`Cuno.toml` の書き方は同じです。
 
 ## コンパイラごとにフラグを書き分けなくていい
 
-CMake で、警告の設定をこんなふうにコンパイラごとに書き分けていませんか。
-
-```cmake
-if(MSVC)
-  target_compile_options(app PRIVATE /W4 /WX)
-else()
-  target_compile_options(app PRIVATE -Wall -Wextra -Werror)
-endif()
-```
-
-cuno では、こう書くだけです。
+警告などの設定は、コンパイラを問わない形で `Cuno.toml` に書きます。
 
 ```toml
 # Cuno.toml
@@ -27,22 +15,22 @@ warnings-as-errors = true
 
 MSVC と clang-cl には `/W4 /WX` を、clang と GCC には `-Wall -Wextra -Werror` を、cuno がそれぞれ渡します。最適化、デバッグ情報、C++ の規格も同じで、1 つの設定が、選んだコンパイラの形のフラグになります（[ビルドの仕様](../specs/build.md#コンパイル)）。
 
-### コンパイラを切り替えたいときは？
+### コンパイラを切り替える
 
-CMake なら、ビルドディレクトリを分けて生成し直すところです。
+CMake では、ビルドディレクトリを分けて生成し直します。
 
 ```sh
 cmake -S . -B build-clang -T ClangCL
 cmake --build build-clang
 ```
 
-cuno では、オプションを 1 つ付けるだけです。
+cuno では、`--compiler` で選びます。
 
 ```sh
 cuno build --compiler clang-cl
 ```
 
-これからずっとそのコンパイラを使うなら、`Cuno.toml` の `[toolchain] compiler` に書きます（次の節）。コンパイラを変えるとコマンドラインが変わるので、cuno はそのぶんをビルドし直します。前のコンパイラのオブジェクトが混ざる心配はありません（[ビルドの仕様](../specs/build.md#変更の判定)）。
+これからずっとそのコンパイラを使うなら、`Cuno.toml` の `[toolchain] compiler` に書きます（次の節）。コンパイラを変えるとコマンドラインが変わるので、cuno はそのぶんをビルドし直し、前のコンパイラで作ったオブジェクトは使いません（[ビルドの仕様](../specs/build.md#変更の判定)）。
 
 ## どのコンパイラが使われるか
 
@@ -79,7 +67,7 @@ compiler = "clang-cl"   # msvc / clang / clang-cl / gcc
 
 ### 場所（`[toolchain.paths]`）
 
-cuno はコンパイラを決まった場所から探すので、ふつうは何も書かなくて構いません。では、別の場所に入れたものを使いたいときは？ マシンごとの設定ファイル（プロジェクトの `.cuno/config.toml` か、ユーザー単位の `config.toml`）に場所を書きます（[設定ファイルの仕様](../specs/manifest.md#toolchainpaths)）。`Cuno.toml` には書きません。
+cuno はコンパイラを決まった場所から探すので、ふつうは何も書かなくて構いません。別の場所に入れたものを使うときは、マシンごとの設定ファイル（プロジェクトの `.cuno/config.toml` か、ユーザー単位の `config.toml`）に場所を書きます（[設定ファイルの仕様](../specs/manifest.md#toolchainpaths)）。`Cuno.toml` には書きません。
 
 - 理由: 場所はマシンごとに違うためです。
 
@@ -151,7 +139,7 @@ Windows で何も選ばなければ使われるコンパイラです。
 - cuno は Visual Studio を vswhere で見つけ、環境（`INCLUDE`、`LIB`、`PATH` など）を自分で組み立てます。Developer Command Prompt を開く必要はなく、`vcvars64.bat` も実行しません（[ツールチェーンの仕様](../specs/toolchain.md#windows-での環境解決)）。
 - 確かめる: `cuno doctor --compiler msvc`。
 
-cl を使うために、まず環境を整える。そんな手順はもう要りません。
+vcvars64.bat で環境を整える手順は要らず、ふつうのターミナルから `cuno build` を実行します。
 
 ```bat
 :: これまで: Developer Command Prompt か vcvars64.bat で環境を整えてから
@@ -177,7 +165,7 @@ cuno build
 
 ## Clang（clang / clang-cl）
 
-Windows の Clang は MSVC と同じ ABI（ビルド対象 `x86_64-pc-windows-msvc`）でビルドするので、MSVC でビルドしたライブラリと混ぜてリンクできます。2 つの名前で使えるので、慣れているフラグの書き方の方を選んでください。
+Windows の Clang は MSVC と同じ ABI（ターゲット `x86_64-pc-windows-msvc`）でビルドするので、MSVC でビルドしたライブラリと混ぜてリンクできます。2 つの名前で使えるので、慣れているフラグの書き方の方を選んでください。
 
 | | フラグの書き方 | `[build.<compiler>]` のキー |
 |---|---|---|
@@ -191,12 +179,12 @@ Windows の Clang は MSVC と同じ ABI（ビルド対象 `x86_64-pc-windows-ms
 - **Visual Studio（または Build Tools）も要ります。** 上の MSVC と同じものを入れてください。
   - 理由: Windows の Clang は MSVC のヘッダ、ライブラリ、Windows SDK を使うためです。
 - 確かめる: `cuno doctor --compiler clang`、または `--compiler clang-cl`。Clang が使えれば、C++ のプロジェクトとプロジェクトの外では `Accepted by the MSVC standard library` の行が出ます。
-- 既定のビルド対象が MSVC 向け（`*-windows-msvc`）でない Clang（MinGW 向けの Clang など）は使いません。
+- 既定のターゲットが MSVC 向け（`*-windows-msvc`）でない Clang（MinGW 向けの Clang など）は使いません。
   - 理由: MSVC と混ぜてリンクできないためです。
 
 ### ほかのコンパイラと違うところ
 
-- **使える Clang は、Visual Studio の版で決まります。** MSVC の標準ライブラリは、自分が要求する版より古い Clang をエラー（STL1000）にし、その下限は Visual Studio の更新とともに上がります（例: MSVC 14.52 は Clang 22 を要求します）。cuno はビルドの前に標準ライブラリ自身に確かめ、受け付けられなければ止めます（[ツールチェーンの仕様](../specs/toolchain.md#コンパイラの最低バージョン)）。
+- **使える Clang は、Visual Studio のバージョンで決まります。** MSVC の標準ライブラリは、自分が要求するバージョンより古い Clang をエラー（STL1000）にし、その下限は Visual Studio の更新とともに上がります（例: MSVC 14.52 は Clang 22 を要求します）。cuno はビルドの前に標準ライブラリ自身に確かめ、受け付けられなければ止めます（[ツールチェーンの仕様](../specs/toolchain.md#コンパイラの最低バージョン)）。
 
   ```text
   error: clang 20.1.8 is not accepted by the MSVC standard library in use (STL1000)
@@ -214,7 +202,7 @@ Windows の Clang は MSVC と同じ ABI（ビルド対象 `x86_64-pc-windows-ms
 
 ## GCC（MinGW-w64）
 
-MSYS2 の UCRT64 の GCC を使います（ビルド対象 `x86_64-w64-mingw32`）。MSVC のツールセットを使わないので、**Visual Studio がなくても使えます**。
+MSYS2 の UCRT64 の GCC を使います（ターゲット `x86_64-w64-mingw32`）。MSVC のツールセットを使わないので、**Visual Studio がなくても使えます**。
 
 ### 入れ方
 

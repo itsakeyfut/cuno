@@ -16,7 +16,7 @@ It runs on Windows x64, Linux x64 and macOS arm64, with MSVC, Clang and GCC. The
 
 ## Where the name comes from
 
-**C** plus **Uno** ("one" in Spanish and Italian). The name reflects the goal: everything C/C++ development needs, in one place, making cuno **the one C/C++ development tool**.
+**C** plus **Uno** ("one" in Spanish and Italian). The name reflects the goal of a tool that provides everything C/C++ development needs in one place.
 
 ## Why build it
 
@@ -33,7 +33,7 @@ Starting a C/C++ project today means choosing each of these separately, configur
 
 In the [2024 ISO C++ developer survey](https://isocpp.org/files/papers/CppDevSurvey-2024-summary.pdf), 45.43% of respondents named managing dependencies as a major pain point, 42.86% named build times, and 30.38% named managing CMake projects. In the free-text answers of the [2025 survey](https://isocpp.org/files/papers/CppDevSurvey-2025-summary.pdf), the most common wish was a standard package manager and build system like Rust's Cargo.
 
-A Rust developer goes from `cargo new` to `cargo build`, `cargo test`, `cargo fmt` and `cargo clippy` along one clear path. C/C++ has no such path, and we believe that causes these pains:
+A Rust developer goes from `cargo new` to `cargo build`, `cargo test`, `cargo fmt` and `cargo clippy` with one tool. C/C++ has nothing equivalent, and we believe that causes these pains:
 
 1. Configuration is hard to read and scattered across many files
 2. Getting started casually is hard without an IDE
@@ -41,7 +41,7 @@ A Rust developer goes from `cargo new` to `cargo build`, `cargo test`, `cargo fm
 4. You have to memorize per-compiler flags such as `-Werror` and `/WX`
 5. Every new library means looking up hashes and writing configuration
 
-cuno solves these as **the experience of a single tool**.
+cuno brings these roles together in one command and one configuration file to reduce the pains above.
 
 ## Vision
 
@@ -51,15 +51,13 @@ cuno solves these as **the experience of a single tool**.
 
 ### Long-term picture
 
-At first, cuno runs existing tools such as clang-format and clang-tidy from inside cuno. Over time it replaces them, one by one, with versions rebuilt for cuno. Gathering scattered tools into one is how cuno frees C/C++ developers from this pain.
+At first, cuno runs existing tools such as clang-format and clang-tidy from inside cuno. Over time it replaces them, one by one, with versions rebuilt for cuno, so that no external tool has to be installed separately.
 
 ### Users three years from now
 
 1. **Individual developers** use cuno and enjoy the experience
 2. They start using cuno **at work** too
 3. Bugs found in real work are filed as **issues**, and fixes arrive as **pull requests**
-
-The path runs from "this feels great to use" to adoption at work, and from there to contribution.
 
 The target is professional C/C++ development, starting with games. cuno is meant to be adoptable even where Windows and Visual Studio are at the center.
 
@@ -81,8 +79,6 @@ Cargo is the yardstick for features and feel. From the command set to the idea o
 
 Today, commands such as `cuno new`, `cuno build`, `cuno run`, `cuno test` and `cuno add` share cargo's names and roles ([Commands specification](specs/commands.md)).
 
-In short, C/C++ developers who have built things with Rust will find cuno easy to use.
-
 ### 2. Keep configuration in one place
 
 Configuration should be written in TOML, which is easy to read and write, not in a dedicated language like CMake's.
@@ -91,9 +87,9 @@ Today, a project's settings go in `Cuno.toml`. Formatting and static analysis ar
 
 ### 3. Work without configuration by default, and allow changes when needed
 
-Cuno does not impose a directory layout or coding rules. It helps new and existing projects in different ways.
+cuno does not impose a directory layout or coding rules. Whether the defaults can be departed from is the team's choice. cuno helps new and existing projects in different ways.
 
-- **Strong defaults for new projects.** With nothing written, a tidy layout, a formatting style, static analysis and tests are in place from the start, so the project is easy to develop as is. A team that wants no way out of the defaults can choose that in `Cuno.toml` (making static analysis findings errors, for example). Enforcement is the team's choice, not something cuno imposes.
+- **Strong defaults for new projects.** With nothing written, a tidy layout, a formatting style, static analysis and tests are in place from the start, so the project is easy to develop as is. A team that wants no way out of the defaults writes that in `Cuno.toml` (making static analysis findings errors, for example).
 - **Existing projects keep their layout.** Writing a `Cuno.toml` is all it takes to move to cuno, without moving directories or sources. cuno does not coexist with CMake, but it does not make you rebuild your layout when you move from CMake either.
 
 Today, a project made by `cuno new` builds, runs and tests without a single extra line of configuration. `Cuno.toml` can match a layout with a separate `include/`, one with headers alongside sources in `src/`, and one split Unreal Engine style into `Public/` / `Private/` ([Project layout specification](specs/project-layout.md)).
@@ -158,7 +154,7 @@ The order in which settings are read, and which layer wins, is gathered on one p
 ## What cuno does not do
 
 - **No coexistence with existing CMake projects.** cuno replaces CMake.
-- **No enforced directory layout or coding rules.** There are defaults, but cuno does not make you follow them. A team that wants them followed can choose that (principle 3).
+- **Directory layout and coding rules stay defaults.** Whether to enforce them is the team's choice, made in `Cuno.toml` (principle 3).
 - **Not a do-anything general build system.** cuno focuses on C/C++ development. Lua build scripts offer an escape hatch for complex work, but the aim is that most projects never need it. The escape hatch, too, is never silently wrong, as principle 9 says.
 
 ## How cuno differs from existing tools
@@ -185,4 +181,4 @@ The order and the completion criteria are in the [roadmap](roadmap.md).
 
 ## License
 
-cuno is dual-licensed under MIT and Apache-2.0. This was chosen so that cuno, including the test headers that are compiled together with users' code, is safe to use even in commercial game development.
+cuno is dual-licensed under MIT and Apache-2.0. This was chosen so that cuno, including the test headers that are compiled together with users' code, can be used in commercial game development.

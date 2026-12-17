@@ -1,22 +1,10 @@
 # Compiler guide
 
-On Windows, cuno drives MSVC (cl), Clang (clang and clang-cl) and GCC (MinGW-w64). Pick any of them: your `Cuno.toml` stays exactly the same.
+This page covers MSVC (cl), Clang (clang and clang-cl) and GCC (MinGW-w64), the compilers cuno can use on Windows: for each one, how to install it so cuno finds it, how to tell cuno where it is, and how it differs from the others. Whichever you use, `Cuno.toml` is written the same way.
 
-For each compiler, this page covers how to install it so cuno finds it, how to point cuno at it, and what makes it different from the others.
+## No need to write flags per compiler
 
-## No more flags per compiler
-
-Ever written something like this in CMake, just to get the same warnings out of every compiler?
-
-```cmake
-if(MSVC)
-  target_compile_options(app PRIVATE /W4 /WX)
-else()
-  target_compile_options(app PRIVATE -Wall -Wextra -Werror)
-endif()
-```
-
-Here's the cuno version:
+Settings such as warnings are written in `Cuno.toml` in a form that does not depend on the compiler.
 
 ```toml
 # Cuno.toml
@@ -25,28 +13,28 @@ warnings = "all"
 warnings-as-errors = true
 ```
 
-That's it. MSVC and clang-cl get `/W4 /WX`, clang and GCC get `-Wall -Wextra -Werror`. Optimisation, debug info and the C++ standard work the same way: you write one setting, and cuno speaks each compiler's dialect for you ([Build specification](../specs/build.md#compiling)).
+cuno passes `/W4 /WX` to MSVC and clang-cl, and `-Wall -Wextra -Werror` to clang and GCC. Optimisation, debug info and the C++ standard work the same way: one setting becomes flags in the form the selected compiler takes ([Build specification](../specs/build.md#compiling)).
 
-### Want to switch compilers?
+### Switching compilers
 
-In CMake, that means a fresh build directory and another configure run:
+In CMake, you generate a separate build directory again.
 
 ```sh
 cmake -S . -B build-clang -T ClangCL
 cmake --build build-clang
 ```
 
-In cuno, it's one flag:
+In cuno, you choose it with `--compiler`.
 
 ```sh
 cuno build --compiler clang-cl
 ```
 
-Want to stick with it? Put it in `[toolchain] compiler` in `Cuno.toml` (next section). Switching compilers changes the command lines, so cuno rebuilds what they touch. No stale objects from the previous compiler sneaking into your build ([Build specification](../specs/build.md#deciding-what-changed)).
+To keep using that compiler from now on, put it in `[toolchain] compiler` in `Cuno.toml` (next section). Switching compilers changes the command lines, so cuno rebuilds what they affect and does not use objects made by the previous compiler ([Build specification](../specs/build.md#deciding-what-changed)).
 
 ## Which compiler is used
 
-Out of the box, cuno uses MSVC on Windows. To pick something else, use any of the following; earlier entries win ([Toolchain specification](../specs/toolchain.md#selection)).
+When nothing is specified, cuno uses MSVC on Windows. To change it, use any of the following; earlier entries win ([Toolchain specification](../specs/toolchain.md#selection)).
 
 1. The command's `--compiler`
 2. The environment variable `CUNO_COMPILER`
@@ -79,7 +67,7 @@ compiler = "clang-cl"   # msvc / clang / clang-cl / gcc
 
 ### Location (`[toolchain.paths]`)
 
-cuno looks for compilers in the usual places, so most of the time you write nothing at all. Installed one somewhere else? Write its location in a per-machine settings file (the project's `.cuno/config.toml` or the user-level `config.toml`) ([Configuration files specification](../specs/manifest.md#toolchainpaths)). Do not write it in `Cuno.toml`.
+cuno looks for compilers in the usual places, so usually nothing needs to be written. To use one installed somewhere else, write its location in a per-machine settings file (the project's `.cuno/config.toml` or the user-level `config.toml`) ([Configuration files specification](../specs/manifest.md#toolchainpaths)). Do not write it in `Cuno.toml`.
 
 - Reason: locations differ from machine to machine.
 
@@ -151,14 +139,14 @@ The compiler used on Windows when nothing is selected.
 - cuno finds Visual Studio with vswhere and assembles the environment (`INCLUDE`, `LIB`, `PATH` and so on) itself. There is no need to open a Developer Command Prompt, and `vcvars64.bat` is not run ([Toolchain specification](../specs/toolchain.md#environment-resolution-on-windows)).
 - To check: `cuno doctor --compiler msvc`.
 
-Setting up the environment before you can even call cl? Not anymore.
+There is no step to set up the environment with vcvars64.bat; run `cuno build` from an ordinary terminal.
 
 ```bat
 :: Before: set up the environment (Developer Command Prompt or vcvars64.bat) first
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
 cl /EHsc /W4 src\main.cpp
 
-:: cuno: straight from any terminal
+:: cuno: straight from an ordinary terminal
 cuno build
 ```
 

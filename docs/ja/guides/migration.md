@@ -1,6 +1,6 @@
 # ほかのツールからの移行
 
-CMake、Visual Studio、ctest、clang-format などから cuno に移るとき、「前はこうしていたけど、cuno ではどうするの？」に答えるページです。ツールごとに表にまとめました。移行は複数のツールから一度に行うことが多いので、関係する節を続けて読めるよう 1 ページにしています。
+このページでは、CMake、Visual Studio、ctest、clang-format などでしていたことを、cuno でどうするかをツールごとに表にまとめます。移行は複数のツールから一度に行うことが多いので、関係する節を続けて読めるよう 1 ページにしています。
 
 ## まず、並べてみる
 
@@ -40,7 +40,7 @@ warnings-as-errors = true
 
 ソースの一覧はありません。`src/` 以下のソースはすべてコンパイルされます。コンパイラごとの `if` もありません。`warnings` と `warnings-as-errors` を、cuno が選んだコンパイラのフラグにします（[コンパイラごとのガイド](compilers.md)）。
 
-ビルドも、生成とビルドの 2 段階から、コマンド 1 つになります。
+ビルドは、生成とビルドの 2 段階ではなく、コマンド 1 つです。
 
 ```sh
 # CMake
@@ -179,12 +179,12 @@ cuno のテストは、同梱のヘッダで書き、`cuno test` で動かしま
 
 | vcpkg / Conan で | cuno で |
 |---|---|
-| `vcpkg.json` / `conanfile.txt` に依存を書く | `Cuno.toml` の `[dependencies]`（レシピの名前と版、または Git・URL・パス） |
+| `vcpkg.json` / `conanfile.txt` に依存を書く | `Cuno.toml` の `[dependencies]`（レシピの名前とバージョン、または Git・URL・パス） |
 | `vcpkg install sdl3` / `conan install` | `cuno add sdl3`（レシピインデックスから）、または `cuno add --git <URL>` / `cuno add --url <URL>` |
 | `vcpkg-configuration.json` のベースライン、`conan.lock` | `Cuno.lock`（`cuno update` で更新） |
 | features（vcpkg）/ options（Conan） | 依存の `features`（レシピが持つ機能を選ぶ）（[依存ライブラリの仕様](../specs/dependencies.md)） |
 | バイナリキャッシュ | レシピでビルドした依存は cuno home に置かれ、マシン内のプロジェクト間で共有される。チームや CI での共有は未対応（時期は未定） |
-| 依存のソースをリポジトリに置く | `cuno vendor`。依存のソースを `vendor/` に写し、取得せずにビルドできるようにする（[依存ライブラリの仕様](../specs/dependencies.md)） |
+| 依存のソースをリポジトリに置く | `cuno vendor`。依存のソースを `vendor/` にコピーし、取得せずにビルドできるようにする（[依存ライブラリの仕様](../specs/dependencies.md)） |
 | ビルド済みのライブラリを使う | `[build]` の `include-dirs`、`lib-dirs`、`links` |
 
 ## Cargo から
@@ -204,7 +204,7 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `cargo clean` | `cuno clean` |
 | `Cargo.toml` の `[package]`、`[[bin]]`、`[profile.release]` | `Cuno.toml` の同じ名前の表 |
 | `.cargo/config.toml` | `.cuno/config.toml` |
-| `[dependencies]` | `[dependencies]`（`git`・`url`・`path`、または cuno に同梱のレシピインデックスの名前と版） |
+| `[dependencies]` | `[dependencies]`（`git`・`url`・`path`、または cuno に同梱のレシピインデックスの名前とバージョン） |
 | `cargo add` / `cargo remove` | `cuno add <名前>`（`--git`・`--url`・`--path`） / `cuno remove` |
 | `cargo update` / `cargo tree` / `cargo fetch` | `cuno update` / `cuno tree` / `cuno fetch` |
 | `build.rs` | ファイルを作る処理は `[[build.rule]]`（[ビルドの仕様](../specs/build.md)）。Lua のビルドスクリプトは未対応（時期は未定） |

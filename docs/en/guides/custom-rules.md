@@ -1,10 +1,10 @@
 # Custom build rules
 
-Compiling shaders, generating code: steps that aren't C/C++ compiles become part of your build with a few lines in `Cuno.toml`. This page shows how.
+This page covers how to write steps that are not C/C++ compiles, such as compiling shaders or generating code, in `Cuno.toml` so they become part of the build.
 
 ## Writing a rule
 
-Want shaders compiled as part of the build? In CMake, you'd glob the files, make an `add_custom_command` for each one, and hook it all up to a target, something like this:
+To make shaders part of the build in CMake, you collect the files, make an `add_custom_command` for each one, and connect them to a target, for example like this:
 
 ```cmake
 file(GLOB SHADERS ${CMAKE_SOURCE_DIR}/shaders/*.glsl)
@@ -21,7 +21,7 @@ add_custom_target(shaders ALL DEPENDS ${SPVS})
 add_dependencies(game shaders)
 ```
 
-In cuno, you write one `[[build.rule]]`: "turn each of these files, with this command, into these outputs" ([Build specification](../specs/build.md#custom-rules)). GLSL to SPIR-V with glslc looks like this:
+In cuno, you write a `[[build.rule]]`: "turn each of these files, with this command, into these outputs" ([Build specification](../specs/build.md#custom-rules)). GLSL to SPIR-V with glslc looks like this:
 
 ```toml
 [[build.rule]]
@@ -36,7 +36,7 @@ outputs = ["shaders/{stem}.spv"]
 | `command` | The command run for each input. No shell is involved; each element of the array is one argument |
 | `outputs` | The files made for each input. Paths from the rule's generated-files directory |
 
-Then just build as usual. Add `-v` to see the commands that ran.
+Rules run as part of the usual build. Add `-v` to see the commands that ran.
 
 ```sh
 cuno build -v
@@ -70,14 +70,14 @@ Paths are relative to the project root, separated by `/`. Only `{stem}` and `{di
 
 ## Where generated files go, and how they are used
 
-Generated files go in `target/<profile>/gen/<package name>/`, and `cuno clean` removes them. Files no longer made, because a rule changed or an input was removed, are deleted before the next build. No stale leftovers sneaking into your build ([Build specification](../specs/build.md#custom-rules)).
+Generated files go in `target/<profile>/gen/<package name>/`, and `cuno clean` removes them. Files no longer made, because a rule changed or an input was removed, are deleted before the next build, so stale generated files are not left behind to get mixed in ([Build specification](../specs/build.md#custom-rules)).
 
 - A generated C/C++ source (`.c`, `.cpp`, `.cc`, `.cxx`) is compiled as a source of the package.
-- The generated-files directory is added to the include path, so a generated header is just `#include "greeting.h"`. For a library, the packages that use it can read it too.
-- Anything else (`.spv`, say) is only made.
+- The generated-files directory is added to the include path, so a generated header is read with `#include "greeting.h"`. For a library, the packages that use it can read it too.
+- Anything else (`.spv`, say) is only made in the generated-files directory and is not used by the build.
 - One rule's output can't be another rule's input. `inputs` never match a file in the output directory, and no order is set between rules.
 
-Want to embed a data file in a header? Here's a rule for that. `tools/embed.py` is a script kept in the project that writes a header holding the file's contents as an array of bytes.
+A rule that embeds a data file in a header looks like this, for example. `tools/embed.py` is a script kept in the project that writes a header holding the file's contents as an array of bytes.
 
 ```toml
 [[build.rule]]
@@ -86,7 +86,7 @@ command = ["python", "tools/embed.py", "{in}", "{out}", "{stem}"]
 outputs = ["{stem}.h"]
 ```
 
-Then include the generated header directly. No include path to add.
+The generated header can be read as it is, without adding an include path.
 
 ```cpp
 #include <iostream>
@@ -109,14 +109,14 @@ Just like compiles, rules run only when something changed. If the command, the i
 
 ## When a rule is written wrong
 
-A typo in a rule should never mean the rule silently does nothing. So cuno reports mistakes in rules as errors ([Build specification](../specs/build.md#custom-rules)).
+So that a mistyped rule never silently does nothing, cuno reports mistakes in rules as errors ([Build specification](../specs/build.md#custom-rules)).
 
 - A pattern in `inputs` that matches no file, a program that can't be found, two outputs that are the same file and the like are errors (exit code 3) before anything runs.
 - When the command succeeds but doesn't make one of the outputs you wrote, the error is `the rule for <input> did not write <output>` (exit code 1).
 
 ## Rules per OS or profile
 
-Rules can also go under `[platform.<OS>.build]` and `[profile.<name>.build]`. They're added to the rules of `[build]` ([Build specification](../specs/build.md#custom-rules)). HLSL shaders through dxc, on Windows only:
+Rules can also go under `[platform.<OS>.build]` and `[profile.<name>.build]`. They're added to the rules of `[build]` ([Build specification](../specs/build.md#custom-rules)). For example, a rule that compiles HLSL shaders with dxc on Windows only looks like this:
 
 ```toml
 [[platform.windows.build.rule]]

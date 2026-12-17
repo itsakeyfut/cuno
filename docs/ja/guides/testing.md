@@ -1,8 +1,6 @@
 # テスト
 
-C/C++ でテストを書き始めるまでに、何をしていましたか。フレームワークを取ってきて、ビルドに組み込んで、テストを登録して……。cuno なら、テストを書いて `cuno test` を実行するだけです。
-
-このページでは、cuno のテスト用ヘッダでテストを書き、`cuno test` で実行するまでを紹介します。
+このページでは、cuno のテスト用ヘッダでテストを書き、`cuno test` で実行するまでを案内します。フレームワークを取ってきてビルドに組み込み、テストを登録する手順はありません。
 
 ## まず動かしてみる
 
@@ -18,7 +16,7 @@ cuno test
 
 ## cuno のテストが減らすもの
 
-CMake で GoogleTest を使うなら、`CMakeLists.txt` にこんな記述を足していたはずです。
+CMake で GoogleTest を使うときは、`CMakeLists.txt` に次のような記述を足します。
 
 ```cmake
 include(FetchContent)
@@ -33,13 +31,13 @@ include(GoogleTest)
 gtest_discover_tests(calc_test)
 ```
 
-そのうえで、`cmake --build` でビルドしてから `ctest` で実行します。cuno では、この記述がまるごと要りません。`Cuno.toml` に何も足さずに、これだけです。
+そのうえで、`cmake --build` でビルドしてから `ctest` で実行します。cuno では、この記述は要らず、`Cuno.toml` に何も足さずに次のコマンドで実行します。
 
 ```sh
 cuno test
 ```
 
-C++ のテストで重いのは、書き方よりもこの導入の手間です（[テストの仕様](../specs/testing.md#背景調査)）。cuno では、次のことが最初から手に入ります。
+C++ のテストでは、書き方よりもこの導入に手間がかかります（[テストの仕様](../specs/testing.md#背景調査)）。cuno のテストには、次の性質があります。
 
 - **取ってくるものがない**: テスト用ヘッダは cuno に同梱されています。`cuno new` の直後から使えます（[テストの仕様](../specs/testing.md#a-の要件)）。
 - **実装と同じファイルに書ける**: テストは `#ifdef CUNO_TEST` の中に書き、通常のビルドからは取り除かれます。外から見えない `static` 関数もテストできます（[テストの仕様](../specs/testing.md#推奨する書き分けと-cuno-new-のサンプル)）。
@@ -70,7 +68,7 @@ cuno_test("add works") {
 #endif
 ```
 
-- `cuno_test("名前")` と書くだけで、テストはプログラムの開始時に登録されます。cuno はソースを読んでテストを探しません（[テストの仕様](../specs/testing.md#共通ルール)）。
+- `cuno_test("名前")` と書くと、テストはプログラムの開始時に登録されます。cuno はソースを読んでテストを探しません（[テストの仕様](../specs/testing.md#共通ルール)）。
 - `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge` は、失敗したときに両辺の値を表示します。`cuno_check(add(1, 2) == 3)` と書くこともできますが、値は表示されません（[テストの仕様](../specs/testing.md#書き方-マクロ-api)）。
 - ほかに、浮動小数点数の `cuno_check_approx`、補足の `cuno_info`、スキップの `cuno_skip` があります（同じ節の表）。例外を確かめるものはありません。例外を確かめたいなら、GoogleTest・Catch2・doctest を使えます（下の「設定」）。
 
@@ -164,7 +162,7 @@ test null input is refused ... ok (exit code 3)
 
 ## サニタイザで動かす
 
-範囲外のアクセスや未定義動作を、テストの実行中に見つけられます。サニタイザ用のプロファイルを `Cuno.toml` に書いておき、`--profile` で選ぶだけです。
+範囲外のアクセスや未定義動作を、テストの実行中に見つけられます。サニタイザ用のプロファイルを `Cuno.toml` に書いておき、`--profile` で選びます。
 
 ```toml
 [profile.asan]
@@ -177,12 +175,12 @@ cuno test --profile asan
 ```
 
 - サニタイザを付けたビルドは、そのプロファイルの出力先に置かれます。ふだんのビルドと混ざらず、切り替えても全部をビルドし直しません。
-- `"address"`（AddressSanitizer）はどのコンパイラでも使えます。ただし Windows の MinGW GCC は除きます。`"undefined"`（UndefinedBehaviorSanitizer）は、MSVC と MinGW GCC 以外で使えます。使えない組み合わせはエラーで教えます（[ビルドの仕様](../specs/build.md#サニタイザ)）。
+- `"address"`（AddressSanitizer）はどのコンパイラでも使えます。ただし Windows の MinGW GCC は除きます。`"undefined"`（UndefinedBehaviorSanitizer）は、MSVC と MinGW GCC 以外で使えます。使えない組み合わせはエラーになります（[ビルドの仕様](../specs/build.md#サニタイザ)）。
 - Windows では、サニタイザの DLL を cuno が `PATH` に置くので、設定は要りません。
 
 ## 実行する
 
-一部のテストだけを動かしたいときは、名前の一部を渡すだけです。
+一部のテストだけを動かすには、名前の一部を渡します。
 
 ```sh
 cuno test              # すべてのテスト
@@ -209,7 +207,7 @@ src/parser.cpp:42: eq(result, 0) failed
 test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 ```
 
-失敗したテストは、場所と両辺の値がひと目でわかります。
+失敗したテストには、場所と両辺の値が表示されます。
 
 - テストは並列に動き、終わった順に表示されます。並列数は `-j` で決めます（既定は CPU のコア数）（[テストの仕様](../specs/testing.md#実行)）。
 - テストを実行するときの作業ディレクトリは、プロジェクトのルートです（`cuno run` と同じ）。
@@ -223,7 +221,7 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
 ## 設定
 
-設定は要りますか。いいえ、何も書かなくてかまいません。`Cuno.toml` の `[test] framework` で使うテストフレームワークを選べますが、書かなければ、このページで書いたテストの `"cuno"` になります（[設定ファイルの仕様](../specs/manifest.md#test)）。
+設定は何も書かなくてかまいません。`Cuno.toml` の `[test] framework` で使うテストフレームワークを選べ、書かなければ、このページで書いたテストの `"cuno"` になります（[設定ファイルの仕様](../specs/manifest.md#test)）。
 
 ```toml
 [test]
