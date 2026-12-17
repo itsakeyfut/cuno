@@ -470,7 +470,7 @@ Values of `isolation`:
 | Value | Meaning |
 |---|---|
 | `process` | Runs each test in its own process. State does not leak between tests, and only a test that crashes fails. Default |
-| `batch` | Runs several tests one after another in one process. Faster because fewer processes are started, but state changed by one test remains for the next. A batch that fails is run again one test per process to find which tests failed ([Testing specification](testing.md#execution-model-running-tests-together)) |
+| `batch` | Runs several tests one after another in one process. Faster because fewer processes are started, but state changed by one test remains for the next. A batch that fails is run again one test per process to find which tests failed ([Testing specification](testing.md#execution-model-running-tests-together)). Not used in a profile with `coverage = true`, where tests run one per process ([Coverage](testing.md#coverage)) |
 
 ### `[profile.<name>]`
 
