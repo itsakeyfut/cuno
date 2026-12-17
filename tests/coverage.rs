@@ -179,6 +179,8 @@ support::per_compiler! {
             return;
         }
         let p = project("used", "\n[test]\nisolation = \"batch\"\n")
+            // A file that registers no test is an error, which would end
+            // the run with 1 whatever the failing test does.
             .file("tests/b.c", "#include <cuno/test.h>\ncuno_test(\"none\") {}\n")
             .file(
                 "tests/a.c",
@@ -210,13 +212,17 @@ support::per_compiler! {
     ]
 }
 
-/// On Linux, a test that forks a child which exits normally counts the
-/// lines it ran before the fork once: cuno's test runtime resets the
-/// child's counters, on clang and on GCC under `-std=c17`, where GCC does
-/// not reset them itself (`testing.md`, "Coverage").
+/// On Linux, a test that forks a child counts the lines it ran before the
+/// fork once: cuno's test runtime resets the child's counters, on clang
+/// and on GCC under `-std=c17`, where GCC does not reset them itself
+/// (`testing.md`, "Coverage"). A child that ends with `_exit` writes
+/// nothing, so the parent's counts must survive the fork.
 ///
-/// Mutation: drop the `pthread_atfork` call from `test_main.c`; `used`
-/// reads 2, so this test fails.
+/// Mutations:
+/// - drop the `pthread_atfork` call from `test_main.c` (`used` reads 3);
+/// - reset the parent's counters instead of the child's (`used` reads 1).
+///
+/// Each makes this test fail.
 #[cfg(target_os = "linux")]
 #[test]
 fn coverage_counts_a_forking_test_once() {
@@ -240,14 +246,23 @@ fn coverage_counts_a_forking_test_once() {
              int status = 0;\n\
              waitpid(pid, &status, 0);\n\
              cuno_check(WIFEXITED(status));\n\
+             }\n\
+             cuno_test(\"forks and _exits\") {\n\
+             cuno_check(used(1) == 2);\n\
+             pid_t pid = fork();\n\
+             if (pid == 0) { unused(0); _exit(0); }\n\
+             int status = 0;\n\
+             waitpid(pid, &status, 0);\n\
+             cuno_check(WIFEXITED(status));\n\
              }\n",
             );
         let run = p.cuno(&["test", "--profile", "cov", "--compiler", name]);
         assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
         let lcov = std::fs::read_to_string(p.path().join("target/cov/coverage/lcov.info")).unwrap();
-        // `used` ran in the parent once; `unused(0)` reached `return 3;`
-        // in the child once.
-        assert_eq!(hits(&lcov, 2), Some(1), "{name}:\n{lcov}");
+        // `used` ran once in each test's parent. `unused(0)` reached
+        // `return 3;` in both children, and only the one that called
+        // `exit` wrote its counts: `_exit` writes nothing.
+        assert_eq!(hits(&lcov, 2), Some(2), "{name}:\n{lcov}");
         assert_eq!(hits(&lcov, 5), Some(1), "{name}:\n{lcov}");
     }
 }
