@@ -410,3 +410,62 @@ fn only_cuno_core_lists_what_a_child_is_not_given() {
         assert!(listed.contains(&format!("\"{name}\"")), "{name}");
     }
 }
+
+/// cuno-build does not decide anything by naming a compiler kind
+/// (`architecture.md`, "Dependencies between crates"): it asks
+/// cuno-toolchain, where each decision is one match over every
+/// kind. Each file is read up to its `#[cfg(test)]` test module, because
+/// tests build fixtures for each kind. A variant is caught when written as
+/// a path (`CompilerKind::Msvc`) or imported (`use ...::CompilerKind::{..}`).
+/// Asking cuno-toolchain for a property such as `syntax()` is allowed: the
+/// match that answers it is in cuno-toolchain. Text in a string literal is
+/// reported too, which fails loudly rather than letting a comparison pass.
+///
+/// Mutations:
+/// - put `p.kind == CompilerKind::Msvc` back into
+///   `crates/cuno-build/src/graph.rs`;
+/// - import `CompilerKind::{Msvc}` at the top of it;
+/// - put a `#[cfg(test)]` statement above that comparison.
+///
+/// Each makes this test fail.
+#[test]
+fn cuno_build_compares_no_compiler_kinds() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/cuno-build/src");
+    let mut found = Vec::new();
+    let mut files = vec![dir];
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            files.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        for (n, line) in lines.iter().enumerate() {
+            // The test module, not any item under `#[cfg(test)]`.
+            let next = lines.get(n + 1).map_or("", |l| l.trim_start());
+            if line.trim_start().starts_with("#[cfg(test)]")
+                && (next.starts_with("mod ") || next.starts_with("pub(crate) mod "))
+            {
+                break;
+            }
+            let code = line.split("//").next().unwrap_or_default();
+            // A variant or an import of variants, not a method such as
+            // `CompilerKind::found_by_running`.
+            let variant = code.match_indices("CompilerKind::").any(|(i, m)| {
+                code[i + m.len()..]
+                    .starts_with(|c: char| c.is_ascii_uppercase() || c == '{' || c == '*')
+            });
+            if variant {
+                found.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "cuno-build compares compiler kinds; ask cuno-toolchain instead:\n{}",
+        found.join("\n")
+    );
+}

@@ -297,20 +297,18 @@ endif()\n";
     Ok(path)
 }
 
-/// Where clang-cl's AddressSanitizer libraries are, which a recipe's link
-/// names (CMake links clang-cl's objects with lld-link); none elsewhere.
+/// Where the AddressSanitizer libraries are that a recipe's link names,
+/// when the profile asks for it; none otherwise.
 fn sanitizer_dir(
     kind: cuno_toolchain::select::CompilerKind,
     executable: &Path,
     target: Target,
     sanitize: Sanitizers,
 ) -> Option<PathBuf> {
-    match (kind, target.os()) {
-        (cuno_toolchain::select::CompilerKind::ClangCl, TargetOs::Windows) if sanitize.address => {
-            cuno_toolchain::flags::asan_runtime_dir(kind, executable)
-        }
-        _ => None,
+    if !sanitize.address {
+        return None;
     }
+    cuno_toolchain::flags::asan_dir_for_cmake_link(target, kind, executable)
 }
 
 /// Plans `dependency`, a library from a recipe, as CMake's configure and its

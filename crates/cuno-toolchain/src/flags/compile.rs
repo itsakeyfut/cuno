@@ -305,6 +305,21 @@ pub fn compile_args(
     args
 }
 
+/// Whether each source of a build gets its own `CUNO_TEST_UNIT`: a test
+/// build (`test`) of C compiled by MSVC, as `test_unit` gives it. The
+/// build also asks this, because a precompiled header made with one value
+/// cannot serve sources compiled with another.
+pub fn test_unit_per_source(kind: CompilerKind, lang: Lang, test: bool) -> bool {
+    test && lang == Lang::C
+        && match kind {
+            CompilerKind::Msvc => true,
+            CompilerKind::ClangCl
+            | CompilerKind::Clang
+            | CompilerKind::Gcc
+            | CompilerKind::AppleClang => false,
+        }
+}
+
 /// The value of `CUNO_TEST_UNIT` for `source`, given only where the macro
 /// test API needs it: a test build of C compiled by MSVC, whose
 /// registrations each need a program-wide name that differs between files
@@ -317,7 +332,7 @@ pub fn compile_args(
 /// whose hashes happened to collide would fail to link (`LNK2005`)
 /// rather than silently lose a test.
 fn test_unit(input: &CompileInput<'_>, source: &Path) -> Option<String> {
-    if !(input.test && input.kind == CompilerKind::Msvc && input.lang == Lang::C) {
+    if !test_unit_per_source(input.kind, input.lang, input.test) {
         return None;
     }
     // FNV-1a, 64 bits.
@@ -568,6 +583,52 @@ pub fn asan_runtime_dir(kind: CompilerKind, executable: &Path) -> Option<PathBuf
     }
 }
 
+/// Whether `kind`'s UndefinedBehaviorSanitizer for C++ on `target` is
+/// built for the static C runtime alone, so C++ checked by it cannot link
+/// to the C runtime's DLL (`docs/en/specs/build.md`, "Sanitizers"): LLVM's
+/// on Windows.
+pub fn ubsan_cxx_needs_static_runtime(target: Target, kind: CompilerKind) -> bool {
+    match (target.os(), kind) {
+        (TargetOs::Windows, CompilerKind::Clang | CompilerKind::ClangCl) => true,
+        (TargetOs::Windows, CompilerKind::Msvc | CompilerKind::Gcc | CompilerKind::AppleClang)
+        | (TargetOs::Linux | TargetOs::Macos, _) => false,
+    }
+}
+
+/// The AddressSanitizer directory that a link through `kind`'s driver for
+/// `target` has to name, for cuno's own links (`docs/en/specs/build.md`,
+/// "Sanitizers"). Only Windows clang: it links the libraries for the C
+/// runtime's DLL by name. cl and clang-cl find their own.
+pub fn asan_dir_for_driver_link(
+    target: Target,
+    kind: CompilerKind,
+    executable: &Path,
+) -> Option<PathBuf> {
+    match (target.os(), kind) {
+        (TargetOs::Windows, CompilerKind::Clang) => asan_runtime_dir(kind, executable),
+        (TargetOs::Windows, CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc)
+        | (TargetOs::Windows, CompilerKind::AppleClang)
+        | (TargetOs::Linux | TargetOs::Macos, _) => None,
+    }
+}
+
+/// The AddressSanitizer directory that a recipe's link for `target` has to
+/// name when CMake builds it with `kind` (`docs/en/specs/build.md`,
+/// "Sanitizers"). Only Windows clang-cl: CMake links its objects with
+/// lld-link, which does not know where clang keeps the libraries.
+pub fn asan_dir_for_cmake_link(
+    target: Target,
+    kind: CompilerKind,
+    executable: &Path,
+) -> Option<PathBuf> {
+    match (target.os(), kind) {
+        (TargetOs::Windows, CompilerKind::ClangCl) => asan_runtime_dir(kind, executable),
+        (TargetOs::Windows, CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::Gcc)
+        | (TargetOs::Windows, CompilerKind::AppleClang)
+        | (TargetOs::Linux | TargetOs::Macos, _) => None,
+    }
+}
+
 #[derive(Default)]
 struct Flags(Vec<OsString>);
 
@@ -738,6 +799,72 @@ mod tests {
             asan_runtime_dir(CompilerKind::Gcc, &bin.join("gcc.exe")),
             None
         );
+    }
+
+    /// Each sanitizer decision names the compilers that need it, on
+    /// Windows alone: the AddressSanitizer directory for cuno's own link
+    /// is Windows clang's, the one for a CMake link is clang-cl's, and
+    /// UndefinedBehaviorSanitizer for C++ needs the static runtime under
+    /// both Clangs (`docs/en/specs/build.md`, "Sanitizers").
+    ///
+    /// Mutations:
+    /// - return no directory for clang's driver link;
+    /// - return no directory for clang-cl's CMake link;
+    /// - let the Clangs' UndefinedBehaviorSanitizer take the DLL runtime;
+    /// - return a directory, or `true`, on Linux or macOS.
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn sanitizer_decisions_name_the_compilers_that_need_them() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        let dir = root.path().join("lib/clang/22/lib/windows");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(dir.join("clang_rt.asan_dynamic-x86_64.dll"), "").unwrap();
+        let exe = bin.join("clang.exe");
+        let windows = Target::native(crate::HostOs::Windows).unwrap();
+        let elsewhere = [
+            Target::native(crate::HostOs::Linux).unwrap(),
+            Target::native(crate::HostOs::Macos).unwrap(),
+        ];
+        let some = Some(dir.clone());
+        for (kind, driver, cmake, ubsan) in [
+            (CompilerKind::Clang, some.clone(), None, true),
+            (CompilerKind::ClangCl, None, some.clone(), true),
+            (CompilerKind::Msvc, None, None, false),
+            (CompilerKind::Gcc, None, None, false),
+            (CompilerKind::AppleClang, None, None, false),
+        ] {
+            assert_eq!(
+                asan_dir_for_driver_link(windows, kind, &exe),
+                driver,
+                "{kind:?}"
+            );
+            assert_eq!(
+                asan_dir_for_cmake_link(windows, kind, &exe),
+                cmake,
+                "{kind:?}"
+            );
+            assert_eq!(
+                ubsan_cxx_needs_static_runtime(windows, kind),
+                ubsan,
+                "{kind:?}"
+            );
+            for target in elsewhere {
+                assert_eq!(
+                    asan_dir_for_driver_link(target, kind, &exe),
+                    None,
+                    "{kind:?}"
+                );
+                assert_eq!(
+                    asan_dir_for_cmake_link(target, kind, &exe),
+                    None,
+                    "{kind:?}"
+                );
+                assert!(!ubsan_cxx_needs_static_runtime(target, kind), "{kind:?}");
+            }
+        }
     }
 
     #[test]
