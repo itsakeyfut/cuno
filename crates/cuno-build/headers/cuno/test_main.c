@@ -581,11 +581,31 @@ static int cuno_test_open(void) {
     return 1;
 }
 
+#if defined(CUNO_COVERAGE) && !defined(_WIN32)
+#include <pthread.h>
+
+/* A forked child inherits the parent's coverage counters and writes them
+   when it exits, so the parent's counts before the fork would be counted
+   twice. The child starts from zero and counts only what it runs. GCC
+   does this itself only where `fork` is a builtin, which `-std=c17` turns
+   off; clang never does (testing.md, "Coverage"). */
+#if defined(__clang__)
+void __llvm_profile_reset_counters(void);
+static void cuno_test_forked(void) { __llvm_profile_reset_counters(); }
+#else
+void __gcov_reset(void);
+static void cuno_test_forked(void) { __gcov_reset(); }
+#endif
+#endif
+
 /* `release`, when there is one, frees the copies `main` made of the
  * arguments: called once the test is found, before it runs, so that what
  * the test sees allocated is its own (testing.md, "Common rules"). */
 static int cuno_test_main(int argc, char **argv, void (*release)(int, char **)) {
     cuno_test_entry *entry;
+#if defined(CUNO_COVERAGE) && !defined(_WIN32)
+    pthread_atfork(NULL, NULL, cuno_test_forked);
+#endif
     if (!cuno_test_check_names()) {
         return 1;
     }

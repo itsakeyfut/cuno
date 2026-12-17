@@ -179,7 +179,7 @@ support::per_compiler! {
             return;
         }
         let p = project("used", "\n[test]\nisolation = \"batch\"\n")
-            .file("tests/b.c", "")
+            .file("tests/b.c", "#include <cuno/test.h>\ncuno_test(\"none\") {}\n")
             .file(
                 "tests/a.c",
                 "#include <stdlib.h>\n#include <cuno/test.h>\n#include \"calc.h\"\n\
@@ -208,6 +208,48 @@ support::per_compiler! {
         #[cfg(target_os = "macos")]
         apple_clang = AppleClang,
     ]
+}
+
+/// On Linux, a test that forks a child which exits normally counts the
+/// lines it ran before the fork once: cuno's test runtime resets the
+/// child's counters, on clang and on GCC under `-std=c17`, where GCC does
+/// not reset them itself (`testing.md`, "Coverage").
+///
+/// Mutation: drop the `pthread_atfork` call from `test_main.c`; `used`
+/// reads 2, so this test fails.
+#[cfg(target_os = "linux")]
+#[test]
+fn coverage_counts_a_forking_test_once() {
+    for &(name, compiler) in COMPILERS {
+        if require(compiler, Language::C, "x.c", "x.exe").is_none() {
+            continue;
+        }
+        let p = project("used", "")
+            .file(
+                "tests/b.c",
+                "#include <cuno/test.h>\ncuno_test(\"none\") {}\n",
+            )
+            .file(
+                "tests/a.c",
+                "#include <stdlib.h>\n#include <sys/wait.h>\n#include <unistd.h>\n\
+             #include <cuno/test.h>\n#include \"calc.h\"\n\
+             cuno_test(\"forks\") {\n\
+             cuno_check(used(1) == 2);\n\
+             pid_t pid = fork();\n\
+             if (pid == 0) { unused(0); exit(0); }\n\
+             int status = 0;\n\
+             waitpid(pid, &status, 0);\n\
+             cuno_check(WIFEXITED(status));\n\
+             }\n",
+            );
+        let run = p.cuno(&["test", "--profile", "cov", "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
+        let lcov = std::fs::read_to_string(p.path().join("target/cov/coverage/lcov.info")).unwrap();
+        // `used` ran in the parent once; `unused(0)` reached `return 3;`
+        // in the child once.
+        assert_eq!(hits(&lcov, 2), Some(1), "{name}:\n{lcov}");
+        assert_eq!(hits(&lcov, 5), Some(1), "{name}:\n{lcov}");
+    }
 }
 
 /// Tests that wrote no counts give a warning and no report, rather than

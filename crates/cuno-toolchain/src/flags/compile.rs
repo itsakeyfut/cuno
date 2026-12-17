@@ -510,11 +510,17 @@ pub fn coverage_flags(kind: CompilerKind) -> (&'static [&'static str], &'static 
         // would not be counted as unrun; `/OPT:NOREF` keeps it (testing.md,
         // "Coverage").
         CompilerKind::Msvc => (&[], &["/PROFILE", "/OPT:NOREF"]),
+        // `CUNO_COVERAGE` lets cuno's test runtime reset a forked child's
+        // counters (testing.md, "Coverage").
         CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::AppleClang => (
-            &["-fprofile-instr-generate", "-fcoverage-mapping"],
+            &[
+                "-fprofile-instr-generate",
+                "-fcoverage-mapping",
+                "-DCUNO_COVERAGE",
+            ],
             &["-fprofile-instr-generate"],
         ),
-        CompilerKind::Gcc => (&["--coverage"], &["--coverage"]),
+        CompilerKind::Gcc => (&["--coverage", "-DCUNO_COVERAGE"], &["--coverage"]),
     }
 }
 
@@ -798,6 +804,34 @@ mod tests {
         assert_eq!(
             asan_runtime_dir(CompilerKind::Gcc, &bin.join("gcc.exe")),
             None
+        );
+    }
+
+    /// A coverage build defines `CUNO_COVERAGE` for every compiler whose
+    /// test runtime resets a forked child's counters (clang, clang-cl,
+    /// Apple Clang, GCC), and not for MSVC, whose collector needs no help
+    /// (`docs/en/specs/testing.md`, "Coverage").
+    ///
+    /// Mutation: drop the define from clang's or GCC's flags, or give it to
+    /// MSVC; this test fails.
+    #[test]
+    fn coverage_defines_cuno_coverage_where_the_runtime_resets_forks() {
+        for kind in [
+            CompilerKind::Clang,
+            CompilerKind::ClangCl,
+            CompilerKind::AppleClang,
+            CompilerKind::Gcc,
+        ] {
+            assert!(
+                coverage_flags(kind).0.contains(&"-DCUNO_COVERAGE"),
+                "{kind:?}"
+            );
+        }
+        assert!(
+            !coverage_flags(CompilerKind::Msvc)
+                .0
+                .iter()
+                .any(|f| f.contains("CUNO_COVERAGE"))
         );
     }
 
