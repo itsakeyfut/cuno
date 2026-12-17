@@ -202,6 +202,18 @@ enum Command {
         #[command(flatten)]
         opts: BuildOpts,
     },
+    /// Build the package's benchmarks and run them
+    Bench {
+        /// Run only the benchmarks whose names contain this
+        #[arg(value_name = "FILTER")]
+        filter: Option<String>,
+        /// Stop a benchmark that runs longer than this many seconds; 0 for
+        /// no limit (default: [test] timeout, else 60)
+        #[arg(long, value_name = "SECONDS")]
+        timeout: Option<u64>,
+        #[command(flatten)]
+        opts: BuildOpts,
+    },
     /// Format the package's code with clang-format
     Fmt {
         /// Do not format; fail if any file is not formatted (for CI)
@@ -371,7 +383,7 @@ enum ToolchainCommand {
 }
 
 /// The options of the build commands (docs/en/specs/commands.md, "Available for
-/// build commands (`build` / `run` / `check` / `test`)").
+/// build commands (`build` / `run` / `check` / `test` / `bench`)").
 #[derive(Args)]
 struct BuildOpts {
     /// Build with the release profile
@@ -1270,6 +1282,18 @@ fn dispatch(
             },
             opts,
         ),
+        Some(Command::Bench {
+            filter,
+            timeout,
+            mut opts,
+        }) => {
+            // `release` unless a profile is named (commands.md, "`cuno
+            // bench [filter]`").
+            if opts.profile.is_none() {
+                opts.release = true;
+            }
+            (build::Goal::Bench { filter, timeout }, opts)
+        }
         Some(Command::Clean {
             release,
             profile,

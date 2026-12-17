@@ -90,7 +90,7 @@ The command modules are limited to those in the following table. `tests/architec
 
 | Module | Commands |
 |---|---|
-| `build` | `build`, `check`, `run`, `test` |
+| `build` | `build`, `check`, `run`, `test`, `bench` |
 | `clean` | `clean` |
 | `deps` | `add`, `remove`, `update`, `tree`, `fetch` |
 | `doctor` | `doctor` |

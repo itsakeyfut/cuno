@@ -90,7 +90,7 @@ help: set TMPDIR to a directory that exists and can be written
 
 | モジュール | コマンド |
 |---|---|
-| `build` | `build`、`check`、`run`、`test` |
+| `build` | `build`、`check`、`run`、`test`、`bench` |
 | `clean` | `clean` |
 | `deps` | `add`、`remove`、`update`、`tree`、`fetch` |
 | `doctor` | `doctor` |

@@ -17,7 +17,7 @@ use cuno_toolchain::msvc::SystemRegistry;
 use cuno_toolchain::{HostOs, SystemRunner, Target};
 
 /// The options of `cuno build` (`commands.md`, "Available for build commands
-/// (`build` / `run` / `check` / `test`)").
+/// (`build` / `run` / `check` / `test` / `bench`)").
 #[derive(Debug, Default)]
 pub struct BuildArgs {
     /// `--release`.
@@ -287,6 +287,14 @@ pub enum Goal {
         /// `--fail-fast`: stop at the first failed test.
         fail_fast: bool,
     },
+    /// `cuno bench`: build the benchmark executables, then run them
+    /// (`commands.md`, "`cuno bench [filter]`").
+    Bench {
+        /// The filter: run only the benchmarks whose names contain it.
+        filter: Option<String>,
+        /// `--timeout`: seconds, over each package's `[test] timeout`.
+        timeout: Option<u64>,
+    },
 }
 
 /// Carries out `goal` for the project around `cwd` and returns the exit
@@ -346,6 +354,7 @@ pub fn build(
             Some(args),
         ),
         Goal::Test { .. } => (pipeline::Goal::Test, None),
+        Goal::Bench { .. } => (pipeline::Goal::Bench, None),
     };
     // `cuno run` builds and runs one member: the one with an executable
     // when several are chosen (commands.md, "`cuno run`").
@@ -645,6 +654,58 @@ pub fn build(
         }
         return Ok(if succeeded { 0 } else { 1 });
     }
+    if let Goal::Bench { filter, timeout } = &goal {
+        // Each member's benchmarks, in its own root, in the members' order;
+        // 0 only when every one measured (commands.md, "`cuno bench
+        // [filter]`").
+        let mut succeeded = true;
+        for (package, built) in chosen.iter().zip(built) {
+            let root = package.root();
+            let layout = cuno_build::layout::Layout::new(
+                &settings.target_dir,
+                profile,
+                root,
+                host,
+                build_target,
+            );
+            // As for tests, a shared dependency's DLL is beside the
+            // program's executables, found on `PATH` on Windows.
+            let bench_env = match build_target.os() {
+                cuno_toolchain::TargetOs::Windows => {
+                    let mut path = std::ffi::OsString::from(layout.profile_dir());
+                    if let Some(rest) = env.get("PATH") {
+                        path.push(";");
+                        path.push(rest);
+                    }
+                    env.with("PATH", path)
+                }
+                cuno_toolchain::TargetOs::Linux | cuno_toolchain::TargetOs::Macos => env.clone(),
+            };
+            let executables: Vec<PathBuf> = built
+                .bench_executables
+                .into_iter()
+                .map(|b| b.path)
+                .collect();
+            let summary = cuno_test::bench::run(
+                &cuno_test::bench::BenchRun {
+                    executables: &executables,
+                    filter: filter.as_deref(),
+                    timeout: Some(timeout.unwrap_or(package.manifest.test.timeout))
+                        .filter(|&seconds| seconds > 0)
+                        .map(std::time::Duration::from_secs),
+                    root,
+                    cwd,
+                    env: &bench_env,
+                    scratch: &layout.bench_dir(),
+                    scratch_command: cuno_build::pipeline::BENCH_SCRATCH_COMMAND,
+                    launcher: &cuno_test::SystemLauncher,
+                },
+                shell,
+            );
+            succeeded &= summary.succeeded();
+        }
+        return Ok(if succeeded { 0 } else { 1 });
+    }
     let root = chosen[0].root();
     let (Some(exe), Some(args)) = (built.into_iter().next().and_then(|b| b.exe), run) else {
         return Ok(0);
@@ -860,7 +921,7 @@ pub(crate) fn unknown_profile(
 
 /// `--target`, which the build commands and lint take and nothing yet
 /// supports (`docs/en/specs/commands.md`, "Available for build commands
-/// (`build` / `run` / `check` / `test`)").
+/// (`build` / `run` / `check` / `test` / `bench`)").
 pub(crate) fn refuse_target(target: Option<&str>) -> Result<(), Box<dyn CunoError>> {
     match target {
         Some(_) => Err(Box::new(CommandError::TargetNotSupported)),

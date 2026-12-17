@@ -127,6 +127,13 @@ pub enum BuildError {
         /// tests, the file otherwise.
         sources: [String; 2],
     },
+    /// Two files in `benches/` that make benchmark executables of one name.
+    DuplicateBenchName {
+        /// The name.
+        name: String,
+        /// The two files, as shown.
+        sources: [String; 2],
+    },
     /// A profile's `sanitize` asks for a sanitizer the compiler does not
     /// have (`docs/en/specs/build.md`, "Sanitizers").
     SanitizerNotSupported {
@@ -330,6 +337,11 @@ impl fmt::Display for BuildError {
                 "two test executables are named `{name}`: {} and {}",
                 sources[0], sources[1]
             ),
+            BuildError::DuplicateBenchName { name, sources } => write!(
+                f,
+                "two benchmark executables are named `{name}`: {} and {}",
+                sources[0], sources[1]
+            ),
             BuildError::SanitizerNotSupported {
                 compiler,
                 sanitizer,
@@ -424,6 +436,7 @@ impl CunoError for BuildError {
             | BuildError::DuplicateName { .. }
             | BuildError::ReservedName { .. }
             | BuildError::DuplicateTestName { .. }
+            | BuildError::DuplicateBenchName { .. }
             | BuildError::SanitizerNotSupported { .. }
             | BuildError::UndefinedNeedsStaticRuntime { .. }
             | BuildError::Unreadable { .. }
@@ -503,6 +516,9 @@ impl CunoError for BuildError {
             } else {
                 "rename one of the files in tests/".to_owned()
             }),
+            BuildError::DuplicateBenchName { .. } => {
+                Some("rename one of the files in benches/".to_owned())
+            }
             BuildError::UndefinedNeedsStaticRuntime { .. } => Some(
                 "set `runtime = \"static\"` in [build], or add \"address\" to `sanitize`".to_owned(),
             ),

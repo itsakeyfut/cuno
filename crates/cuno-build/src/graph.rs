@@ -293,10 +293,25 @@ pub enum Products<'a> {
         /// alone (doctest).
         framework_sources: Option<&'a FrameworkSources>,
     },
+    /// The benchmark executables (`testing.md`, "Benchmarks"): each file of
+    /// `benches/` with the body as the program build compiles it, linked
+    /// with cuno's bench runtime, one link per executable, entry files left
+    /// out; the body's objects are the program build's own.
+    Benches {
+        /// The executables, as [`crate::sources::bench_executables`] gives.
+        executables: &'a [crate::sources::BenchExecutable],
+        /// The runtime's source, `cuno/bench_main.c` in the cuno home.
+        runtime: &'a Path,
+    },
     /// What `compile_commands.json` describes: the test build's sources
     /// but for the runtime, and the entry files, compiled and never linked
-    /// (`build.md`, "Output"). Always compiled, into the test layout.
-    CompileCommands,
+    /// (`build.md`, "Output"). Always compiled, into the test layout. The
+    /// files of `benches/` are described too, as the test build's sources
+    /// are (`build.md`, "Output").
+    CompileCommands {
+        /// The files directly in `benches/`.
+        benches: &'a [Source],
+    },
 }
 
 /// A framework's implementation and its `main`, compiled as C++ into the
@@ -405,7 +420,7 @@ pub fn pch_files(p: &Plan<'_>, purpose: Purpose) -> Option<PchFiles> {
     let per_source = p.kind == CompilerKind::Msvc && lang == Lang::C && purpose.test;
     let made = purpose.mode == Mode::Compile
         && !per_source
-        && !matches!(p.products, Products::CompileCommands);
+        && !matches!(p.products, Products::CompileCommands { .. });
     let layout = if purpose.test {
         p.layout.for_tests()
     } else {
@@ -515,10 +530,13 @@ pub fn unity_files(p: &Plan<'_>) -> Vec<UnityFile> {
     // A match, so a new kind of products has to say whether it is batched.
     let mode = match p.products {
         Products::Programs { mode, .. } => mode,
+        // The body the benchmarks link is the program build's, batched
+        // alike, so the two share its objects.
+        Products::Benches { .. } => Mode::Compile,
         // Tests check the code as written, and helpers each source keeps
         // to itself (`static` functions of one name) would clash in a
         // batch (`docs/en/specs/build.md`, "Build settings").
-        Products::Tests { .. } | Products::CompileCommands => return Vec::new(),
+        Products::Tests { .. } | Products::CompileCommands { .. } => return Vec::new(),
     };
     match mode {
         Mode::Compile => {}
@@ -576,7 +594,7 @@ pub fn batches(p: &Plan<'_>) -> bool {
             Products::Programs {
                 mode: Mode::Compile,
                 ..
-            }
+            } | Products::Benches { .. }
         )
 }
 
@@ -623,6 +641,10 @@ pub fn purpose(p: &Plan<'_>) -> Purpose {
             mode: Mode::Compile,
         },
         Products::Programs { mode, .. } => Purpose { test: false, mode },
+        Products::Benches { .. } => Purpose {
+            test: false,
+            mode: Mode::Compile,
+        },
         Products::Tests {
             mode: Mode::Check, ..
         } if p.kind.checks_by_compiling() => Purpose {
@@ -630,7 +652,7 @@ pub fn purpose(p: &Plan<'_>) -> Purpose {
             mode: Mode::Compile,
         },
         Products::Tests { mode, .. } => Purpose { test: true, mode },
-        Products::CompileCommands => Purpose {
+        Products::CompileCommands { .. } => Purpose {
             test: true,
             mode: Mode::Compile,
         },
@@ -724,6 +746,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                     || framework_sources
                         .is_some_and(|f| source.path == f.implementation || source.path == f.main)
             }
+            Products::Benches { runtime, .. } => source.path == runtime,
             _ => false,
         };
         let args = match &pch {
@@ -853,9 +876,44 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 ));
             }
         }
-        Products::CompileCommands => {
+        Products::Benches {
+            executables,
+            runtime,
+        } => {
+            let name = runtime
+                .file_name()
+                .expect("the runtime's source is a file")
+                .to_string_lossy()
+                .into_owned();
+            let runtime = compile(
+                &Source {
+                    path: runtime.to_owned(),
+                    lang: Lang::C,
+                },
+                Some(layout.bench_runtime_object(p.package, &name)),
+            );
+            for exe in executables {
+                // The file, the body and the runtime (`testing.md`,
+                // "Benchmarks").
+                let own = compile(&exe.file, None);
+                let after = std::iter::once(own)
+                    .chain(body.iter().copied())
+                    .chain([runtime])
+                    .collect();
+                links.push((
+                    exe.name.clone(),
+                    Subsystem::Console,
+                    layout.bench_exe(p.package, &exe.name),
+                    after,
+                ));
+            }
+        }
+        Products::CompileCommands { benches } => {
             for bin in &p.sources.bins {
                 compile(&bin.entry, None);
+            }
+            for source in benches {
+                compile(source, None);
             }
             for source in p
                 .sources
@@ -2664,7 +2722,7 @@ mod tests {
                 tests_runtime: Path::new("C:/home/cuno/test_main.c"),
                 framework_sources: None,
             },
-            Products::CompileCommands,
+            Products::CompileCommands { benches: &[] },
         ] {
             let plan = unity_plan(&sources, products, &layout, Some(&exclude), &compile, &link);
             assert!(unity_files(&plan).is_empty());
@@ -2812,7 +2870,7 @@ mod tests {
             );
 
             for products in [
-                Products::CompileCommands,
+                Products::CompileCommands { benches: &[] },
                 Products::Programs {
                     mode: Mode::Check,
                     library: None,
@@ -3310,7 +3368,7 @@ mod tests {
     /// add the runtime, or link; this test fails.
     #[test]
     fn editors_see_every_source_but_the_runtime() {
-        let g = test_plan(Products::CompileCommands, &test_sources());
+        let g = test_plan(Products::CompileCommands { benches: &[] }, &test_sources());
         assert_eq!(
             compiled(&g),
             [
