@@ -1366,3 +1366,32 @@ fn batch_runs_tests_several_to_a_process() {
         run.stderr
     );
 }
+
+support::per_compiler! {
+    /// A package that defines `WIN32_LEAN_AND_MEAN` itself, as Windows
+    /// projects often do, builds its tests with warnings as errors: cuno's
+    /// test runtime does not define it again.
+    ///
+    /// Mutation: define it in `cuno/test_main.c` without `#ifndef`; this
+    /// test fails.
+    a_package_s_own_win32_lean_and_mean_is_kept = |name: &str, compiler: Compiler| {
+        if !here(compiler) {
+            return;
+        }
+        let p = project("").file(
+            "Cuno.toml",
+            &format!(
+                "{MANIFEST}\n[build]\nwarnings-as-errors = true\ndefines = [\"WIN32_LEAN_AND_MEAN\"]\n"
+            ),
+        );
+        let run = p.cuno(&["test", "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
+    },
+    [
+        #[cfg(windows)] msvc = Msvc,
+        clang = Clang,
+        #[cfg(windows)] clang_cl = ClangCl,
+        #[cfg(target_os = "linux")] gcc = Gcc,
+        #[cfg(target_os = "macos")] apple_clang = AppleClang,
+    ]
+}
