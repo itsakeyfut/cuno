@@ -477,8 +477,8 @@ A dependent is linked as follows.
 
 - A static dependency's library file, and a shared dependency's import library, are passed by path (not through `links`). The dependent comes first and the dependencies it uses after it (GCC's `ld` looks for unresolved symbols in what comes later).
 - A dependency's `links` and `lib-dirs` are passed too (the system libraries a static library uses).
-- When a static dependency that holds C++ objects (dependencies of dependencies included) is linked, the link includes the C++ runtime, even for a C-only package. On GCC the driver becomes `g++`, and the `runtime` row is the C++ one too ([Build specification](build.md#linking)).
-  - On the other compilers, the objects themselves name the runtime they need. A shared dependency's DLL already took in the C++ runtime in its own link.
+- When a dependency's library that holds C++ (static or shared, dependencies of dependencies included) is linked, the link uses the C++ driver, even for a C-only package. On GCC and on Linux and macOS clang the driver becomes `g++` or `clang++`, and the `runtime` row is the C++ one too ([Build specification](build.md#linking)).
+  - On Windows, with MSVC, clang-cl and clang, the objects themselves name the runtime they need, so the driver does not change.
 - When the same static dependency is used both by a shared dependency and by what depends on that shared dependency, the library is taken into both the DLL and the executable, and its state, such as global variables, exists twice. To have one, make that library shared.
 - These files are made by steps of the same build, so when they change the dependent is linked again (not through a path that goes untracked, as in #430).
 

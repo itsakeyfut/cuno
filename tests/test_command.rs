@@ -689,6 +689,83 @@ fn a_sanitizer_profile_catches_an_overflow() {
     }
 }
 
+/// On Linux, a C package that links its path dependency's shared C++
+/// library is linked by the C++ driver, so AddressSanitizer reports a
+/// `new[]` freed with `delete` inside the library: `cuno run` exits with
+/// the report and `cuno test` fails the test that calls it, on clang as on
+/// GCC (`build.md`, "Linking"). With clang's C driver the run printed its
+/// result and the test passed.
+///
+/// Mutation: in `plan_dependency`, count a shared library as C++ never;
+/// this test fails on clang.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_c_program_reports_an_error_in_a_shared_cxx_library() {
+    let p = Project::new()
+        .file(
+            "shl/Cuno.toml",
+            "[package]\nname = \"shl\"\nversion = \"0.1.0\"\ncxx-std = \"c++17\"\n\n\
+             [lib]\nkind = \"shared\"\n",
+        )
+        .file(
+            "shl/include/shl.h",
+            "#ifdef __cplusplus\nextern \"C\" {\n#endif\nSHL_API int shl_sum(int n);\n\
+             #ifdef __cplusplus\n}\n#endif\n",
+        )
+        .file(
+            "shl/src/shl.cpp",
+            "#include \"shl.h\"\n\
+             extern \"C\" SHL_API int shl_sum(int n) {\n\
+             int *v = new int[n];\n\
+             for (int i = 0; i < n; i++) v[i] = i;\n\
+             int s = v[n - 1];\n\
+             delete v;\n\
+             return s;\n\
+             }\n",
+        )
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [dependencies]\nshl = { path = \"../shl\" }\n\n\
+             [profile.asan]\ninherits = \"dev\"\nsanitize = [\"address\"]\n",
+        )
+        .file(
+            "app/src/main.c",
+            "#include <stdio.h>\n#include <shl.h>\n\
+             int main(void) { printf(\"sum %d\\n\", shl_sum(5)); return 0; }\n",
+        )
+        .file(
+            "app/tests/sums.c",
+            "#include <cuno/test.h>\n#include <shl.h>\n\
+             cuno_test(\"sums\") { cuno_check_eq(shl_sum(5), 4); }\n",
+        );
+    let in_app = |args: &[&str]| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(args).current_dir(p.path().join("app"));
+        p.run_command(cmd)
+    };
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let run = in_app(&["run", "--profile", "asan", "--compiler", name]);
+        assert!(
+            run.code != Some(0) && run.stderr.contains("alloc-dealloc-mismatch"),
+            "{name}: {:?}\n{}\n{}",
+            run.code,
+            run.stdout,
+            run.stderr
+        );
+        let test = in_app(&["test", "--profile", "asan", "--compiler", name]);
+        assert!(
+            test.code != Some(0) && test.stderr.contains("test sums ... FAILED"),
+            "{name}: {:?}\n{}",
+            test.code,
+            test.stderr
+        );
+    }
+}
+
 /// With the debug C runtime (`/MDd`), whose reports otherwise open a
 /// window that waits for a click, `abort` and `assert` write to standard
 /// error and the test ends at once: the debug runtime's own "abort() has

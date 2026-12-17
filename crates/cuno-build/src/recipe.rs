@@ -592,15 +592,17 @@ pub(crate) fn plan_recipe(
             installed
         };
     }
+    // A recipe CMake builds does not declare its language, so its library,
+    // static or shared, may hold C++ and counts as C++ for the dependent's
+    // link: the C++ driver brings what a shared library cannot link
+    // itself, such as clang's sanitizer runtime for C++
+    // (`docs/en/specs/build.md`, "Linking").
     for file in std::iter::once(&first).chain(&also) {
         built.push(BuiltLibrary {
             package: name.clone(),
-            // A DLL already links the C++ runtime it needs; a static
-            // library may contain C++, and only GCC's link has to be told
-            // so.
             library: DependencyLibrary {
                 file: copied(file),
-                cxx: !shared,
+                cxx: true,
             },
             step: copy_step,
         });
