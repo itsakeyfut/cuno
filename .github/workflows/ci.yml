@@ -178,15 +178,17 @@ jobs:
   # while it is red other failures go unseen (#970). A hosted macOS runner
   # is sometimes not given for 15 minutes, and the job is then cancelled
   # with no step run; that is not a failure, and the job is run again.
-  # Windows runs its tests as three jobs by what they cover, as its runner
-  # is CPU-bound and a single job ran past 12 minutes; elsewhere one job
-  # runs them all.
+  # Windows and macOS run their tests as three jobs by what they cover, as
+  # their runners are CPU-bound and a single job ran past 12 minutes on
+  # each; Linux runs them all in one job, in about 5. On macOS three jobs
+  # are three chances for a runner to be withheld: if cancellations grow,
+  # two parts are the fallback.
   test:
     name: Test (${{ matrix.os }}${{ matrix.part != 'all' && format(', {0}', matrix.part) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         part: [all]
         include:
           - os: windows-latest
@@ -194,6 +196,12 @@ jobs:
           - os: windows-latest
             part: project
           - os: windows-latest
+            part: examples
+          - os: macos-latest
+            part: build
+          - os: macos-latest
+            part: project
+          - os: macos-latest
             part: examples
     runs-on: ${{ matrix.os }}
     steps:
