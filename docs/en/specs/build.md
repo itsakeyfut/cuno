@@ -686,6 +686,10 @@ The default is `target/`. Its contents are organized by target.
 - Intermediate files (objects, etc.): `target/<profile name>/obj/<package name>/`. Prevents collisions when multiple projects share the output directory.
 - Libraries (`[lib]`): `target/<profile name>/lib/`; the DLL alone in `target/<profile name>/` ([Project layout specification](project-layout.md#libraries); for their names, see "Building a library" above).
 
+cuno makes six directories in the profile's directory: `bench` (benchmarks), `coverage` ([coverage](testing.md#coverage)), `gen` (rule outputs), `lib`, `obj` and `test`. Executables and packages cannot take any of these names ([Project layout specification](project-layout.md#entry-files-and-package-body)).
+
+Reason: on an OS without executable extensions, an executable and a directory of the same name are the same path. The names are rejected on every OS so that a project that builds on one OS does not stop on another.
+
 Benchmark executables go in `target/<profile name>/bench/<package name>/bin/`. The objects of the sources in `benches/` are placed in the same intermediate directory as the package body's (`target/<profile name>/obj/<package name>/benches/...`), and the package body is linked from the program build's objects as they are.
 
 The output directory of test builds is `target/<profile name>/test/<package name>/`. It is kept separate so that objects built with `CUNO_TEST` defined do not mix with normal build objects. The package name is included for the same reason as for intermediate files. As with intermediate files, objects are placed by the source's position in the project (`target/debug/test/<package name>/src/calc.cpp.obj`).

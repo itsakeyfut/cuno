@@ -161,7 +161,7 @@ impl CunoError for NewError {
             NewError::ReservedName { .. } => Some("choose another name".to_owned()),
             NewError::ProfileDirName { .. } => Some(format!(
                 "choose another name; {} are cuno's",
-                cuno_build::layout::profile_dirs_listed()
+                cuno_build::layout::profile_subdirs_listed()
             )),
             NewError::NotALibraryName { .. } => Some("name the package with --name".to_owned()),
             NewError::DriveRelative(error) => error.help(),
@@ -511,7 +511,7 @@ pub fn new(
     // A library has no default executable whose name could collide
     // (`commands.md`, "`cuno new <path>`").
     if !args.lib
-        && let Some(dir) = cuno_build::layout::profile_dir_named(&name)
+        && let Some(dir) = cuno_build::layout::profile_subdir_named(&name)
     {
         return Err(NewError::ProfileDirName {
             name,
@@ -858,7 +858,7 @@ pub fn init(
         return Err(Box::new(NewError::ReservedName { name }));
     }
     if !args.lib
-        && let Some(dir) = cuno_build::layout::profile_dir_named(&name)
+        && let Some(dir) = cuno_build::layout::profile_subdir_named(&name)
     {
         return Err(Box::new(NewError::ProfileDirName {
             name,

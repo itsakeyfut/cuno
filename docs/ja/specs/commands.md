@@ -139,7 +139,7 @@ cuno のコマンドと、その共通オプション・コマンド別オプシ
 
 - Windows の予約名（`con`、`prn`、`aux`、`nul`、`com1`〜`com9`、`lpt1`〜`lpt9`。大文字・小文字を問わない）も、どの OS でもエラーにする。
   - 理由: パッケージ名はディレクトリ名と実行ファイル名になる。Windows ではこれらの名前のファイルやディレクトリを作れないか、作れても消しにくい。
-- cuno がプロファイルのディレクトリに作るディレクトリの名前（`gen`、`lib`、`obj`、`test`。大文字・小文字を問わない）も、どの OS でもエラー（終了コード 2）にし、何も作らない。`--lib` では、既定の実行ファイルを作らないので、エラーにしない。
+- cuno がプロファイルのディレクトリに作るディレクトリの名前（`bench`、`coverage`、`gen`、`lib`、`obj`、`test`。大文字・小文字を問わない）も、どの OS でもエラー（終了コード 2）にし、何も作らない。`--lib` では、既定の実行ファイルを作らないので、エラーにしない。
   - 理由: パッケージ名は既定の実行ファイルの名前になり、ビルド系コマンドはその名前の実行ファイルをエラー（終了コード 3）にする（[プロジェクト構成の仕様](project-layout.md#エントリファイルとパッケージ本体)）。作った直後のパッケージがビルドできないことを、作る前に示す。終了コードもビルドと同じにする。
 
 **作成先のディレクトリが既にある場合**はエラー（終了コード 2）。既存ディレクトリのプロジェクト化は [`cuno init`](#cuno-init-パス) で扱う。
@@ -244,7 +244,7 @@ help: name the package with --name
 |---|---|
 | 名前が規則に合わない | `` error: `<名前>` is not a valid package name `` と `help: a package name starts with a letter and has only letters, digits, - and _`。名前がディレクトリ名から来た場合は `help: name the package with --name` も出す |
 | 名前が Windows の予約名 | `` error: `<名前>` is a reserved name on Windows `` と `help: choose another name` |
-| 名前が cuno のディレクトリの名前 | `` error: `<名前>` cannot name a package: its executable would take the name of cuno's `<ディレクトリ>` directory `` と `help: choose another name; gen, lib, obj and test are cuno's`。名前がディレクトリ名から来た場合は `help: name the package with --name` も出す |
+| 名前が cuno のディレクトリの名前 | `` error: `<名前>` cannot name a package: its executable would take the name of cuno's `<ディレクトリ>` directory `` と `help: choose another name; bench, coverage, gen, lib, obj and test are cuno's`。名前がディレクトリ名から来た場合は `help: name the package with --name` も出す |
 | 作成先がある | `` error: `<パス>` already exists `` |
 | `--std` が知らない規格 | `` error: `<規格>` is not a standard cuno knows `` と `help: use one of c11, c17, c23, c++17, c++20, c++23` |
 

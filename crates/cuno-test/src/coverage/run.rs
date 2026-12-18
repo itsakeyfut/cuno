@@ -14,9 +14,6 @@ use cuno_core::{Env, NameCase, Shell};
 
 use super::Lines;
 
-/// Where the counts are kept, below the profile's directory.
-pub const COVERAGE_DIR: &str = "coverage";
-
 /// The tools that read one compiler's counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tools {
