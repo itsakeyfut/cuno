@@ -149,7 +149,7 @@ cuno のテストは、同梱のヘッダで書き、`cuno test` で動かしま
 | `EXPECT_THROW` | cuno のテストにはない。例外を確かめるテストは、`[test] framework` で GoogleTest・Catch2・doctest のまま動かす |
 | `GTEST_SKIP()` | `cuno_skip(理由)` |
 | 既存の GoogleTest / Catch2 / doctest のテストをそのまま動かす | `[test] framework` にその名前（`googletest` / `catch2` / `doctest`）を書く。cuno が取ってきてビルドし、1 つずつ実行する |
-| ベンチマーク（Google Benchmark など） | 未対応（M10、`cuno bench`） |
+| ベンチマーク（Google Benchmark など） | `benches/` に同梱のヘッダ `cuno/bench.h` で書き、`cuno bench` で測る。Google Benchmark で書いたものは動かさない（[テストの仕様](../specs/testing.md#ベンチマーク)） |
 
 ## clang-format から
 

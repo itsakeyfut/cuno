@@ -149,7 +149,7 @@ cuno tests are written with the bundled headers and run with `cuno test`. How to
 | `EXPECT_THROW` | Not in cuno's tests. Run tests that check exceptions as they are, with GoogleTest, Catch2 or doctest via `[test] framework` |
 | `GTEST_SKIP()` | `cuno_skip(reason)` |
 | Run existing GoogleTest / Catch2 / doctest tests as they are | Write the framework's name (`googletest` / `catch2` / `doctest`) in `[test] framework`. cuno fetches and builds it, and runs the tests one at a time |
-| Benchmarks (Google Benchmark, etc.) | Not yet supported (M10, `cuno bench`) |
+| Benchmarks (Google Benchmark, etc.) | Write them in `benches/` with the bundled header `cuno/bench.h` and measure them with `cuno bench`. Benchmarks written with Google Benchmark are not run ([Testing specification](../specs/testing.md#benchmarks)) |
 
 ## From clang-format
 
