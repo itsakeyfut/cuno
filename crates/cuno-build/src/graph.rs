@@ -343,6 +343,9 @@ pub struct Plan<'a> {
     pub version: Version,
     /// Its driver, which compiles and links.
     pub program: &'a Path,
+    /// Where Linux clang's shared sanitizer runtime is, when it is used
+    /// (`docs/en/specs/build.md`, "Sanitizers").
+    pub sanitizer_runtime: Option<&'a Path>,
     /// The settings a source of each language compiles with.
     pub compile: SettingsFor<'a>,
     /// The settings every link uses.
@@ -1059,7 +1062,12 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     // runtime's DLL, and Linux clang writes the shared runtime's directory
     // into RUNPATH (`build.md`, "Sanitizers"): found once, when asked for.
     let sanitizer_dir = if p.link.1.sanitize.any() {
-        cuno_toolchain::flags::sanitizer_dir_for_driver_link(layout.target(), p.kind, p.program)
+        cuno_toolchain::flags::sanitizer_dir_for_driver_link(
+            layout.target(),
+            p.kind,
+            p.program,
+            p.sanitizer_runtime,
+        )
     } else {
         None
     };
@@ -1408,6 +1416,7 @@ mod tests {
                 patch: 0,
             },
             program: Path::new("C:/cl.exe"),
+            sanitizer_runtime: None,
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
@@ -2046,6 +2055,7 @@ mod tests {
                     patch: 0,
                 },
                 program: Path::new("C:/m/bin/cc.exe"),
+                sanitizer_runtime: None,
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color: false,
@@ -2208,6 +2218,7 @@ mod tests {
                     patch: 0,
                 },
                 program: Path::new("C:/m/bin/gcc.exe"),
+                sanitizer_runtime: None,
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color: false,
@@ -2297,6 +2308,7 @@ mod tests {
                 patch: 0,
             },
             program: Path::new("C:/cl.exe"),
+            sanitizer_runtime: None,
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
@@ -2360,6 +2372,7 @@ mod tests {
                     patch: 0,
                 },
                 program: Path::new("C:/clang.exe"),
+                sanitizer_runtime: None,
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color,
@@ -2503,6 +2516,7 @@ mod tests {
                     patch: 0,
                 },
                 program: Path::new("C:/m/bin/gcc.exe"),
+                sanitizer_runtime: None,
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color: false,
@@ -2560,6 +2574,7 @@ mod tests {
                 patch: 0,
             },
             program: Path::new("C:/clang.exe"),
+            sanitizer_runtime: None,
             compile,
             link: (&link.build, &link.profile),
             color: false,
@@ -3213,6 +3228,7 @@ mod tests {
                 patch: 0,
             },
             program: Path::new("C:/clang.exe"),
+            sanitizer_runtime: None,
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,

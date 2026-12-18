@@ -410,25 +410,6 @@ pub fn build(
         }
         _ => None,
     };
-    // Linux clang links the shared runtime and finds it through RUNPATH; a
-    // program cannot start without it, so a missing one is reported now
-    // (`build.md`, "Sanitizers").
-    if cuno_toolchain::flags::shared_sanitizer_runtime(build_target, selected.kind)
-        && chosen
-            .iter()
-            .any(|p| p.manifest.profile_settings(profile).sanitize.any())
-        && cuno_toolchain::flags::sanitizer_dir_for_driver_link(
-            build_target,
-            selected.kind,
-            &selected.executable,
-        )
-        .is_none()
-    {
-        shell.warning(format!(
-            "found no shared sanitizer runtime (libclang_rt.asan-x86_64.so) for {}; a program built with it will not start",
-            selected.executable.display()
-        ));
-    }
     let env = &match &asan_dir {
         Some(dir) => {
             let mut path = std::ffi::OsString::from(dir);

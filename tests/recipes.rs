@@ -3928,13 +3928,37 @@ fn strict() -> Source<'static> {
     }
 }
 
-/// On Linux, clang builds a shared recipe whose own link refuses undefined
+/// A clang here whose shared sanitizer runtime honours a program's own
+/// options, the newest first: its runtime lists a relocation for
+/// `__asan_default_options` (Ubuntu's clang 18's does not).
+#[cfg(target_os = "linux")]
+fn clang_with_a_shared_runtime() -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir("/usr/lib")
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("llvm-"))
+        .map(|e| e.path().join("bin/clang"))
+        .filter(|clang| clang.is_file())
+        .collect();
+    found.sort();
+    found.into_iter().rev().find(|clang| {
+        let dir = Command::new(clang).arg("-print-runtime-dir").output().ok();
+        let dir = dir.map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+        dir.map(|d| d.join("libclang_rt.asan-x86_64.so"))
+            .and_then(|so| Command::new("readelf").arg("-rW").arg(so).output().ok())
+            .is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("__asan_default_options"))
+    })
+}
+
+/// On Linux, a clang whose shared sanitizer runtime honours a program's
+/// own options builds a shared recipe whose own link refuses undefined
 /// symbols, under AddressSanitizer and UndefinedBehaviorSanitizer, by
-/// linking every link to the shared sanitizer runtime with its directory
-/// in RUNPATH: the recipe and its helper program link and run, an error
+/// linking every link to the shared runtime with its directory in
+/// RUNPATH: the recipe and its helper program link and run, an error
 /// inside the library is reported through `cuno run`, and the program
 /// run directly finds the runtime too (`docs/en/specs/build.md`,
-/// "Sanitizers").
+/// "Sanitizers"). Skipped where no such clang is installed (Ubuntu 24.04's
+/// clang 18 links the static runtime).
 ///
 /// Mutations:
 /// - give the recipe's link no `-shared-libsan` (its `--no-undefined`
@@ -3946,9 +3970,9 @@ fn strict() -> Source<'static> {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_recipe_that_refuses_undefined_symbols_links_under_clang_s_sanitizers() {
-    if require(Compiler::Clang, Language::C, "x.c", "x.exe").is_none() {
+    let Some(clang) = clang_with_a_shared_runtime() else {
         return;
-    }
+    };
     let p = Project::new()
         .file(
             "app/Cuno.toml",
@@ -3956,6 +3980,10 @@ fn a_recipe_that_refuses_undefined_symbols_links_under_clang_s_sanitizers() {
              [dependencies]\nstrict = \"1\"\n\n\
              [profile.asan]\ninherits = \"dev\"\nsanitize = [\"address\"]\n\n\
              [profile.ub]\ninherits = \"dev\"\nsanitize = [\"undefined\"]\n",
+        )
+        .file(
+            "app/.cuno/config.toml",
+            &format!("[toolchain.paths]\nclang = \"{}\"\n", clang.display()),
         )
         .file(
             "app/src/main.c",

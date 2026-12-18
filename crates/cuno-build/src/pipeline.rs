@@ -343,6 +343,7 @@ fn editor_graph(
         kind: tool.selected.kind,
         version: tool.selected.version,
         program: &tool.selected.executable,
+        sanitizer_runtime: tool.sanitizer_runtime,
         compile: &for_editors,
         link: (&link.build, &link.profile),
         // compile_commands.json never carries the color flags.
@@ -1062,6 +1063,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             kind: tool.selected.kind,
             version: tool.selected.version,
             program: &tool.selected.executable,
+            sanitizer_runtime: tool.sanitizer_runtime,
             compile: &compile,
             link: (&link.build, &link.profile),
             color: shell.uses_color(),
@@ -1550,6 +1552,7 @@ fn plan_dependency(
         kind: tool.selected.kind,
         version: tool.selected.version,
         program: &tool.selected.executable,
+        sanitizer_runtime: tool.sanitizer_runtime,
         compile: &compile,
         link: (&link.build, &link.profile),
         color,
@@ -2326,6 +2329,7 @@ pub(crate) mod tests {
             jobs: 1,
             started: Instant::now(),
             toolchain: Toolchain {
+                sanitizer_runtime: None,
                 selected: gcc,
                 env: &env,
                 rule_env: env.clone(),
@@ -2522,6 +2526,7 @@ pub(crate) mod tests {
         }
         let env = Env::from_pairs([], NameCase::host());
         let tool = Toolchain {
+            sanitizer_runtime: None,
             selected: clang(Version::find_in("22.1.8").unwrap()),
             env: &env,
             rule_env: env.clone(),
@@ -2738,6 +2743,7 @@ pub(crate) mod tests {
             jobs: options.jobs,
             started: Instant::now() - options.ago,
             toolchain: Toolchain {
+                sanitizer_runtime: None,
                 selected: clang(version),
                 env: &env,
                 rule_env: env.clone(),
@@ -2980,6 +2986,7 @@ pub(crate) mod tests {
             jobs: 1,
             started: Instant::now(),
             toolchain: Toolchain {
+                sanitizer_runtime: None,
                 selected,
                 env: &env,
                 rule_env: env.clone(),
@@ -3366,6 +3373,7 @@ pub(crate) mod tests {
         let package = ResolvedPackage::new(root.path(), manifest);
         let env = Env::from_pairs([], NameCase::Insensitive);
         let tool = Toolchain {
+            sanitizer_runtime: None,
             selected: clang(Version::find_in("18.1.3").unwrap()),
             env: &env,
             rule_env: env.clone(),
@@ -3787,6 +3795,7 @@ defines = [\"X=1\"]
         let env = Env::from_pairs([], NameCase::Insensitive);
         let version = Version::find_in("22.1.8").unwrap();
         let tool = Toolchain {
+            sanitizer_runtime: None,
             selected: clang(version),
             env: &env,
             rule_env: env.clone(),
@@ -3827,6 +3836,7 @@ defines = [\"X=1\"]
         let env = Env::from_pairs([("SDKROOT".into(), "/sdk".into())], NameCase::Sensitive);
         let version = Version::find_in("22.1.8").unwrap();
         let tool = Toolchain {
+            sanitizer_runtime: None,
             selected: clang(version),
             env: &env,
             rule_env: env.clone(),
@@ -3867,6 +3877,7 @@ defines = [\"X=1\"]
         let env = Env::from_pairs([], NameCase::Insensitive);
         let version = Version::find_in("22.1.8").unwrap();
         let tool = Toolchain {
+            sanitizer_runtime: None,
             selected: clang(version),
             env: &env,
             rule_env: env.clone(),

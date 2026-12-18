@@ -825,15 +825,54 @@ mod tests {
             clang_cl_static.contains(&"/MT".to_owned()),
             "{clang_cl_static:?}"
         );
-        // Linux clang links the shared runtime, its directory in RUNPATH.
+        // Linux clang links the shared runtime, its directory in RUNPATH
+        // through `-Xlinker`, which a comma does not split.
         let linux_clang = link(linux(), CompilerKind::Clang, &build(), Some(dir));
+        let shared = [
+            "-shared-libsan".to_owned(),
+            "-Xlinker".to_owned(),
+            "-rpath".to_owned(),
+            "-Xlinker".to_owned(),
+            dir.display().to_string(),
+        ];
         assert!(
             linux_clang.contains(&"-fsanitize=address,undefined".to_owned())
-                && linux_clang.contains(&"-shared-libsan".to_owned())
-                && linux_clang.contains(&format!("-Wl,-rpath,{}", dir.display()))
+                && linux_clang.windows(5).any(|w| w == shared)
                 && !linux_clang.iter().any(|a| a.contains("clang_rt")),
             "{linux_clang:?}"
         );
+        // AddressSanitizer or UndefinedBehaviorSanitizer alone takes it too.
+        for (address, undefined) in [(true, false), (false, true)] {
+            let profile = ProfileSettings {
+                sanitize: Sanitizers { address, undefined },
+                ..profile()
+            };
+            let build = build();
+            let one = |dir: Option<&Path>| -> Vec<String> {
+                let input = LinkInput {
+                    kind: CompilerKind::Clang,
+                    target: linux(),
+                    version: crate::Version::find_in("18.1.3").unwrap(),
+                    build: &build,
+                    profile: &profile,
+                    output: exe,
+                    cxx: false,
+                    lto_object: Path::new("obj/app.lto.o"),
+                    run_dirs: &[],
+                    sanitizer_dir: dir,
+                    coverage: false,
+                };
+                link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
+                    .iter()
+                    .map(|a| a.to_string_lossy().replace('\\', "/"))
+                    .collect()
+            };
+            let alone = one(Some(dir));
+            assert!(alone.windows(5).any(|w| w == shared), "{alone:?}");
+            // Without a runtime directory, the static runtime as before.
+            let none = one(None);
+            assert!(!none.iter().any(|a| a == "-shared-libsan"), "{none:?}");
+        }
     }
 
     /// Windows' clang names AddressSanitizer's libraries only when it is

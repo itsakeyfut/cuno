@@ -591,33 +591,12 @@ fn newest_runtime_dir(clang_lib: &Path, layouts: &[(&str, &str)]) -> Option<Path
     found.pop().map(|(_, dir)| dir)
 }
 
-/// Where Linux clang's shared sanitizer runtime is, for `executable`
-/// (`docs/en/specs/build.md`, "Sanitizers"): under the real clang's
-/// installation, the newest `lib/clang/<version>/lib/linux` holding
-/// `libclang_rt.asan-x86_64.so`, or `lib/clang/<version>/lib/<target>`
-/// holding `libclang_rt.asan.so` in LLVM's per-target layout.
-fn linux_sanitizer_runtime_dir(executable: &Path) -> Option<PathBuf> {
-    // Followed only when it is a link, so a path that is the real one is
-    // kept as given.
-    let link = std::fs::symlink_metadata(executable).is_ok_and(|m| m.file_type().is_symlink());
-    let real = match link {
-        true => std::fs::canonicalize(executable).unwrap_or_else(|_| executable.to_owned()),
-        false => executable.to_owned(),
-    };
-    let install = real.parent()?.parent()?;
-    newest_runtime_dir(
-        &install.join("lib").join("clang"),
-        &[
-            ("linux", "libclang_rt.asan-x86_64.so"),
-            ("x86_64-unknown-linux-gnu", "libclang_rt.asan.so"),
-        ],
-    )
-}
-
-/// Whether `kind` on `target` links every program and library to the
+/// Whether `kind` on `target` can link every program and library to the
 /// shared sanitizer runtime, with its directory in RUNPATH
-/// (`docs/en/specs/build.md`, "Sanitizers"): Linux clang. Apple Clang's is
-/// shared already, Windows loads a DLL, and GCC links its own.
+/// (`docs/en/specs/build.md`, "Sanitizers"): Linux clang, when its driver
+/// names a runtime that honours a program's own options
+/// (`crate::prepare::Prepared::sanitizer_runtime`). Apple Clang's is shared
+/// already, Windows loads a DLL, and GCC links its own.
 pub fn shared_sanitizer_runtime(target: Target, kind: CompilerKind) -> bool {
     match (target.os(), kind) {
         (TargetOs::Linux, CompilerKind::Clang) => true,
@@ -640,62 +619,65 @@ pub fn ubsan_cxx_needs_static_runtime(target: Target, kind: CompilerKind) -> boo
 }
 
 /// What a link by `kind` for `target` adds when `sanitizers` are on, to
-/// use the shared sanitizer runtime: `-shared-libsan`, and the runtime's
-/// `dir` in RUNPATH when it was found (`docs/en/specs/build.md`,
-/// "Sanitizers"). Nothing where the runtime is not shared this way.
+/// use the shared sanitizer runtime in `dir` (`docs/en/specs/build.md`,
+/// "Sanitizers"): `-shared-libsan`, and `dir` in RUNPATH, given through
+/// `-Xlinker` so that a comma in it is not split. Nothing without `dir`,
+/// which then links the static runtime, nor where the runtime is not
+/// shared this way.
 pub(crate) fn shared_runtime_args(
     target: Target,
     kind: CompilerKind,
     sanitizers: Sanitizers,
     dir: Option<&Path>,
 ) -> Vec<String> {
-    if !(sanitizers.any() && shared_sanitizer_runtime(target, kind)) {
-        return Vec::new();
+    match dir {
+        Some(dir) if sanitizers.any() && shared_sanitizer_runtime(target, kind) => vec![
+            "-shared-libsan".to_owned(),
+            "-Xlinker".to_owned(),
+            "-rpath".to_owned(),
+            "-Xlinker".to_owned(),
+            dir.display().to_string(),
+        ],
+        _ => Vec::new(),
     }
-    let mut args = vec!["-shared-libsan".to_owned()];
-    if let Some(dir) = dir {
-        args.push(format!("-Wl,-rpath,{}", dir.display()));
-    }
-    args
 }
 
 /// The sanitizer runtime's directory that a link through `kind`'s driver
 /// for `target` has to name, for cuno's own links (`docs/en/specs/build.md`,
 /// "Sanitizers"): Windows clang links AddressSanitizer's libraries for the
-/// C runtime's DLL by name, and Linux clang writes the shared runtime's
-/// directory into RUNPATH. cl and clang-cl find their own.
+/// C runtime's DLL by name. Elsewhere it is `shared`, the shared runtime's
+/// directory the prepared toolchain found, which Linux clang writes into
+/// RUNPATH. cl and clang-cl find their own.
 pub fn sanitizer_dir_for_driver_link(
     target: Target,
     kind: CompilerKind,
     executable: &Path,
+    shared: Option<&Path>,
 ) -> Option<PathBuf> {
     match (target.os(), kind) {
         (TargetOs::Windows, CompilerKind::Clang) => asan_runtime_dir(kind, executable),
-        (TargetOs::Linux, CompilerKind::Clang) => linux_sanitizer_runtime_dir(executable),
         (TargetOs::Windows, CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc)
-        | (TargetOs::Windows | TargetOs::Linux, CompilerKind::AppleClang)
-        | (TargetOs::Linux, CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc)
-        | (TargetOs::Macos, _) => None,
+        | (TargetOs::Windows, CompilerKind::AppleClang) => None,
+        (TargetOs::Linux | TargetOs::Macos, _) => shared.map(Path::to_owned),
     }
 }
 
 /// The sanitizer runtime's directory that a recipe's link for `target`
 /// has to name when CMake builds it with `kind` (`docs/en/specs/build.md`,
 /// "Sanitizers"): Windows clang-cl's, as CMake links its objects with
-/// lld-link, which does not know where clang keeps the libraries; and
-/// Linux clang's shared runtime, for RUNPATH.
+/// lld-link, which does not know where clang keeps the libraries.
+/// Elsewhere it is `shared`, the shared runtime's directory, for RUNPATH.
 pub fn sanitizer_dir_for_cmake_link(
     target: Target,
     kind: CompilerKind,
     executable: &Path,
+    shared: Option<&Path>,
 ) -> Option<PathBuf> {
     match (target.os(), kind) {
         (TargetOs::Windows, CompilerKind::ClangCl) => asan_runtime_dir(kind, executable),
-        (TargetOs::Linux, CompilerKind::Clang) => linux_sanitizer_runtime_dir(executable),
         (TargetOs::Windows, CompilerKind::Msvc | CompilerKind::Clang | CompilerKind::Gcc)
-        | (TargetOs::Windows | TargetOs::Linux, CompilerKind::AppleClang)
-        | (TargetOs::Linux, CompilerKind::Msvc | CompilerKind::ClangCl | CompilerKind::Gcc)
-        | (TargetOs::Macos, _) => None,
+        | (TargetOs::Windows, CompilerKind::AppleClang) => None,
+        (TargetOs::Linux | TargetOs::Macos, _) => shared.map(Path::to_owned),
     }
 }
 
@@ -833,74 +815,30 @@ mod tests {
     /// - refuse Linux's GCC
     ///
     /// Each makes this test fail.
-    /// Linux clang's shared sanitizer runtime is found under the clang's
-    /// installation: the newest version's `lib/linux` holding
-    /// `libclang_rt.asan-x86_64.so`, or LLVM's per-target
-    /// `lib/x86_64-unknown-linux-gnu` holding `libclang_rt.asan.so`, and
-    /// none where neither is (`docs/en/specs/build.md`, "Sanitizers").
+    /// Only Linux clang can link the shared sanitizer runtime with its
+    /// directory in RUNPATH; every other compiler on every target keeps its
+    /// own runtime (`docs/en/specs/build.md`, "Sanitizers").
     ///
-    /// Mutations:
-    /// - compare the versions as text, or take any;
-    /// - look in one layout only.
-    ///
-    /// Each makes this test fail.
+    /// Mutation: give the shared runtime to macOS clang, Linux GCC or any
+    /// other row; this test fails.
     #[test]
-    fn linux_clang_s_shared_runtime_is_found_in_either_layout() {
-        let linux = Target::native(crate::HostOs::Linux).unwrap();
-        let tree = |layout: &[(&str, &str, &str)]| {
-            let root = tempfile::tempdir().unwrap();
-            std::fs::create_dir_all(root.path().join("bin")).unwrap();
-            std::fs::write(root.path().join("bin/clang"), "").unwrap();
-            for (version, dir, file) in layout {
-                let dir = root
-                    .path()
-                    .join("lib/clang")
-                    .join(version)
-                    .join("lib")
-                    .join(dir);
-                std::fs::create_dir_all(&dir).unwrap();
-                std::fs::write(dir.join(file), "").unwrap();
-            }
-            root
-        };
-        let found = |root: &tempfile::TempDir| {
-            sanitizer_dir_for_driver_link(
-                linux,
+    fn only_linux_clang_links_the_shared_sanitizer_runtime() {
+        use crate::HostOs;
+        for host in [HostOs::Windows, HostOs::Linux, HostOs::Macos] {
+            let target = Target::native(host).unwrap();
+            for kind in [
+                CompilerKind::Msvc,
+                CompilerKind::ClangCl,
                 CompilerKind::Clang,
-                &root.path().join("bin/clang"),
-            )
-        };
-        let old = tree(&[
-            ("9", "linux", "libclang_rt.asan-x86_64.so"),
-            ("18", "linux", "libclang_rt.asan-x86_64.so"),
-        ]);
-        assert_eq!(found(&old), Some(old.path().join("lib/clang/18/lib/linux")));
-        let per_target = tree(&[("22", "x86_64-unknown-linux-gnu", "libclang_rt.asan.so")]);
-        assert_eq!(
-            found(&per_target),
-            Some(
-                per_target
-                    .path()
-                    .join("lib/clang/22/lib/x86_64-unknown-linux-gnu")
-            )
-        );
-        let none = tree(&[("18", "linux", "libclang_rt.builtins-x86_64.a")]);
-        assert_eq!(found(&none), None);
-        // A `clang` that is a link into the installation, as Ubuntu's
-        // `/usr/bin/clang` is, is followed to it.
-        #[cfg(unix)]
-        {
-            let elsewhere = tempfile::tempdir().unwrap();
-            let link = elsewhere.path().join("clang");
-            std::os::unix::fs::symlink(old.path().join("bin/clang"), &link).unwrap();
-            assert_eq!(
-                sanitizer_dir_for_driver_link(linux, CompilerKind::Clang, &link),
-                Some(
-                    std::fs::canonicalize(old.path())
-                        .unwrap()
-                        .join("lib/clang/18/lib/linux")
-                )
-            );
+                CompilerKind::Gcc,
+                CompilerKind::AppleClang,
+            ] {
+                assert_eq!(
+                    shared_sanitizer_runtime(target, kind),
+                    host == HostOs::Linux && kind == CompilerKind::Clang,
+                    "{host:?} {kind:?}"
+                );
+            }
         }
     }
 
@@ -1006,12 +944,22 @@ mod tests {
             (CompilerKind::AppleClang, None, None, false),
         ] {
             assert_eq!(
-                sanitizer_dir_for_driver_link(windows, kind, &exe),
+                sanitizer_dir_for_driver_link(
+                    windows,
+                    kind,
+                    &exe,
+                    Some(Path::new("/llvm/lib/clang/22/lib/linux"))
+                ),
                 driver,
                 "{kind:?}"
             );
             assert_eq!(
-                sanitizer_dir_for_cmake_link(windows, kind, &exe),
+                sanitizer_dir_for_cmake_link(
+                    windows,
+                    kind,
+                    &exe,
+                    Some(Path::new("/llvm/lib/clang/22/lib/linux"))
+                ),
                 cmake,
                 "{kind:?}"
             );
@@ -1022,12 +970,12 @@ mod tests {
             );
             for target in elsewhere {
                 assert_eq!(
-                    sanitizer_dir_for_driver_link(target, kind, &exe),
+                    sanitizer_dir_for_driver_link(target, kind, &exe, None),
                     None,
                     "{kind:?}"
                 );
                 assert_eq!(
-                    sanitizer_dir_for_cmake_link(target, kind, &exe),
+                    sanitizer_dir_for_cmake_link(target, kind, &exe, None),
                     None,
                     "{kind:?}"
                 );
