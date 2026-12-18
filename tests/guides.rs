@@ -69,13 +69,16 @@ fn examples(text: &str) -> Vec<Example> {
 }
 
 /// Every example in the testing guide, in both languages, builds and
-/// passes under `cuno test`: written into a package of its own, with an
-/// empty `main` beside it, under clang.
+/// passes: written into a package of its own, with an empty `main` beside
+/// it, under clang. An example with a file in `benches/` runs under `cuno
+/// bench` and every benchmark it writes is measured; any other runs under
+/// `cuno test` and every test it writes passes.
 ///
 /// Mutation: change `eq(add(1, 2), 3)` to `eq(add(1, 2), 4)` in
 /// `docs/en/guides/testing.md`, or tag the `tests/calc_test.cpp` block
-/// ```` ```c++ ````, or change the first `#ifdef CUNO_TEST` to `#ifdef NEVER`; this test
-/// fails, naming the section.
+/// ```` ```c++ ````, or change the first `#ifdef CUNO_TEST` to `#ifdef NEVER`, or
+/// delete the `cuno_bench_loop` line of `benches/sum.c`; this test fails,
+/// naming the section.
 #[test]
 fn the_testing_guide_examples_pass() {
     if require(Compiler::Clang, Language::Cxx, "x.cpp", "x.exe").is_none() {
@@ -100,23 +103,33 @@ fn the_testing_guide_examples_pass() {
             for (file, contents) in &example.files {
                 project = project.file(file, contents);
             }
-            let run = project.cuno(&["test", "--compiler", "clang"]);
-            // Every test the example writes ran and passed: `running 0
-            // tests` is also `ok`, so passing alone would not say it ran.
+            let bench = example
+                .files
+                .iter()
+                .any(|(file, _)| file.starts_with("benches/"));
+            let (command, macro_call, result) = if bench {
+                ("bench", "bench(\"", "bench result: ok. ")
+            } else {
+                ("test", "test(\"", "test result: ok. ")
+            };
+            let run = project.cuno(&[command, "--compiler", "clang"]);
+            // Every test or benchmark the example writes ran and passed:
+            // `running 0 tests` is also `ok`, so passing alone would not say
+            // it ran.
             let written: usize = example
                 .files
                 .iter()
-                .map(|(_, code)| code.matches("test(\"").count())
+                .map(|(_, code)| code.matches(macro_call).count())
                 .sum();
             let passed: usize = run
                 .stderr
                 .lines()
-                .filter_map(|line| line.strip_prefix("test result: ok. "))
+                .filter_map(|line| line.strip_prefix(result))
                 .filter_map(|rest| rest.split(' ').next()?.parse::<usize>().ok())
                 .sum();
             assert!(
                 run.code == Some(0) && written > 0 && passed == written,
-                "{path}, \"{}\": exit {:?}, {passed} of {written} tests passed\n{}",
+                "{path}, \"{}\": cuno {command} exit {:?}, {passed} of {written} passed\n{}",
                 example.section,
                 run.code,
                 run.stderr

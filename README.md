@@ -62,7 +62,7 @@ No `CMakeLists.txt`, no `.clang-format`, no build directory to remember. That's 
 
 - **Fast builds**: incremental and parallel, with `dev` and `release` profiles.
 - **One config file**: layer settings per OS, compiler and profile on top of `[build]`. Write `warnings-as-errors = true` once and cuno turns it into `/WX` or `-Werror`.
-- **Testing built in**: write tests in C or C++, next to your code or in `tests/`. Nothing extra to install, and every test runs in its own process.
+- **Testing built in**: write tests in C or C++, next to your code or in `tests/`, with nothing to install. Every test runs in its own process under a time limit, so a crash or a hang fails that test alone. Sanitizers and coverage are one line in a profile, which cuno turns into each compiler's flags and tools; JUnit reports and benchmarks are built in too, and GoogleTest, Catch2 and doctest tests run the same way.
 - **Formatting and linting**: clang-format and clang-tidy, configured straight from `Cuno.toml`.
 - **Dependencies**: `cuno add` builds any library or SDK that has a recipe. cuno packages come from Git, a URL or a local path, locked in `Cuno.lock`.
 - **Made for games**: build without exceptions or RTTI, with the C runtime linked right into your executable.
