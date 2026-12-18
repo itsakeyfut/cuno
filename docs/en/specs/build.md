@@ -73,7 +73,7 @@ The next build runs only the steps for which one of these holds.
 - A header found only in the including file's directory is not checked. `#include "..."` searches there first, so no place is searched ahead of it.
 - For a link, the library file names above for every name in `links` (including one not found in `lib-dirs` and read from the system).
 
-If any combination of these places and names that did not exist when the record was made now exists, the step runs. One that already existed then (one later in the search order, which was not read) does not count as a change. But if one of them was modified 2 seconds or less before the step started, or later, the step is not recorded, as with an input (whether the compiler saw it before or after it was made cannot be told).
+If any combination of these places and names that did not exist when the record was made now exists, the step runs. One that already existed then (one later in the search order, which was not read) does not count as a change. But if one of them was modified at or after the time the step started (see below), the step is not recorded, as with an input (whether the compiler saw it before or after it was made cannot be told).
 
 - Reason: the search order differs between compilers. Checking every place that may be searched, without reproducing the order, and looking only at what differs from the time of the record misses nothing on any compiler, and does not rerun a step every time because of an unrelated file of the same name. The only extra runs come when a file with the same name as a header or library read newly appears in a place later in the search order.
 
@@ -83,9 +83,21 @@ A step that fails is not recorded. The next build always runs it.
 
 Nor is a step recorded when one of its inputs was modified while it ran (whether the compiler read it before or after the change cannot be told). The next build runs it.
 
-An input modified 2 seconds or less before the step starts, or later, is also treated as modified while the step ran. But an input that cuno itself finished writing earlier in the same build, before the step started (such as the objects a link reads, or a source or header a custom rule generated), gets no such margin.
+**The time a step started** is measured on the file system's clock. Just before a step starts, cuno writes a small file beside the step's output and takes that file's modification time as the time the step started. An input modified at or after this time is treated as modified while the step ran.
 
-- Reason: file modification times are stamped by a coarser clock than the one that measures when a step starts, so a file saved just after the start can get a modification time before it (from a few to a dozen or so milliseconds on Windows; in 2-second units on FAT file systems). Without the margin, cuno would record a step whose compiler may have read the old content. The only cost of the margin is that a file saved just before a build is compiled once more by the next build. An input cuno itself has just made is finished before the step starts, so it cannot race a user's edit. Giving it the margin would put a link's objects inside it every time, and every build would link again with nothing changed.
+- Reason: an input's modification time is stamped by the file system's clock, which ticks differently from the clock cuno's process reads. A file saved just after the start can carry a time earlier than the start as the process's clock measures it (by a few milliseconds to a dozen or so on Windows). Comparing two times stamped by the same file system's clock does not confuse the two ticks. With the process's clock and a 2-second margin, any input saved less than 2 seconds before the start kept the step from being recorded, so a step compiled by the build right after an edit was compiled again by the next build (#871).
+
+An input whose modification time has a sub-second part of exactly 0 is taken to be on a file system with a coarse clock (2-second units on FAT), and is treated as modified while the step ran if it was modified at or after 2 seconds before the time the step started.
+
+- Reason: when an input is on a file system with a coarse clock, other than the one holding the file the start was measured by, its time is truncated, and a file saved just after the start looks earlier than the start. A sub-second part of exactly 0 also comes from a tool that sets times in whole seconds. The margin is not needed there, and costs only compiling once more on the next build.
+
+An input that cuno itself finished writing earlier in the same build, before the step started (such as the objects a link reads, or a source or header a custom rule generated), is not treated as modified while the step ran.
+
+- Reason: cuno finishes writing it before the step starts, so it cannot race a user's edit.
+
+**Deciding by the state at the start of the build**: the modification time and size of an input are checked only once per file in a build, and that build's decisions use those values. If an input is edited during a build, that build still decides by the state at its start, and the edit is found as a change by the next build (the record holds the state at the start). A file cuno writes during the same build (an object, or a header a custom rule generates) is written before any step that reads it is judged, since a step is judged only once the steps it waits for are done, so it is judged by its value as written.
+
+- Reason: checking the modification time of every input for each step made a build with nothing changed check the same headers as many times as there are steps, and the more parallel it ran, the slower it got (#868). An edit during a build that is not picked up by that build is always picked up by the next, so the build never keeps reporting success with stale code.
 
 For the same reason, a step is not recorded when one of its inputs is dated after the moment the step finishes and is recorded (in the future). Every build runs that step until that input's time has passed.
 

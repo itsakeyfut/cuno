@@ -283,9 +283,6 @@ enum Report {
     /// It ran, and was left unrecorded for the files dated in the future
     /// given, if any.
     Ran(Output, Vec<PathBuf>),
-    /// It was up to date and did not run, with what it printed when it
-    /// last succeeded.
-    UpToDate(Vec<u8>),
 }
 
 /// Runs `graph` with `env` in `cwd`, at most `jobs` steps at a time, each
@@ -311,7 +308,14 @@ pub fn execute(
     let (done, finished) = mpsc::channel::<(usize, Report)>();
     std::thread::scope(|scope| {
         loop {
-            if failed.is_empty() {
+            // Passes until one finds no step up to date: a step found up to
+            // date here finishes at once, and a step waiting for it may come
+            // before it in the graph, so another pass looks again. Without
+            // it, that step would never start, and the build would end with
+            // it unrun and report success.
+            let mut checked = true;
+            while failed.is_empty() && checked {
+                checked = false;
                 for (i, step) in graph.steps.iter().enumerate() {
                     if running >= jobs {
                         break;
@@ -319,6 +323,20 @@ pub fn execute(
                     let ready = state[i] == State::Waiting
                         && step.after.iter().all(|&a| state[a] == State::Done);
                     if !ready {
+                        continue;
+                    }
+                    // Checked here rather than on a thread of its own: with
+                    // each file stat'ed once per build, a check is mostly
+                    // lookups, and checks on many threads contend on the file
+                    // system and the records' locks (#868). A check that
+                    // panics runs the step, as a check that fails would.
+                    if let Some(records) = records
+                        && std::panic::catch_unwind(AssertUnwindSafe(|| records.up_to_date(step)))
+                            .unwrap_or(false)
+                    {
+                        state[i] = State::Done;
+                        replay(step, records.saved_output(step), on);
+                        checked = true;
                         continue;
                     }
                     state[i] = State::Running;
@@ -346,11 +364,6 @@ pub fn execute(
                         // A panic is a failure that still reports back, so
                         // the wait below always ends.
                         let report = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                            if let Some(records) = records
-                                && records.up_to_date(step)
-                            {
-                                return Report::UpToDate(records.saved_output(step));
-                            }
                             let _ = done.send((i, Report::Starting));
                             // A rule runs in its own package's root, the
                             // directory its relative paths are written from
@@ -401,21 +414,6 @@ pub fn execute(
             match report {
                 Report::Starting => on(Event::Started(step)),
                 Report::Line(line) => on(Event::Line(step, &line)),
-                Report::UpToDate(saved) => {
-                    running -= 1;
-                    state[i] = State::Done;
-                    // What it printed last time, with the color requested
-                    // then removed when no color is requested now
-                    // (`docs/en/specs/commands.md`, "Format").
-                    if !saved.is_empty() {
-                        let saved = if step.color.is_empty() && step.takes_color {
-                            cuno_core::without_color(&saved)
-                        } else {
-                            saved
-                        };
-                        on(Event::Replayed(step, &saved));
-                    }
-                }
                 Report::Ran(output, ahead) => {
                     running -= 1;
                     on(Event::Finished(step, &output));
@@ -437,6 +435,21 @@ pub fn execute(
     } else {
         Err(Failed(failed))
     }
+}
+
+/// Shows what an up-to-date step printed when it last ran, with the color
+/// requested then removed when no color is requested now
+/// (`docs/en/specs/commands.md`, "Format").
+fn replay(step: &Step, saved: Vec<u8>, on: &mut dyn FnMut(Event<'_>)) {
+    if saved.is_empty() {
+        return;
+    }
+    let saved = if step.color.is_empty() && step.takes_color {
+        cuno_core::without_color(&saved)
+    } else {
+        saved
+    };
+    on(Event::Replayed(step, &saved));
 }
 
 /// How Ninja starts each line it prints while a recipe builds: the edges
@@ -486,6 +499,7 @@ fn perform(
     let started = SystemTime::now();
     // As it is shown, so what is kept is what was shown.
     let output = without_echo(step, run(step, (env, rule_env), cwd, spawner, on_line));
+
     if !output.success {
         return (output, Vec::new());
     }
@@ -1775,6 +1789,44 @@ mod tests {
             during,
         };
         (root, Graph { steps: vec![step] }, spawner)
+    }
+
+    /// A link that waits for a compile, both recorded: a second build runs
+    /// neither, and a step listed before the up-to-date step it waits for
+    /// still runs once that step is found up to date.
+    ///
+    /// Mutations:
+    /// - never find a step with dependencies up to date
+    /// - check steps in one pass only
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_chain_of_up_to_date_steps_runs_nothing_and_a_late_waiter_still_runs() {
+        let (dir, graph, spawner) = compile_case(Box::new(|| {}));
+        let root = dir.path();
+        let compile = graph.steps[0].clone();
+        let link = |after: usize, name: &str| Step {
+            kind: StepKind::Link { bin: name.into() },
+            output: root.join(format!("{name}.exe")),
+            headers: None,
+            reads: Vec::new(),
+            after: vec![after],
+            ..compile.clone()
+        };
+        let chain = Graph {
+            steps: vec![compile.clone(), link(0, "app")],
+        };
+        build(root, &chain, &spawner).unwrap();
+        assert_eq!(spawner.runs.load(Ordering::SeqCst), 2);
+        build(root, &chain, &spawner).unwrap();
+        assert_eq!(spawner.runs.load(Ordering::SeqCst), 2, "nothing reran");
+        // A step listed first that waits for the compile, which is up to date.
+        let late = Graph {
+            steps: vec![link(1, "late"), compile],
+        };
+        build(root, &late, &spawner).unwrap();
+        assert_eq!(spawner.runs.load(Ordering::SeqCst), 3, "the late step ran");
+        assert!(root.join("late.exe").is_file());
     }
 
     fn build(root: &Path, graph: &Graph, spawner: &Compiles) -> Result<(), Failed> {
