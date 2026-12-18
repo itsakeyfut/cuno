@@ -198,6 +198,7 @@ cuno/
 | serde + toml | Loading configuration files |
 | toml_edit | Rewriting configuration files (`cuno add`, `cuno remove`, `cuno toolchain default`, keeping comments and other keys) |
 | serde_json | Reading and writing JSON (vswhere's output, MSVC's header dependencies, compile_commands.json, `cuno metadata`, `cuno ide vscode`, GoogleTest's and Catch2's test lists and results) |
+| xxhash-rust (XXH3) | Hashing input contents for the change-detection record (`cuno-engine`), to read large files such as the objects a link reads quickly (#869). Separate from the hash used for names on disk (FNV-1a) |
 | roxmltree | Reading XML (doctest's test lists and results; doctest does not write JSON) |
 | yaml-rust2 | Reading a hand-written `.clang-format` / `.clang-tidy` (when `cuno init` takes them in) |
 | semver | Comparing package versions |

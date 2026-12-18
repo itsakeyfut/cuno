@@ -198,6 +198,7 @@ cuno/
 | serde + toml | 設定ファイルの読み込み |
 | toml_edit | 設定ファイルの書き換え（`cuno add`、`cuno remove`、`cuno toolchain default`。コメントとほかのキーを残す） |
 | serde_json | JSON の読み書き（vswhere の出力、MSVC のヘッダ依存、compile_commands.json、`cuno metadata`、`cuno ide vscode`、GoogleTest・Catch2 のテストの一覧と結果） |
+| xxhash-rust（XXH3） | 差分判定の記録に残す、入力の内容のハッシュ（`cuno-engine`）。リンクが読むオブジェクトなど大きなファイルを速く読むため（#869）。ディスク上の名前に使うハッシュ（FNV-1a）とは別 |
 | roxmltree | XML の読み取り（doctest のテストの一覧と結果。doctest は JSON を書かない） |
 | yaml-rust2 | 手書きの `.clang-format` / `.clang-tidy` の読み込み（`cuno init` が取り込むとき） |
 | semver | パッケージのバージョンの比較 |
