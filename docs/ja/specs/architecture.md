@@ -205,7 +205,8 @@ Lua の組み込み（`cuno-script`）は未実装で、使うライブラリは
 
 - クレートごとのユニットテスト。
 - 実際にコンパイラ（MSVC、Clang、GCC）を呼ぶ結合テスト（`tests/`）。
-- CI: GitHub Actions。プルリクエストでは Windows と Linux のランナーでテストし、main では macOS のランナーも加える。
+- CI: GitHub Actions。プルリクエストでも main でも、Windows・Linux・macOS のランナーでテストする。macOS のランナーが割り当てられずに取り消されたジョブ（ステップが 1 つも動いていないもの）は、失敗ではないので実行し直す。`install.sh` を macOS で確かめるジョブは、main とリリースのブランチだけで動かす。
+  - 理由: macOS でだけ壊れる変更（#970）が main に入ると、main が赤いあいだ、ほかの失敗も見えなくなる。ランナーの取り消しは手間だが、テストが動かないまま通ったことにはならない。
 
 ## Rust
 
