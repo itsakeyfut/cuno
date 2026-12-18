@@ -536,7 +536,7 @@ impl CunoError for BuildError {
             }
             BuildError::ReservedName { .. } => Some(format!(
                 "name the executable otherwise with [[bin]] name; {} are cuno's",
-                crate::layout::profile_dirs_listed()
+                crate::layout::profile_subdirs_listed()
             )),
             // The in-source tests are named after the package, which is
             // the other thing that can be renamed.

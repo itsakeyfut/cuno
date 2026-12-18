@@ -92,7 +92,7 @@ fn every_refusal_says_what_to_do() {
 /// executable, may be so named (`commands.md`, "`cuno new <path>`").
 ///
 /// Mutations:
-/// - delete either call of `profile_dir_named` in `new.rs`
+/// - delete either call of `profile_subdir_named` in `new.rs`
 /// - compare with case
 /// - refuse the name with `--lib` too
 /// - give it another exit code
@@ -135,6 +135,14 @@ fn a_name_of_cuno_s_directories_is_refused_by_new_and_init() {
     );
     let written: Vec<_> = std::fs::read_dir(p.path().join("gen")).unwrap().collect();
     assert!(written.is_empty(), "init wrote {written:?}");
+    std::fs::create_dir(p.path().join("coverage")).unwrap();
+    p.cuno(&["init", "coverage", "--vcs", "none"]).assert(
+        2,
+        "",
+        "error: `coverage` cannot name a package: its executable would take the name of cuno's `coverage` directory\n\
+         help: choose another name; bench, coverage, gen, lib, obj and test are cuno's\n\
+         help: name the package with --name\n",
+    );
     let lib = p.cuno(&["new", "test", "--lib", "--vcs", "none"]);
     assert_eq!(lib.code, Some(0), "{}", lib.stderr);
 }

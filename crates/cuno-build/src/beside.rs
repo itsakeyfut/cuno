@@ -34,10 +34,10 @@ pub(crate) struct Placement {
 
 /// Whether `relative`, a path a placement copies to, is cuno's own: a list,
 /// a file cuno keeps there, or inside one of its directories
-/// ([`crate::layout::ProfileDir`]).
+/// ([`crate::layout::ProfileSubdir`]).
 fn is_cunos(relative: &str) -> bool {
     let first = relative.split('/').next().unwrap_or(relative);
-    first.starts_with(".cuno") || crate::layout::profile_dir_named(first).is_some()
+    first.starts_with(".cuno") || crate::layout::profile_subdir_named(first).is_some()
 }
 
 /// What `graph`'s rule steps marked `beside-executables` copy into each
@@ -312,12 +312,16 @@ mod tests {
     /// A path that is cuno's own (a list, one of its directories) or a file
     /// the build writes in the directory is refused, naming the package.
     ///
-    /// Mutation: drop either check; this test fails.
+    /// Mutation: drop either check, or refuse only some of cuno's
+    /// directories; this test fails.
     #[test]
     fn a_copy_cannot_replace_what_cuno_makes() {
         assert!(is_cunos(".cuno-beside-app"));
         assert!(is_cunos("obj/x"));
         assert!(is_cunos("Test/x"));
+        for dir in crate::layout::ProfileSubdir::ALL {
+            assert!(is_cunos(&format!("{}/x", dir.name())), "{dir:?}");
+        }
         assert!(!is_cunos("data/x.txt"));
         assert!(!is_cunos("objects/x"));
     }

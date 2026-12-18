@@ -482,7 +482,7 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
             "[package]\nname = \"engine\"\nversion = \"0.1.0\"\n\n[lib]\n",
         )
         .file("ws/engine/src/engine.cpp", "int engine_value() { return 7; }\n")
-        .file("ws/engine/src/bin/bench.cpp", "int main() { return 0; }\n")
+        .file("ws/engine/src/bin/perf.cpp", "int main() { return 0; }\n")
         .file(
             "ws/game/Cuno.toml",
             "[package]\nname = \"game\"\nversion = \"0.1.0\"\n\n[dependencies]\ntools = { path = \"../../tools\" }\n",
@@ -515,7 +515,7 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
         [
             "cuno: build",
             "cuno: test",
-            "cuno: run bench",
+            "cuno: run perf",
             "cuno: run game"
         ]
     );
@@ -543,7 +543,7 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
             .find(|c| c["name"] == format!("Debug {name}"))
             .unwrap_or_else(|| panic!("no {name}: {launch}"))
     };
-    for (name, dir) in [("bench", "engine"), ("game", "game")] {
+    for (name, dir) in [("perf", "engine"), ("game", "game")] {
         let c = named(name);
         assert_eq!(c["program"], exe(name), "{c}");
         assert_eq!(c["cwd"], format!("${{workspaceFolder}}/{dir}"), "{c}");

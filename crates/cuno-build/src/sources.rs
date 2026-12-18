@@ -542,7 +542,7 @@ pub fn check_body(root: &Path, manifest: &Manifest, body: &[Source]) -> Result<(
 
 /// Refuses an executable of the package at `root` named as a directory
 /// the build makes beside the executables, in any case and on any target
-/// ([`crate::layout::profile_dir_named`]): on Linux the executable would
+/// ([`crate::layout::profile_subdir_named`]): on Linux the executable would
 /// be that directory's path, and a project must not build on one system
 /// and fail on another (`project-layout.md`, "Entry files and package
 /// body"). Checked for the package whose executables are built, not for
@@ -550,7 +550,7 @@ pub fn check_body(root: &Path, manifest: &Manifest, body: &[Source]) -> Result<(
 pub fn check_executable_names(root: &Path, bins: &[Bin]) -> Result<(), BuildError> {
     let root = paths::lexical(root);
     for bin in bins {
-        if let Some(dir) = crate::layout::profile_dir_named(&bin.name) {
+        if let Some(dir) = crate::layout::profile_subdir_named(&bin.name) {
             return Err(BuildError::ReservedName {
                 name: bin.name.clone(),
                 dir,
