@@ -7,5 +7,5 @@
 cuno_test("trim keeps the spaces inside") {
     auto trimmed = trim("  one comfortable tool  ");
     cuno_require_eq(trimmed.size(), std::size_t{20});
-    cuno_check(trimmed == "one comfortable tool");
+    cuno_check_eq(trimmed, "one comfortable tool");
 }
