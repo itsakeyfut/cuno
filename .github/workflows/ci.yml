@@ -179,9 +179,9 @@ jobs:
   # (docs/en/specs/dependencies.md, "Building"). A release is built from a
   # release branch, so nothing is released untried on macOS. Pull requests
   # may run it again once cuno has more users on macOS.
-  # Windows runs its tests as two jobs by what they cover, as its runner is
-  # CPU-bound and a single job ran past 12 minutes; elsewhere one job runs
-  # them all.
+  # Windows runs its tests as three jobs by what they cover, as its runner
+  # is CPU-bound and a single job ran past 12 minutes; elsewhere one job
+  # runs them all.
   test:
     name: Test (${{ matrix.os }}${{ matrix.part != 'all' && format(', {0}', matrix.part) || '' }})
     strategy:
@@ -194,6 +194,8 @@ jobs:
             part: build
           - os: windows-latest
             part: project
+          - os: windows-latest
+            part: examples
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -257,11 +259,13 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # On Windows, `build` runs what checks cuno's builds: the build,
       # check and run commands, toolchains, workspaces, libraries, and
-      # dependencies and recipes. `project` runs every other target: `cuno
-      # test`, the examples, the other commands, the documents' checks, and
-      # the unit and doc tests, with each file under tests/ not listed for
-      # `build` found by listing them, so a new one runs without editing
-      # this. Elsewhere: everything.
+      # dependencies and recipes. `examples` runs the two slowest files
+      # left: the examples and the test frameworks, which build GoogleTest
+      # and Catch2. `project` runs every other target: `cuno test`, the other
+      # commands, the documents' checks, and the unit and doc tests, with
+      # each file under tests/ not listed for the other two found by
+      # listing them, so a new one runs without editing this. Elsewhere:
+      # everything.
       - name: Run the tests
         shell: bash
         env:
@@ -271,20 +275,27 @@ jobs:
             clean windows_environment toolchain toolchains toolchain_detection
             compiler_selection workspaces workspace library recipes
             dependencies git_dependencies url_dependencies dependency_commands
+          EXAMPLES: examples test_frameworks
         run: |
           build=()
+          examples=()
           project=()
           for file in tests/*.rs; do
             name=$(basename "$file" .rs)
             case " $BUILD " in
-              *" $name "*) build+=(--test "$name") ;;
+              *" $name "*) build+=(--test "$name"); continue ;;
+            esac
+            case " $EXAMPLES " in
+              *" $name "*) examples+=(--test "$name") ;;
               *) project+=(--test "$name") ;;
             esac
           done
           test "${#build[@]}" -eq $((2 * $(wc -w <<< "$BUILD"))) || { echo "a file named in BUILD is missing"; exit 1; }
+          test "${#examples[@]}" -eq $((2 * $(wc -w <<< "$EXAMPLES"))) || { echo "a file named in EXAMPLES is missing"; exit 1; }
           status=0
           case "$PART" in
             build) cargo test --locked --no-fail-fast -p cuno "${build[@]}" || status=1 ;;
+            examples) cargo test --locked --no-fail-fast -p cuno "${examples[@]}" || status=1 ;;
             project)
               cargo test --locked --no-fail-fast --workspace --lib --bins || status=1
               cargo test --locked --no-fail-fast -p cuno "${project[@]}" || status=1
