@@ -18,6 +18,7 @@
 
 mod support;
 
+use std::io::Write;
 use std::path::Path;
 
 use support::compilers::{Compiler, Language, require, require_llvm_tool};
@@ -169,7 +170,9 @@ fn custom_profiles(example: &Path) -> Vec<String> {
     let manifest = std::fs::read_to_string(example.join("Cuno.toml")).unwrap_or_default();
     manifest
         .lines()
-        .filter_map(|line| line.trim().strip_prefix("[profile.")?.strip_suffix(']'))
+        // A comment after the header is left out, so it hides no profile.
+        .map(|line| line.split('#').next().unwrap_or(line).trim())
+        .filter_map(|line| line.strip_prefix("[profile.")?.strip_suffix(']'))
         .filter(|name| !name.contains('.') && !["dev", "release"].contains(name))
         .map(str::to_owned)
         .collect()
@@ -349,7 +352,9 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
     // expectation is either the results, `expected/test.<profile>.txt`, or
     // the refusal this compiler gives, `test.<profile>.<compiler>.refused.txt`
     // (narrowed by system where the refusal is one system's). A compiler
-    // with neither fails here: a combination is never skipped unsaid.
+    // with neither fails here: a combination is never skipped unsaid. A
+    // coverage profile's report is `coverage.<profile>.txt`, or
+    // `coverage.<profile>.<compiler>.txt` where a compiler counts otherwise.
     let system = std::env::consts::OS;
     for profile in custom_profiles(example) {
         let refused = first_expected(
@@ -359,14 +364,7 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
                 format!("test.{profile}.{name}.refused.txt"),
             ],
         );
-        let results = first_expected(
-            example,
-            &[
-                format!("test.{profile}.{name}.txt"),
-                format!("test.{profile}.{system}.txt"),
-                format!("test.{profile}.txt"),
-            ],
-        );
+        let results = first_expected(example, &[format!("test.{profile}.txt")]);
         let run = project.cuno(&["-q", "test", "--compiler", name, "--profile", &profile]);
         let err = run.stderr.replace("\r\n", "\n");
         let what = at(&format!("test --profile {profile}"));
@@ -376,13 +374,29 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
                 assert_eq!(refusal_lines(&err), want, "{what} was refused otherwise");
             }
             (None, Some(want)) => {
-                // A compiler whose coverage tools are missing is like a
-                // missing compiler: this host cannot run it.
+                // A compiler whose coverage tools are missing is treated as
+                // a missing compiler is (`support::compilers::on_missing`):
+                // a failure on CI, and elsewhere unless skipping is allowed.
+                // Only the missing-tool refusals (`build.rs`): another
+                // refusal, such as a profile without debug information, is
+                // a failure like any other.
+                let first = err.lines().next().unwrap_or("");
                 if run.code == Some(3)
-                    && err.starts_with("error: coverage with ")
-                    && err.contains(" needs ")
+                    && first.starts_with("error: coverage with ")
+                    && (first.contains(", which is not beside ")
+                        || first.contains(", which this Visual Studio does not have"))
                 {
-                    eprintln!("{what}: skipped, {}", err.lines().next().unwrap_or(""));
+                    let ci = std::env::var_os("CI").is_some_and(|v| v == "true");
+                    let allow =
+                        std::env::var_os("CUNO_TEST_ALLOW_MISSING").is_some_and(|v| v == "1");
+                    let missing = first;
+                    assert!(
+                        allow && !ci,
+                        "{what}: {missing}; install the compiler's coverage tools, or set CUNO_TEST_ALLOW_MISSING=1 to skip"
+                    );
+                    // Written to stderr directly: `eprintln!` is captured
+                    // and shown only for failing tests.
+                    let _ = writeln!(std::io::stderr(), "{what}: skipped, {missing}");
                     continue;
                 }
                 assert_eq!(run.code, Some(0), "{what}:\n{err}");
@@ -391,19 +405,24 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
                     want,
                     "{what} reported other results:\n{err}"
                 );
-                if let Some(want) = first_expected(
+                // A run that reports coverage must have its report
+                // expected, so a missing file cannot pass unchecked.
+                let coverage = lines_starting(&err, "coverage:");
+                let want = first_expected(
                     example,
                     &[
                         format!("coverage.{profile}.{name}.txt"),
-                        format!("coverage.{profile}.{system}.txt"),
                         format!("coverage.{profile}.txt"),
                     ],
-                ) {
-                    assert_eq!(
-                        lines_starting(&err, "coverage:"),
-                        want,
-                        "{what} reported other coverage:\n{err}"
-                    );
+                );
+                match want {
+                    Some(want) => {
+                        assert_eq!(coverage, want, "{what} reported other coverage:\n{err}")
+                    }
+                    None => assert!(
+                        coverage.is_empty(),
+                        "{what} reported coverage and expected/ has no coverage.{profile}.txt"
+                    ),
                 }
             }
             (None, None) => {

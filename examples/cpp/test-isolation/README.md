@@ -13,15 +13,15 @@ cuno test
 
 The results are the same either way. If a group's process fails, cuno runs that group's tests again, one process each, so the failing test and its output are reported as they would be without batching.
 
-What batching changes is what a test can see of the tests before it. These two tests count in a `static` variable:
+What batching changes is what a test can see of the tests before it in the same process. Here the second test counts on the first having run:
 
 ```cpp
 static int calls = 0;
 
-cuno_test("first call") { cuno_check_eq(++calls, 1); }
-cuno_test("second call") { cuno_check_eq(++calls, 1); }
+cuno_test("first call") { ++calls; }
+cuno_test("second call sees the first") { cuno_check_eq(calls, 1); }
 ```
 
-One process per test starts each with `calls` at zero, and both pass. In a batch, the second test sees the first one's count and fails. The tests in this example make a `Counter` of their own instead, so they pass under either setting. This is why the default is `"process"`. See the [Testing guide](https://itsakeyfut.github.io/cuno/guides/testing.html#running-tests-together).
+With one process per test, the second test starts with `calls` at zero and fails, which is right: on its own it is wrong. In a batch that holds both, it sees the first test's count and passes, so a broken test is reported as passed. Tests are grouped only when there are more of them than tests run in parallel, so a few tests may still run one per process. The tests in this example make a `Counter` of their own instead, so they pass under either setting and fail under either when they should. This is why the default is `"process"`. See the [Testing guide](https://itsakeyfut.github.io/cuno/guides/testing.html#running-tests-together).
 
 What each executable prints is in `expected/`, and `expected/test.txt` holds the `test result:` line of each test executable without its time; the repository's tests compare against both.
