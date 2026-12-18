@@ -54,7 +54,9 @@ export default defineConfig({
   lastUpdated: false,
   // The logo and the terminal recording live in the repository's assets/,
   // beside the README that also shows them, and are served from there.
-  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${BASE}logo.svg` }]],
+  // The query changes when the icon does: browsers cache a favicon apart from
+  // the page and keep it across visits.
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${BASE}logo.svg?v=2` }]],
   vite: {
     publicDir: fileURLToPath(new URL('../../assets/', import.meta.url)),
     resolve: {

@@ -1,7 +1,6 @@
 ---
 layout: home
 hero:
-  name: cuno
   text: C/C++ 開発を、もっと軽やかに
   tagline: ビルド、実行、テスト、整形、静的解析。必要なのは Cuno.toml ひとつと cuno コマンドだけ。
   actions:

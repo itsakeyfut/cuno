@@ -1,7 +1,6 @@
 ---
 layout: home
 hero:
-  name: cuno
   text: C and C++ development, without the friction
   tagline: Build, run, test, format and lint. All you need is one Cuno.toml and the cuno command.
   actions:
