@@ -38,7 +38,7 @@ gtest_discover_tests(calc_test)
 - **止まることも確かめられる**: 不正な入力で `abort` や `assert` が止めることを、標準エラーの文言まで含めて確かめられます。GoogleTest の death test に当たるもので、C のテストでも使えます（[テストの仕様](../specs/testing.md#クラッシュを期待するテスト)）。
 - **実行されなかったテストを、成功と報告しない**: 結果は、プログラムの出力ではなくファイルで cuno に渡します。テストを 1 つも登録しない `tests/` のファイルはエラーです。最適化したビルド（`lto = true`）でも、テストの登録は消えません（[テストの仕様](../specs/testing.md#cuno-とテスト実行ファイルの約束事)）。
 - **並列に動かしても、出力が混ざらない**: 標準出力と標準エラー出力はテストごとに捕まえ、失敗したテストの分だけ表示します（[テストの仕様](../specs/testing.md#実行)）。
-- **サニタイザ、カバレッジ、JUnit を、コンパイラによらず同じ設定で**: プロファイルに 1 行書けば、MSVC・clang-cl・clang・GCC のそれぞれに合う引数と道具を cuno が選びます。コンパイラが持たないもの（MSVC の UndefinedBehaviorSanitizer など）は、エラーで知らせます。サニタイザは依存にも付きます（[テストの仕様](../specs/testing.md#サニタイザ)）。
+- **サニタイザとカバレッジを、コンパイラによらず同じ設定で**: プロファイルに 1 行書けば、MSVC・clang-cl・clang・GCC のそれぞれに合う引数と道具を cuno が選びます。コンパイラが持たないもの（MSVC の UndefinedBehaviorSanitizer など）は、エラーで知らせます。サニタイザは依存にも付きます（[テストの仕様](../specs/testing.md#サニタイザ)）。CI 向けの JUnit の報告も、どのフレームワークのテストも同じ形で書きます（[テストの仕様](../specs/testing.md#junit-の報告)）。
 - **GoogleTest・Catch2・doctest にも同じ実行を**: これらで書いたテストも、cuno が取ってきてビルドし、1 テスト 1 プロセス、時間制限、同じ表示で動かします（[テストの仕様](../specs/testing.md#b-の要件)）。
 - **ベンチマークも同じ書き方で**: `benches/` に同梱のヘッダで書き、`cuno bench` で測ります（[テストの仕様](../specs/testing.md#ベンチマーク)）。
 
@@ -113,6 +113,13 @@ cuno_test("clamp keeps values in range") {
 ## `tests/` に書く
 
 公開している使い方を外から確かめたいときは、テストを `tests/` に置きます。`tests/` の直下のファイルごとに 1 つのテスト実行ファイルになり、パッケージ本体とリンクされます（[テストの仕様](../specs/testing.md#実行)）。
+
+パッケージ本体に、次の関数があるとします。
+
+```cpp
+// src/calc.cpp
+int add(int a, int b) { return a + b; }
+```
 
 ```cpp
 // tests/calc_test.cpp
@@ -234,6 +241,7 @@ isolation = "batch"
 
 - 組のプロセスが失敗したら、その組のテストを 1 テスト 1 プロセスで動かし直します。失敗したテストの特定と、その出力は、1 テスト 1 プロセスのときと同じです。
 - 前のテストが変えたグローバル変数が次のテストに残るので、単独なら失敗するテストが通ることがあります。そのため既定は `"process"` です。
+- カバレッジを取るプロファイルでは、`"batch"` でも 1 テスト 1 プロセスで動かします。まとめると、動かし直したテストの行が 2 回数えられるためです（[テストの仕様](../specs/testing.md#カバレッジ)）。
 
 ## サニタイザで動かす
 
@@ -251,8 +259,8 @@ cuno test --profile asan
 
 - サニタイザを付けたビルドは、そのプロファイルの出力先に置かれます。ふだんのビルドと混ざらず、切り替えても全部をビルドし直しません。
 - 依存にも同じサニタイザが付きます。パス依存とワークスペースのメンバーに加え、CMake でビルドするレシピのライブラリも、同じサニタイザでビルドします（[ビルドの仕様](../specs/build.md#サニタイザ)、[依存ライブラリの仕様](../specs/dependencies.md#ビルド)）。
-- `"address"`（AddressSanitizer）はどのコンパイラでも使えます。ただし Windows の MinGW GCC は除きます。`"undefined"`（UndefinedBehaviorSanitizer）は、MSVC と MinGW GCC 以外で使えます。使えない組み合わせはエラーになります（[ビルドの仕様](../specs/build.md#サニタイザ)）。
-- Windows では、サニタイザの DLL を cuno が `PATH` に置くので、設定は要りません。
+- `"address"`（AddressSanitizer）はどのコンパイラでも使えます。ただし Windows の MinGW GCC は除きます。`"undefined"`（UndefinedBehaviorSanitizer）は、MSVC と MinGW GCC 以外で使えます。ただし Windows の clang と clang-cl では、C++ のコードがあるとき、`"undefined"` だけを既定の `runtime = "dynamic"` では使えません。`"address"` と一緒に書くか、`runtime = "static"` にします。使えない組み合わせはエラーになります（[ビルドの仕様](../specs/build.md#サニタイザ)）。
+- Windows では、サニタイザの DLL を cuno が `PATH` に置くので、設定は要りません。DLL が見つからないときは、`warning:` で知らせます。
 - `cuno_expect_crash` の文言にサニタイザの報告（`heap-buffer-overflow` など）を書けば、サニタイザが止めることを確かめるテストにもできます。
 
 ## カバレッジを取る
@@ -299,16 +307,24 @@ cuno test --junit target/junit.xml
 関数の速さは、`benches/` に書いたベンチマークで測ります。書き方はテストと同じく、同梱のヘッダの小文字のマクロです（[テストの仕様](../specs/testing.md#ベンチマーク)）。
 
 ```c
-// benches/parse.c
+// benches/sum.c
 #include <cuno/bench.h>
-#include "parse.h"
+#include <stdlib.h>
 
-cuno_bench("parse small") {
-    struct input in = make_input(100);   /* 測らない */
-    cuno_bench_loop {
-        cuno_bench_keep(parse(&in));     /* 測る */
+static long sum(const int *values, int n) {
+    long total = 0;
+    for (int i = 0; i < n; i++) {
+        total += values[i];
     }
-    free_input(&in);
+    return total;
+}
+
+cuno_bench("sum 1000") {
+    int *values = calloc(1000, sizeof *values);   /* 測らない */
+    cuno_bench_loop {
+        cuno_bench_keep(sum(values, 1000));       /* 測る */
+    }
+    free(values);
 }
 ```
 
@@ -317,11 +333,10 @@ cuno bench
 ```
 
 ```text
-running 2 benchmarks
-bench parse large ... 98,765 ns/iter (+/- 1,203)
-bench parse small ... 1,234 ns/iter (+/- 56)
+running 1 benchmark
+bench sum 1000 ... 312 ns/iter (+/- 4)
 
-bench result: ok. 2 measured; 0 failed; finished in 3.21s
+bench result: ok. 1 measured; 0 failed; finished in 0.91s
 ```
 
 - `cuno_bench_loop` の中だけを測ります。その外の準備と後片付けは測りません。
@@ -338,16 +353,7 @@ bench result: ok. 2 measured; 0 failed; finished in 3.21s
 framework = "googletest"
 ```
 
-```cpp
-// tests/calc_test.cpp
-#include <gtest/gtest.h>
-
-int add(int a, int b);
-
-TEST(Calc, Adds) {
-    EXPECT_EQ(add(1, 2), 3);
-}
-```
+`tests/` のファイルには、`TEST(Calc, Adds)` のように、そのフレームワークの書き方でテストを書きます。
 
 cuno は、そのフレームワークに次のことを足します（[テストの仕様](../specs/testing.md#b-の要件)）。
 

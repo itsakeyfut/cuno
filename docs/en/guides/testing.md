@@ -38,7 +38,7 @@ Needing to know the build system is one of the major complaints of GoogleTest us
 - **Stopping can be checked too**: you can check that `abort` or `assert` stops the code on bad input, down to the text on standard error. This is the counterpart of GoogleTest's death tests, and it works in C tests too ([Testing specification](../specs/testing.md#tests-that-expect-a-crash)).
 - **A test that never ran is never reported as passed**: results reach cuno through a file, not through the program's output. A file in `tests/` that registers no tests is an error. Even an optimized build (`lto = true`) keeps the test registrations ([Testing specification](../specs/testing.md#contract-between-cuno-and-test-executables)).
 - **Parallel runs without mixed output**: standard output and standard error are captured per test and shown only for the tests that failed ([Testing specification](../specs/testing.md#execution)).
-- **Sanitizers, coverage and JUnit with the same settings whatever the compiler**: write one line in a profile, and cuno picks the flags and tools that fit each of MSVC, clang-cl, clang and GCC. What a compiler does not have (MSVC's UndefinedBehaviorSanitizer, for example) is reported as an error. Sanitizers apply to dependencies too ([Testing specification](../specs/testing.md#sanitizers)).
+- **Sanitizers and coverage with the same settings whatever the compiler**: write one line in a profile, and cuno picks the flags and tools that fit each of MSVC, clang-cl, clang and GCC. What a compiler does not have (MSVC's UndefinedBehaviorSanitizer, for example) is reported as an error. Sanitizers apply to dependencies too ([Testing specification](../specs/testing.md#sanitizers)). The JUnit report for CI is also written in the same form for every framework's tests ([Testing specification](../specs/testing.md#junit-report)).
 - **The same runs for GoogleTest, Catch2 and doctest**: tests written with these are also fetched, built and run by cuno, with one process per test, the time limit and the same output ([Testing specification](../specs/testing.md#requirements-for-b)).
 - **Benchmarks are written the same way**: write them in `benches/` with the bundled header and measure them with `cuno bench` ([Testing specification](../specs/testing.md#benchmarks)).
 
@@ -113,6 +113,13 @@ cuno_test("clamp keeps values in range") {
 ## Writing tests in `tests/`
 
 To check the public usage from outside, put the tests in `tests/`. Each file directly under `tests/` becomes its own test executable, linked with the package body ([Testing specification](../specs/testing.md#execution)).
+
+Suppose the package body has this function.
+
+```cpp
+// src/calc.cpp
+int add(int a, int b) { return a + b; }
+```
 
 ```cpp
 // tests/calc_test.cpp
@@ -234,6 +241,7 @@ isolation = "batch"
 
 - If a group's process fails, cuno runs that group's tests again, one process per test. Which test failed, and its output, are reported the same way as with one process per test.
 - A global variable changed by one test stays changed for the next, so a test that would fail alone can pass. That is why the default is `"process"`.
+- A profile that measures coverage runs one process per test even with `"batch"`. Grouped, the lines of a test that was run again would be counted twice ([Testing specification](../specs/testing.md#coverage)).
 
 ## Running with sanitizers
 
@@ -251,8 +259,8 @@ cuno test --profile asan
 
 - A build with sanitizers goes into that profile's output directory. It does not mix with the usual build, and switching does not rebuild everything.
 - Dependencies get the same sanitizers. Besides path dependencies and workspace members, libraries from recipes built with CMake are built with the same sanitizers too ([Build specification](../specs/build.md#sanitizers), [Dependencies specification](../specs/dependencies.md#building)).
-- `"address"` (AddressSanitizer) works with every compiler except MinGW GCC on Windows. `"undefined"` (UndefinedBehaviorSanitizer) works with every compiler except MSVC and MinGW GCC. A combination that is not supported is an error ([Build specification](../specs/build.md#sanitizers)).
-- On Windows, cuno puts the sanitizer DLLs on `PATH`, so there is nothing to set up.
+- `"address"` (AddressSanitizer) works with every compiler except MinGW GCC on Windows. `"undefined"` (UndefinedBehaviorSanitizer) works with every compiler except MSVC and MinGW GCC. On Windows, though, clang and clang-cl cannot use `"undefined"` alone with the default `runtime = "dynamic"` when there is C++ code: list it with `"address"`, or set `runtime = "static"`. A combination that is not supported is an error ([Build specification](../specs/build.md#sanitizers)).
+- On Windows, cuno puts the sanitizer DLLs on `PATH`, so there is nothing to set up. If a DLL cannot be found, cuno says so with a `warning:`.
 - Put a sanitizer report (such as `heap-buffer-overflow`) in the text given to `cuno_expect_crash`, and the test checks that the sanitizer stops the code.
 
 ## Measuring coverage
@@ -299,16 +307,24 @@ cuno test --junit target/junit.xml
 Measure the speed of functions with benchmarks written in `benches/`. As with tests, they are written with the lowercase macros of a bundled header ([Testing specification](../specs/testing.md#benchmarks)).
 
 ```c
-// benches/parse.c
+// benches/sum.c
 #include <cuno/bench.h>
-#include "parse.h"
+#include <stdlib.h>
 
-cuno_bench("parse small") {
-    struct input in = make_input(100);   /* not measured */
-    cuno_bench_loop {
-        cuno_bench_keep(parse(&in));     /* measured */
+static long sum(const int *values, int n) {
+    long total = 0;
+    for (int i = 0; i < n; i++) {
+        total += values[i];
     }
-    free_input(&in);
+    return total;
+}
+
+cuno_bench("sum 1000") {
+    int *values = calloc(1000, sizeof *values);   /* not measured */
+    cuno_bench_loop {
+        cuno_bench_keep(sum(values, 1000));       /* measured */
+    }
+    free(values);
 }
 ```
 
@@ -317,11 +333,10 @@ cuno bench
 ```
 
 ```text
-running 2 benchmarks
-bench parse large ... 98,765 ns/iter (+/- 1,203)
-bench parse small ... 1,234 ns/iter (+/- 56)
+running 1 benchmark
+bench sum 1000 ... 312 ns/iter (+/- 4)
 
-bench result: ok. 2 measured; 0 failed; finished in 3.21s
+bench result: ok. 1 measured; 0 failed; finished in 0.91s
 ```
 
 - Only the inside of `cuno_bench_loop` is measured. The setup and cleanup outside it are not.
@@ -338,16 +353,7 @@ When you already have tests written with these, or want to check exceptions, put
 framework = "googletest"
 ```
 
-```cpp
-// tests/calc_test.cpp
-#include <gtest/gtest.h>
-
-int add(int a, int b);
-
-TEST(Calc, Adds) {
-    EXPECT_EQ(add(1, 2), 3);
-}
-```
+The files in `tests/` hold tests written the framework's way, such as `TEST(Calc, Adds)`.
 
 cuno adds the following to the framework ([Testing specification](../specs/testing.md#requirements-for-b)).
 
