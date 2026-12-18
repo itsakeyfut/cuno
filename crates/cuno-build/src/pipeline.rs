@@ -2439,6 +2439,7 @@ pub(crate) mod tests {
                 StepKind::LinkShared {
                     lib: "a".into(),
                     import: None,
+                    api_macro: "A_API".into(),
                 },
                 true,
             ),
@@ -3293,7 +3294,8 @@ pub(crate) mod tests {
             links.iter().any(|s| s.kind
                 == StepKind::LinkShared {
                     lib: "mid".into(),
-                    import: None
+                    import: None,
+                    api_macro: "MID_API".into(),
                 }),
             "{links:?}"
         );

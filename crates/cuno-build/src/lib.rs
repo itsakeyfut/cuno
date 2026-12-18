@@ -7,9 +7,7 @@ mod ascii;
 mod beside;
 pub mod bundled;
 mod compdb;
-mod deps;
 mod error;
-pub mod exec;
 mod graph;
 mod input;
 pub mod layout;
@@ -17,8 +15,10 @@ pub mod pipeline;
 mod recipe;
 mod rules;
 pub mod sources;
-mod state;
 pub mod toolchain;
+
+pub use cuno_engine::exec;
+use cuno_engine::{deps, state};
 
 pub use error::BuildError;
 /// The settings an editor's view of a package is compiled with, which
