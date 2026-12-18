@@ -556,6 +556,56 @@ examples! {
     cpp_workspace = "cpp/workspace",
 }
 
+/// Words that speak of what cuno does not do yet. An example shows only
+/// what cuno does now, so its README has none of them; what is coming
+/// belongs in the guides and the roadmap. Compared without case.
+const FUTURE_WORDS: [&str; 11] = [
+    "planned",
+    "not yet",
+    "until then",
+    "coming soon",
+    "will be",
+    "in the future",
+    "later version",
+    "予定",
+    "未対応",
+    "今後",
+    "まだ",
+];
+
+/// No example's README speaks of the future: a feature that has shipped is
+/// not called planned, and none is worked around until it comes (#1001).
+/// Every line of every `README.md` under `examples/` is read, code included.
+///
+/// Mutation: write "Running this with cuno test is planned." into an
+/// example's README, or drop "planned" from `FUTURE_WORDS` and keep that
+/// line; this test fails, naming the file and line.
+#[test]
+fn no_example_readme_speaks_of_the_future() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut found = Vec::new();
+    for example in examples() {
+        let readme = root.join(&example).join("README.md");
+        let Ok(text) = std::fs::read_to_string(&readme) else {
+            continue;
+        };
+        for (n, line) in text.lines().enumerate() {
+            let lower = line.to_lowercase();
+            if let Some(word) = FUTURE_WORDS.iter().find(|w| lower.contains(*w)) {
+                found.push(format!(
+                    "examples/{example}/README.md:{}: `{word}`: {line}",
+                    n + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "an example's README speaks of the future:\n{}",
+        found.join("\n")
+    );
+}
+
 /// Every example under `examples/c/` and `examples/cpp/` has a test of its
 /// own above, and every test names one; a directory beside `c/` and `cpp/`
 /// is named as missing too.
