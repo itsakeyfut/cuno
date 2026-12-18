@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.7.0-rc.1] - 2026-12-18
+## [0.7.0] - 2026-12-18
 
 `cuno test` runs GoogleTest, Catch2 and doctest suites as well as cuno's
 own tests, each test in its own process under a time limit. Sanitizers
