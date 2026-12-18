@@ -737,8 +737,9 @@ fn run(
         // "Libraries"). What the link printed is kept. A link that failed
         // keeps its own error.
         StepKind::LinkShared {
-            ref lib,
             import: Some(ref import),
+            ref api_macro,
+            ..
         } if output.success && !import.is_file() => {
             let mut output = output;
             output.success = false;
@@ -746,7 +747,7 @@ fn run(
                 format!(
                     "{} exports nothing, so no import library was made: mark what it exports with {}\n",
                     step.output.display(),
-                    cuno_manifest::api_macro(lib)
+                    api_macro
                 )
                 .into_bytes(),
             );
@@ -1325,6 +1326,7 @@ mod tests {
         let shared = step(StepKind::LinkShared {
             lib: "app".into(),
             import: Some(PathBuf::from("t/lib/app.lib")),
+            api_macro: "APP_API".into(),
         });
         let printed = "   Creating library t\\lib\\app.lib and object t\\lib\\app.exp\r\nLINK : warning LNK4000: kept\r\nwarning: app.lib alone is kept\r\n";
         let output = |success| Output {

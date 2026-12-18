@@ -71,6 +71,7 @@ publish = true
 cuno-build = { path = "crates/cuno-build", version = "0.7.0" }
 cuno-cli = { path = "crates/cuno-cli", version = "0.7.0" }
 cuno-core = { path = "crates/cuno-core", version = "0.7.0" }
+cuno-engine = { path = "crates/cuno-engine", version = "0.7.0" }
 cuno-toolchain = { path = "crates/cuno-toolchain", version = "0.7.0" }
 cuno-manifest = { path = "crates/cuno-manifest", version = "0.7.0" }
 cuno-fetch = { path = "crates/cuno-fetch", version = "0.7.0" }

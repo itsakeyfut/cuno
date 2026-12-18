@@ -560,7 +560,7 @@ impl Records {
 /// The files kept beside `output`: its record, then what the step that
 /// writes it printed. The build measures them before it runs
 /// (`build.md`, "Output directory").
-pub(crate) fn kept_beside(output: &Path) -> [PathBuf; 2] {
+pub fn kept_beside(output: &Path) -> [PathBuf; 2] {
     [".cuno-state", ".cuno-output"].map(|suffix| {
         let mut path = output.as_os_str().to_owned();
         path.push(suffix);
@@ -608,9 +608,9 @@ fn partial_name(dir: &Path, n: u64) -> PathBuf {
     partial_in(dir, std::process::id(), n)
 }
 
-/// The longest [`partial_name`] beside `output` can be, which the
-/// path-length check measures (`build.md`, "Output directory").
-pub(crate) fn longest_partial(output: &Path) -> PathBuf {
+/// The longest name a record's partial write beside `output` can take,
+/// which the path-length check measures (`build.md`, "Output directory").
+pub fn longest_partial(output: &Path) -> PathBuf {
     partial_in(output.parent().unwrap_or(Path::new("")), u32::MAX, u64::MAX)
 }
 
@@ -625,7 +625,7 @@ fn partial_in(dir: &Path, process: u32, n: u64) -> PathBuf {
 static PARTIALS_MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Where `output`'s record is kept.
-pub(crate) fn state_path(output: &Path) -> PathBuf {
+pub fn state_path(output: &Path) -> PathBuf {
     let [state, _] = kept_beside(output);
     state
 }
@@ -691,7 +691,12 @@ fn framed(bytes: &mut Vec<u8>, part: &[u8]) {
 
 /// 64-bit FNV-1a: fixed, so a hash recorded by one run means the same to
 /// the next, which the standard library's hasher does not promise.
-pub(crate) fn fnv(bytes: &[u8]) -> u64 {
+///
+/// `cuno-build` also names directories and files on disk by it: a recipe's
+/// build in the cuno home, which outlives an upgrade of cuno, a PCH's and a
+/// unity batch's. Changing it renames them all, so a faster record hash is a
+/// new function, not this one changed.
+pub fn fnv(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
         hash ^= u64::from(b);
@@ -703,6 +708,18 @@ pub(crate) fn fnv(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `fnv` is FNV-1a with its published offset and prime: names on disk
+    /// depend on it (a recipe's build in the cuno home), so it must not
+    /// change.
+    ///
+    /// Mutation: change the offset basis or the prime; this test fails.
+    #[test]
+    fn fnv_is_fixed_fnv_1a() {
+        assert_eq!(fnv(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv(b"foobar"), 0x8594_4171_f739_67e8);
+    }
     use crate::graph::StepKind;
     use std::ffi::OsString;
     use std::time::{Duration, SystemTime};
@@ -1422,7 +1439,7 @@ mod tests {
             Records::new(
                 [OsStr::new("19.52")],
                 &[root.join("sys")],
-                cuno_toolchain::HostOs::current().name_case(),
+                cuno_core::HostOs::current().name_case(),
             )
         };
         let read = [root.join("src/a.cpp"), root.join("sys/sys/types.h")];

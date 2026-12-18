@@ -5,15 +5,9 @@
 use crate::compiler::CompilerKind;
 use crate::{Target, TargetOs};
 
-/// The rules a tool reads a response file with (`docs/en/specs/build.md`,
-/// "Response files").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Quoting {
-    /// Windows' command-line rules: MSVC's tools, clang-cl and `llvm-lib`.
-    Windows,
-    /// GNU's: GCC, clang (on Windows too) and `ar`.
-    Gnu,
-}
+// Defined in `cuno-core`, which `cuno-engine` writes response files by;
+// here beside the functions that choose it.
+pub use cuno_core::quoting::Quoting;
 
 /// How a link for `target` through `kind`'s driver reads its response
 /// file: `None` off Windows, where the arguments are passed as they are.

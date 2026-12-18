@@ -179,6 +179,7 @@ name = "cuno-build"
 version = "0.7.0"
 dependencies = [
  "cuno-core",
+ "cuno-engine",
  "cuno-manifest",
  "cuno-toolchain",
  "serde_json",
@@ -226,6 +227,15 @@ dependencies = [
  "serde",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "cuno-engine"
+version = "0.7.0"
+dependencies = [
+ "cuno-core",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

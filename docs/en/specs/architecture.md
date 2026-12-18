@@ -10,10 +10,11 @@ A Rust workspace, with crates split by role.
 |---|---|
 | `cuno` | The main body of the single binary. Collects input from the process, calls `cuno-cli`, and exits with the exit code it returns (`src/main.rs` only) |
 | `cuno-cli` | The CLI. Interprets command-line arguments, resolves settings, dispatches to each command, displays errors and decides the exit code. A module per command combines the crates ([What goes in `src/` and `cuno-cli`](#what-goes-in-src-and-cuno-cli)) |
-| `cuno-core` | Only the eleven things several crates share: classifying errors and exit codes, output (cargo-style display, color, verbosity), resolving the cuno home, the list of environment variables, the environment of a child program, path identity, starting a built program, the host OS, the scratch directory, holding a file, and rewriting a file |
+| `cuno-core` | Only the twelve things several crates share: classifying errors and exit codes, output (cargo-style display, color, verbosity), resolving the cuno home, the list of environment variables, the environment of a child program, path identity, starting a built program, the host OS, the scratch directory, holding a file, rewriting a file, and quoting in response files |
 | `cuno-manifest` | Loading and validating `Cuno.toml` / `config.toml` ([Configuration files specification](manifest.md)) |
 | `cuno-toolchain` | Compiler abstraction (interface), detection, per-compiler implementations, flag translation ([Toolchain specification](toolchain.md)) |
-| `cuno-build` | Building and executing the build graph, change detection, outputting compile_commands.json ([Build specification](build.md)) |
+| `cuno-build` | Building the build graph (making the graph from the settings, the sources and the toolchain), outputting compile_commands.json. Executing the graph is left to `cuno-engine` ([Build specification](build.md)) |
+| `cuno-engine` | The types of the build graph and its execution: running steps in parallel, recording what change detection needs, and reading the header dependencies the compiler reports. It knows neither `Cuno.toml` nor the kinds of compiler ([Build specification](build.md#incremental-and-parallel-builds)) |
 | `cuno-test` | Test discovery, execution, and result output ([Testing specification](testing.md)) |
 | `cuno-tools` | fmt / lint (invoking clang-format / clang-tidy) ([Development tools specification](dev-tools.md)) |
 | `cuno-fetch` | Fetching from the network and computing the SHA-256: downloading with `curl` (with a time limit), computing the SHA-256, and where the `tar` that extracts what is fetched is (Windows' `tar.exe`, or the `tar` on `PATH` on Linux) ([Distribution specification](distribution.md#downloads)) |
@@ -21,7 +22,7 @@ A Rust workspace, with crates split by role.
 | `cuno-script` | Embedding Lua build scripts (not implemented) |
 | `cuno-deps` | Dependency resolution, fetching, and the lock file ([Dependencies specification](dependencies.md)) |
 
-Within `cuno-build`, "building the build graph" and "executing the graph" are separated into modules. The graph is executed on standard library threads, running at most `-j` steps at once.
+"Building the build graph" belongs to `cuno-build` and "executing the graph" to `cuno-engine`. The graph is executed on standard library threads, running at most `-j` steps at once.
 
 - A node of the graph (one step, such as a compilation) is data holding the program to run, its arguments, inputs and outputs, plus the kind of step (a compilation with its source, a link, a custom step) and how its header dependencies are discovered (none, a depfile, MSVC's JSON, `/showIncludes`). The kind and the discovery method are held as values decided by `cuno-toolchain`, not guessed by reading the arguments again.
   - Environment variables and the working directory are not held per step, because they are the same for almost every step (the compiler's environment and the project root). Two differ, each decided by the kind of step.
@@ -34,7 +35,7 @@ Within `cuno-build`, "building the build graph" and "executing the graph" are se
 
 ### What goes in `cuno-core`
 
-Only the following eleven. To add anything else, change this specification first.
+Only the following twelve. To add anything else, change this specification first.
 
 | Item | Modules | Contents |
 |---|---|---|
@@ -49,6 +50,7 @@ Only the following eleven. To add anything else, change this specification first
 | Scratch directory | `scratch` | How to create a directory used by a single run only and shared with nothing else, and remove it when done (its name, and the error when it cannot be created, are below the table). The build, `cuno fmt`, `cuno lint`, `cuno doctor` and test execution use it. Reason: it was written in four places, the same bug (reusing a name) was fixed twice separately, and the error and `help:` when `TEMP` was unusable also differed from command to command |
 | Holding a file | `held` | A file only one process can open, which the operating system lets go of however the process ends. `cuno-deps` and `cuno-build` use it so that two cunos do not use one cache directory (a Git fetch, a recipe build) at the same time ([Dependencies specification](dependencies.md#fetching-and-the-cache), [Dependencies specification](dependencies.md#building)) |
 | Rewriting a file | `rewrite` | How cuno rewrites a file (`Cuno.toml` for `cuno add`, the configuration for `cuno toolchain default`): written beside it and then put in its place, so a failed write leaves the old one; refused without writing when it is read-only; keeping its permissions when replaced ([Commands specification](commands.md#cuno-add)). `cuno-cli` and `cuno-manifest` use it |
+| Quoting in response files | `quoting` | How arguments are quoted when a long command line is passed in a file (the Windows rules or the GNU rules). `cuno-toolchain` decides which rules each compiler uses, and `cuno-engine` writes the file ([Build specification](build.md)) |
 
 - Reason: library crates cannot depend on the cuno binary. Without a shared place, either each crate decides exit codes and display on its own, or `cuno-cli` must know every crate's errors and map them to exit codes. In the latter case, an error whose mapping was forgotten silently becomes exit code 1.
 
@@ -118,7 +120,8 @@ The "(later)" rows are provisional, to be revisited when the milestone that crea
 | `cuno-core` | none |
 | `cuno-toolchain` | `cuno-core` |
 | `cuno-manifest` | `cuno-core`, `cuno-toolchain` |
-| `cuno-build` | `cuno-core`, `cuno-manifest`, `cuno-toolchain` |
+| `cuno-build` | `cuno-core`, `cuno-manifest`, `cuno-toolchain`, `cuno-engine` |
+| `cuno-engine` | `cuno-core` |
 | `cuno-test` | `cuno-core` |
 | `cuno-tools` | `cuno-core`, `cuno-manifest`, `cuno-toolchain` |
 | `cuno-fetch` | `cuno-core` |
@@ -132,13 +135,15 @@ The "(later)" rows are provisional, to be revisited when the milestone that crea
   - Every decision that branches on the kind of compiler (how its command line is written, whether it is of the MSVC or the LLVM family, which LLVM tool it is) is decided in one place in `cuno-toolchain`, covering every kind. Other code does not compare kinds but uses its results. A new compiler does not compile while any decision is left undecided for it.
   - The names `Cuno.toml` can be written with (the keys of `[build.<compiler>]` and `[toolchain.version]`) belong to `cuno-manifest`. The mapping from a kind of compiler to its name is made in one place in `cuno-manifest`.
   - Reason: to keep the structure of TOML out of the compiler abstraction. Adding a compiler then takes a change to `cuno-toolchain` alone (design principle 5 in [concept](../concept.md)).
+- `cuno-engine` depends only on `cuno-core`. Each step of the graph carries everything needed to run it as values (the command, its inputs and outputs, the quoting rules, the name to display), and the engine reads neither `Cuno.toml` nor the kind of compiler.
+  - Reason: so that the same commands can be compared between cuno's engine and Ninja (M11 in the [roadmap](../roadmap.md)). The crate dependencies guarantee that the engine cannot branch on settings or the kind of compiler.
 - `cuno-test` holds only running tests and displaying their results. Building tests is one mode of `cuno-build`.
   - Reason: it only runs the executables it is given and collects the results, so it needs no knowledge of settings or compilers.
 - `cuno-cli` gives `cuno-tools` the list of target files in "the places where the package's code lives" ([Project layout specification](project-layout.md#where-the-packages-code-lives)), and the path of compile_commands.json. `cuno-build` builds the list with the same walk as classifying sources (the output directory, links to directories, how upper and lower case are treated). What lint acts on is decided by the list; compile_commands.json only supplies each source's command. `cuno-tools` does not depend on `cuno-build`.
   - Reason: with two walks, the handling of the output directory and of other spellings of the same name would diverge (the same kind of mistake has been fixed several times in classifying sources). The command module (`cuno-cli`) holds no rules, so the walk is placed where classifying sources is.
 - `cuno-build` does not depend on `cuno-deps` / `cuno-script`. Resolved dependencies and script results are passed by `cuno-cli` as data.
 - Downloading and computing the SHA-256 live in one place, `cuno-fetch` (the caller compares the computed value with the one it expects), which returns a failure as a `cuno-fetch` error carrying the URL and curl's explanation, used by cuno's self-update (`cuno-self`) and by fetching dependencies (`cuno-deps`).
-  - Reason: with the time limits and the reading of errors written in two places, only one of them would get fixed (a bug where curl kept waiting on a stalled connection has already been fixed once, in self-update). `cuno-core` is decided to be "only eleven things several crates use in common", so the network and `sha2` do not go into it.
+  - Reason: with the time limits and the reading of errors written in two places, only one of them would get fixed (a bug where curl kept waiting on a stalled connection has already been fixed once, in self-update). `cuno-core` is decided to be "only twelve things several crates use in common", so the network and `sha2` do not go into it.
 - **Library crates do not read the process's environment variables, command-line arguments, current directory, the location of the temporary directory or the number of CPU cores directly.** The cuno binary (`main.rs`) collects them and passes them as values (for example, passing the list of environment variables to cuno home resolution and to compiler detection).
   - Likewise, the OS cuno runs on (the host) is received as a value rather than decided directly with `cfg!` and the like. The target OS is distinguished from the host, as in [Configuration files specification](manifest.md). Today the target is always the host, and the binary passes the host as the target.
   - Reason: so that tests can construct any environment, and the behavior of a library does not depend on the environment of whatever process it happens to run in. Making the host a value lets branches for other OSes be tested on Windows CI as well.
@@ -151,10 +156,11 @@ A rule used by several commands is held in one place, by the crate below. Each c
 |---|---|
 | Interpreting command-line arguments, resolving settings, dispatching to each command, displaying errors and deciding the exit code | `cuno-cli` (using `cuno-core`'s classification) |
 | Collecting input from the process, and ending the process | `cuno` |
-| Error classification, output, cuno home, list of environment variables and how programs are looked up on `PATH`, environment of a child program, path identity, starting a built program, host OS, scratch directory, holding a file, rewriting a file | `cuno-core` |
+| Error classification, output, cuno home, list of environment variables and how programs are looked up on `PATH`, environment of a child program, path identity, starting a built program, host OS, scratch directory, holding a file, rewriting a file, quoting in response files | `cuno-core` |
 | Finding the project, resolving paths the user wrote (in configuration files and command-line arguments), reading and validating `Cuno.toml` and the configuration files, the precedence of each value, layering the settings for the selected compiler, target and profile | `cuno-manifest` |
 | Kinds of compiler, detection, selection precedence, environment resolution on Windows, version conditions, flag translation, how the target is represented | `cuno-toolchain` |
-| Classifying sources (entry files, package body, tests), the output paths cuno decides, the build graph, building tests, compile_commands.json, bundled headers, preparing the compiler used for the build (connecting `cuno-toolchain`'s detection, selection and environment resolution with the check of the standard library against the build settings) | `cuno-build` |
+| Classifying sources (entry files, package body, tests), the output paths cuno decides, building the build graph, building tests, compile_commands.json, bundled headers, preparing the compiler used for the build (connecting `cuno-toolchain`'s detection, selection and environment resolution with the check of the standard library against the build settings) | `cuno-build` |
+| Executing the build graph, recording what change detection needs, reading the header dependencies the compiler reports | `cuno-engine` |
 | Running tests and displaying results | `cuno-test` |
 | fmt / lint, generating `.clang-format` / `.clang-tidy` | `cuno-tools` |
 
