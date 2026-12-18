@@ -153,9 +153,18 @@ pub fn cmake_sanitizers(
                 ]
             }),
         (CompilerKind::ClangCl, _) => Vec::new(),
-        // CMake links through the driver, which takes its flag.
+        // CMake links through the driver, which takes its flag; Linux
+        // clang's links use the shared runtime, as cuno's own do, and the
+        // recipe's helper programs find it through RUNPATH too.
         (CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc, _) => {
-            vec![compile.clone()]
+            std::iter::once(compile.clone())
+                .chain(crate::flags::compile::shared_runtime_args(
+                    target,
+                    kind,
+                    sanitizers,
+                    sanitizer_dir,
+                ))
+                .collect()
         }
     };
     CMakeSanitizers {
@@ -380,6 +389,8 @@ mod tests {
     /// - pick the wrong thunk
     /// - give clang-cl AddressSanitizer's libraries for undefined alone
     /// - give Apple clang none
+    /// - give Linux clang's recipes no `-shared-libsan` or no RUNPATH, or
+    ///   give them to GCC
     ///
     /// Each makes this test fail.
     #[test]
@@ -439,7 +450,6 @@ mod tests {
         );
         for (kind, target) in [
             (CompilerKind::Clang, windows()),
-            (CompilerKind::Clang, linux),
             (CompilerKind::Gcc, linux),
             (CompilerKind::AppleClang, macos),
         ] {
@@ -451,6 +461,19 @@ mod tests {
                     vec!["-fsanitize=address,undefined".to_owned()]
                 ),
                 "{kind:?}"
+            );
+        }
+        // Linux clang's links use the shared runtime, its directory in
+        // RUNPATH, for UndefinedBehaviorSanitizer alone too.
+        for sanitizers in [both, undefined] {
+            let flag = crate::flags::sanitize_flag(CompilerKind::Clang, sanitizers).unwrap();
+            assert_eq!(
+                given(CompilerKind::Clang, linux, Runtime::Dynamic, sanitizers).link,
+                [
+                    flag,
+                    "-shared-libsan".to_owned(),
+                    format!("-Wl,-rpath,{}", dir.display())
+                ]
             );
         }
         assert_eq!(

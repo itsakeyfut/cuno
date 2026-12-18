@@ -1056,9 +1056,10 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     };
     let dependency_cxx = p.dependency_libraries.iter().any(|l| l.cxx);
     // Windows' clang links AddressSanitizer's libraries by name for the C
-    // runtime's DLL (`build.md`, "Sanitizers"): found once, when asked for.
-    let sanitizer_dir = if p.link.1.sanitize.address {
-        cuno_toolchain::flags::asan_dir_for_driver_link(layout.target(), p.kind, p.program)
+    // runtime's DLL, and Linux clang writes the shared runtime's directory
+    // into RUNPATH (`build.md`, "Sanitizers"): found once, when asked for.
+    let sanitizer_dir = if p.link.1.sanitize.any() {
+        cuno_toolchain::flags::sanitizer_dir_for_driver_link(layout.target(), p.kind, p.program)
     } else {
         None
     };

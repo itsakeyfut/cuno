@@ -297,18 +297,18 @@ endif()\n";
     Ok(path)
 }
 
-/// Where the AddressSanitizer libraries are that a recipe's link names,
-/// when the profile asks for it; none otherwise.
+/// Where the sanitizer runtime is that a recipe's link names, when the
+/// profile asks for a sanitizer; none otherwise.
 fn sanitizer_dir(
     kind: cuno_toolchain::select::CompilerKind,
     executable: &Path,
     target: Target,
     sanitize: Sanitizers,
 ) -> Option<PathBuf> {
-    if !sanitize.address {
+    if !sanitize.any() {
         return None;
     }
-    cuno_toolchain::flags::asan_dir_for_cmake_link(target, kind, executable)
+    cuno_toolchain::flags::sanitizer_dir_for_cmake_link(target, kind, executable)
 }
 
 /// Plans `dependency`, a library from a recipe, as CMake's configure and its
