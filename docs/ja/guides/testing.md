@@ -1,22 +1,12 @@
 # テスト
 
-このページでは、cuno のテスト用ヘッダでテストを書き、`cuno test` で実行するまでを案内します。フレームワークを取ってきてビルドに組み込み、テストを登録する手順はありません。
+このページでは、まず cuno のテストを作った理由と、その特徴を説明します。そのあとで、テストを書き、`cuno test` で実行するまでを案内します。
 
-## まず動かしてみる
+## なぜ cuno のテストを作ったか
 
-`cuno new` で作ったプロジェクトには、テスト付きのサンプルが最初から入っています（[テストの仕様](../specs/testing.md#推奨する書き分けと-cuno-new-のサンプル)）。
+C++ のテストでは、書き方よりも、その周りに手間がかかります（[テストの仕様](../specs/testing.md#背景調査)）。cuno は、次の困りごとを減らすためにテストの仕組みを持っています。
 
-```sh
-cuno new hello
-cd hello
-cuno test
-```
-
-`src/calc.cpp` の関数の隣に書かれたテストが、そのまま動きます。インストールするものも、設定に書き足すものもありません。
-
-## cuno のテストが減らすもの
-
-CMake で GoogleTest を使うときは、`CMakeLists.txt` に次のような記述を足します。
+**導入が、テストを書くより重い。** CMake で GoogleTest を使うときは、`CMakeLists.txt` に次のような記述を足し、`cmake --build` でビルドしてから `ctest` で実行します。
 
 ```cmake
 include(FetchContent)
@@ -31,28 +21,55 @@ include(GoogleTest)
 gtest_discover_tests(calc_test)
 ```
 
-そのうえで、`cmake --build` でビルドしてから `ctest` で実行します。cuno では、この記述は要らず、`Cuno.toml` に何も足さずに次のコマンドで実行します。
+ビルドシステムの知識が要ることは、GoogleTest の利用者の大きな不満の 1 つです（google/googletest#1666）。C++ の開発者の 3 分の 1 以上がユニットテストを書いていない、という調査もあります（JetBrains「The State of C++ 2025」）。
+
+**1 つのクラッシュで、全体が止まる。** GoogleTest と Catch2 のテスト実行ファイルは、すべてのテストを 1 つのプロセスで動かします。不正なメモリアクセスが 1 つあると、残りのテストは実行されず、どのテストが原因かも分かりにくくなります。Catch2 で最も要望の多い issue が、このプロセスの分離でした（catchorg/Catch2#853）。テストを分けて動かすには、上の `gtest_discover_tests` のように、テストを 1 つずつ ctest に登録する設定が要ります。
+
+**止まったテストを、誰も止めない。** C/C++ のテストは、デッドロックや無限ループで止まることがよくあります。GoogleTest と Catch2 自身には、止まったテストを終わらせる仕組みがありません（ctest に登録すれば、ctest の時間制限が使えます）。手元では何も動かないまま待ち、CI ではジョブの制限まで待ってから、どのテストか分からないまま失敗します。
+
+**C のコードは、C++ から確かめることになる。** GoogleTest と Catch2 は C++ のフレームワークです。C のコードは C++ のテストから `extern "C"` で呼ぶことになり、ファイルの外から見えない `static` 関数は確かめられません。
+
+## cuno のテストの特徴
+
+- **取ってくるものがない**: テスト用ヘッダは cuno に同梱されています。`Cuno.toml` に何も書かずに、`cuno new` の直後から `cuno test` で動きます（[テストの仕様](../specs/testing.md#a-の要件)）。
+- **実装の隣に書ける。C でも書ける**: テストは実装と同じファイルに書け、通常のビルドからは取り除かれます。C の `static` 関数もその場で確かめられます。書き方は C と C++ で 1 つです（[テストの仕様](../specs/testing.md#書き方-マクロ-api)）。
+- **1 つのテストが壊れても、ほかは続く**: テストは、テストごとに別のプロセスで動きます。クラッシュしたテストだけが失敗になり、そのテストにはクラッシュの名前が付きます。例外を切ったビルドでも、`cuno_require` はそのテストだけを止めます（[テストの仕様](../specs/testing.md#実行方式-1-テスト-1-プロセス)）。
+- **止まったテストは、時間制限で終わらせる**: 1 つのテストが 60 秒（設定で変えられます）を超えたら、そのテストと、それが起動したプロセスを終わらせ、失敗にして残りを続けます（[テストの仕様](../specs/testing.md#実行)）。
+- **止まることも確かめられる**: 不正な入力で `abort` や `assert` が止めることを、標準エラーの文言まで含めて確かめられます。GoogleTest の death test に当たるもので、C のテストでも使えます（[テストの仕様](../specs/testing.md#クラッシュを期待するテスト)）。
+- **実行されなかったテストを、成功と報告しない**: 結果は、プログラムの出力ではなくファイルで cuno に渡します。テストを 1 つも登録しない `tests/` のファイルはエラーです。最適化したビルド（`lto = true`）でも、テストの登録は消えません（[テストの仕様](../specs/testing.md#cuno-とテスト実行ファイルの約束事)）。
+- **並列に動かしても、出力が混ざらない**: 標準出力と標準エラー出力はテストごとに捕まえ、失敗したテストの分だけ表示します（[テストの仕様](../specs/testing.md#実行)）。
+- **サニタイザ、カバレッジ、JUnit を、コンパイラによらず同じ設定で**: プロファイルに 1 行書けば、MSVC・clang-cl・clang・GCC のそれぞれに合う引数と道具を cuno が選びます。コンパイラが持たないもの（MSVC の UndefinedBehaviorSanitizer など）は、エラーで知らせます。サニタイザは依存にも付きます（[テストの仕様](../specs/testing.md#サニタイザ)）。
+- **GoogleTest・Catch2・doctest にも同じ実行を**: これらで書いたテストも、cuno が取ってきてビルドし、1 テスト 1 プロセス、時間制限、同じ表示で動かします（[テストの仕様](../specs/testing.md#b-の要件)）。
+- **ベンチマークも同じ書き方で**: `benches/` に同梱のヘッダで書き、`cuno bench` で測ります（[テストの仕様](../specs/testing.md#ベンチマーク)）。
+
+GoogleTest と Catch2 との違いを、表にまとめます。GoogleTest と Catch2 の欄は、ctest を使わずにテスト実行ファイルを動かしたときのものです。
+
+| | GoogleTest | Catch2 | cuno のテスト |
+|---|---|---|---|
+| 書ける言語 | C++ | C++ | C と C++ |
+| 導入 | 取ってきて、ビルドに組み込む | 取ってきて、ビルドに組み込む | 要らない（同梱） |
+| 既定の動かし方 | すべてのテストを 1 つのプロセスで | すべてのテストを 1 つのプロセスで | 1 テスト 1 プロセス |
+| 止まったテスト | 終わらせない | 終わらせない | 時間制限で終わらせる（既定 60 秒） |
+| 止まることの確認 | death test（`EXPECT_DEATH`） | なし | `cuno_expect_crash` |
+| 例外の確認 | `EXPECT_THROW` | `REQUIRE_THROWS` | なし（GoogleTest などと一緒に使えます） |
+
+cuno のテストに、例外を確かめるマクロはありません。例外を確かめたいときや、すでに GoogleTest・Catch2・doctest で書いたテストがあるときは、それらを `cuno test` で動かせます（下の「GoogleTest・Catch2・doctest を使う」）。
+
+## まず動かしてみる
+
+`cuno new` で作ったプロジェクトには、テスト付きのサンプルが最初から入っています（[テストの仕様](../specs/testing.md#推奨する書き分けと-cuno-new-のサンプル)）。
 
 ```sh
+cuno new hello
+cd hello
 cuno test
 ```
 
-C++ のテストでは、書き方よりもこの導入に手間がかかります（[テストの仕様](../specs/testing.md#背景調査)）。cuno のテストには、次の性質があります。
-
-- **取ってくるものがない**: テスト用ヘッダは cuno に同梱されています。`cuno new` の直後から使えます（[テストの仕様](../specs/testing.md#a-の要件)）。
-- **実装と同じファイルに書ける**: テストは `#ifdef CUNO_TEST` の中に書き、通常のビルドからは取り除かれます。外から見えない `static` 関数もテストできます（[テストの仕様](../specs/testing.md#推奨する書き分けと-cuno-new-のサンプル)）。
-- **1 つのテストが壊れても、ほかは続く**: テストはテストごとに別のプロセスで動きます。クラッシュしたテストだけが失敗になり、例外を切ったビルドでも `cuno_require` はそのテストだけを止めます（[テストの仕様](../specs/testing.md#実行方式-1-テスト-1-プロセス)）。
-- **並列に実行しても、出力が混ざらない**: 標準出力と標準エラー出力はテストごとに捕まえ、失敗したテストの分だけ表示します（[テストの仕様](../specs/testing.md#実行)）。
-- **プログラムの出力で結果を取り違えない**: 結果はファイルで cuno に渡します。プログラムが何を表示しても、cuno はそれを結果として読みません（[テストの仕様](../specs/testing.md#cuno-とテスト実行ファイルの約束事)）。
-- **実行されないテストを成功にしない**: `tests/` のファイルがテストを 1 つも登録しなければ、エラーになります。ほかのフレームワークで書いたテストが、黙って 0 件の成功になることはありません（[テストの仕様](../specs/testing.md#出力)）。
-
-## 書き方は 1 つ
-
-テストは、C でも C++ のどの規格でも、同梱のヘッダ `cuno/test.h` の小文字のマクロで書きます。C と C++ が混ざったパッケージでも、書き方は変わりません（[テストの仕様](../specs/testing.md#書き方-マクロ-api)）。
+`src/calc.cpp` の関数の隣に書かれたテストが、そのまま動きます。インストールするものも、設定に書き足すものもありません。
 
 ## 実装と同じファイルに書く
 
-テストは、確かめたい関数のすぐ隣に書けます。テスト用のファイルを別に用意する必要はありません。ただし `main` のあるファイル（エントリファイル）はテストのビルドに入らないので、テストはそれ以外のファイルに書きます（[テストの仕様](../specs/testing.md#推奨する書き分けと-cuno-new-のサンプル)）。
+テストは、C でも C++ のどの規格でも、同梱のヘッダ `cuno/test.h` の小文字のマクロで書きます。テストは、確かめたい関数のすぐ隣に書けます。ただし `main` のあるファイル（エントリファイル）はテストのビルドに入らないので、テストはそれ以外のファイルに書きます（[テストの仕様](../specs/testing.md#推奨する書き分けと-cuno-new-のサンプル)）。
 
 ```cpp
 // src/calc.cpp
@@ -69,12 +86,12 @@ cuno_test("add works") {
 ```
 
 - `cuno_test("名前")` と書くと、テストはプログラムの開始時に登録されます。cuno はソースを読んでテストを探しません（[テストの仕様](../specs/testing.md#共通ルール)）。
-- `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge` は、失敗したときに両辺の値を表示します。`cuno_check(add(1, 2) == 3)` と書くこともできますが、値は表示されません（[テストの仕様](../specs/testing.md#書き方-マクロ-api)）。
-- ほかに、浮動小数点数の `cuno_check_approx`、補足の `cuno_info`、スキップの `cuno_skip` があります（同じ節の表）。例外を確かめるものはありません。例外を確かめたいなら、GoogleTest・Catch2・doctest を使えます（下の「設定」）。
+- `cuno_check_eq` / `_ne` / `_lt` / `_le` / `_gt` / `_ge` は、失敗したときに両辺の値を表示します。文字列は中身で比べます。`cuno_check(add(1, 2) == 3)` と書くこともできますが、値は表示されません（[テストの仕様](../specs/testing.md#値の比較と表示)）。
+- ほかに、浮動小数点数の `cuno_check_approx`、補足の `cuno_info`、スキップの `cuno_skip` があります（[テストの仕様](../specs/testing.md#書き方-マクロ-api) の表）。
 
 ## C で書く
 
-C でもテストは書けます。C のパッケージは、`Cuno.toml` に `c-std` だけを書きます（[設定ファイルの仕様](../specs/manifest.md#package)）。書き方は C++ と同じ `cuno/test.h` のマクロです。`CUNO_TEST` が定義されていないビルドでは、`cuno_test` は自動で消えるので、`#ifdef` で囲む必要もありません（[テストの仕様](../specs/testing.md#書き方-マクロ-api)）。
+C のパッケージは、`Cuno.toml` に `c-std` だけを書きます（[設定ファイルの仕様](../specs/manifest.md#package)）。書き方は C++ と同じ `cuno/test.h` のマクロです。`CUNO_TEST` が定義されていないビルドでは、`cuno_test` は自動で消えるので、`#ifdef` で囲む必要もありません（[テストの仕様](../specs/testing.md#書き方-マクロ-api)）。
 
 ```c
 // src/clamp.c
@@ -97,15 +114,6 @@ cuno_test("clamp keeps values in range") {
 
 公開している使い方を外から確かめたいときは、テストを `tests/` に置きます。`tests/` の直下のファイルごとに 1 つのテスト実行ファイルになり、パッケージ本体とリンクされます（[テストの仕様](../specs/testing.md#実行)）。
 
-パッケージ本体に、次の関数があるとします。
-
-```cpp
-// src/calc.cpp
-int add(int a, int b) { return a + b; }
-```
-
-`tests/` のファイルは、`#ifdef CUNO_TEST` で囲まなくてかまいません。ファイルを置けば、それで登録されます。
-
 ```cpp
 // tests/calc_test.cpp
 #include <cuno/test.h>
@@ -117,7 +125,8 @@ cuno_test("add is commutative") {
 }
 ```
 
-- `tests/` のサブディレクトリは、テストどうしで共有する補助コードの置き場所です。それ自体はテスト実行ファイルになりません（[テストの仕様](../specs/testing.md#実行)）。
+- `tests/` のファイルは、`#ifdef CUNO_TEST` で囲まなくてかまいません。ファイルを置けば、それで登録されます。
+- `tests/` のサブディレクトリは、テストどうしで共有する補助コードの置き場所です。それ自体はテスト実行ファイルになりません。
 - 実装の細かいところは実装と同じファイルで、外から見た使い方は `tests/` で確かめる、という書き分けを勧めています（[テストの仕様](../specs/testing.md#推奨する書き分けと-cuno-new-のサンプル)）。
 
 ## 止まることを確かめる
@@ -152,31 +161,13 @@ cuno_test("null input is refused") {
 - プロセスが異常終了し（クラッシュ、`abort`、サニタイザの報告など）、標準エラーにその文言があれば成功です。文言を `""` にすると、止まっただけで成功します。
 - 最後まで動いて終わったら失敗です。別の理由で止まった（文言がない）ときや、`cuno_expect_crash` より前で止まったときも失敗なので、想定どおりの場所で止まったことまで確かめられます。
 - `assert` は `--release` では消えるので、`assert` で止まることを確かめるテストは開発のビルドで動かします。文言には、メッセージの ASCII の部分を選びます（MSVC の `assert` は ASCII 以外を `?` にします）。
-- テストはテストごとに別のプロセスで動くので、止まるのはそのテストだけです。ほかのテストは続きます（[テストの仕様](../specs/testing.md#クラッシュを期待するテスト)）。
+- Windows でも、クラッシュのダイアログは出ません（[テストの仕様](../specs/testing.md#クラッシュを期待するテスト)）。
 
 ```text
 test null input is refused ... ok (exit code 3)
 ```
 
 止まり方は OS で違い、Linux では `ok (killed by signal 6, SIGABRT)` のように示します。
-
-## サニタイザで動かす
-
-範囲外のアクセスや未定義動作を、テストの実行中に見つけられます。サニタイザ用のプロファイルを `Cuno.toml` に書いておき、`--profile` で選びます。
-
-```toml
-[profile.asan]
-inherits = "dev"
-sanitize = ["address"]
-```
-
-```sh
-cuno test --profile asan
-```
-
-- サニタイザを付けたビルドは、そのプロファイルの出力先に置かれます。ふだんのビルドと混ざらず、切り替えても全部をビルドし直しません。
-- `"address"`（AddressSanitizer）はどのコンパイラでも使えます。ただし Windows の MinGW GCC は除きます。`"undefined"`（UndefinedBehaviorSanitizer）は、MSVC と MinGW GCC 以外で使えます。使えない組み合わせはエラーになります（[ビルドの仕様](../specs/build.md#サニタイザ)）。
-- Windows では、サニタイザの DLL を cuno が `PATH` に置くので、設定は要りません。
 
 ## 実行する
 
@@ -187,10 +178,10 @@ cuno test              # すべてのテスト
 cuno test add          # 名前に add を含むテストだけ
 cuno test --nocapture  # 成功したテストの出力も表示する
 cuno test --release    # リリースのプロファイルでビルドして実行する
-cuno test --junit target/junit.xml  # CI 向けに、結果を JUnit 形式の XML にも書く
+cuno test --fail-fast  # 最初の失敗の後は、新しいテストを始めない
 ```
 
-`cuno test` はテストのビルドを作ってから、テスト実行ファイルごとに結果を表示します。`--release`、`--profile`、`--compiler`、`--target-dir`、`-j` は `cuno build` と同じように使えます（[コマンドの仕様](../specs/commands.md#cuno-test-絞り込み)）。
+`--release`、`--profile`、`--compiler`、`--target-dir`、`-j` は `cuno build` と同じように使えます（[コマンドの仕様](../specs/commands.md#cuno-test-絞り込み)）。
 
 ```text
 running 3 tests
@@ -207,11 +198,8 @@ src/parser.cpp:42: eq(result, 0) failed
 test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 ```
 
-失敗したテストには、場所と両辺の値が表示されます。
-
-- テストは並列に動き、終わった順に表示されます。並列数は `-j` で決めます（既定は CPU のコア数）（[テストの仕様](../specs/testing.md#実行)）。
+- テストは並列に動き、終わった順に表示されます。並列数は `-j` で決めます（既定は CPU のコア数）。
 - テストを実行するときの作業ディレクトリは、プロジェクトのルートです（`cuno run` と同じ）。
-- テストに時間制限はありません。止まったテストは自分で中断します。
 - 失敗したテストが 1 つでもあれば、終了コードは `1` です。絞り込みで 0 件になったときは `0` です（[コマンドの仕様](../specs/commands.md#cuno-test-絞り込み)）。
 - 結果を書かずに終わったテスト（クラッシュや `exit` の呼び出し）は失敗です。クラッシュには名前が付きます（[テストの仕様](../specs/testing.md#出力)）。
 
@@ -219,23 +207,163 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
   the test ended without reporting a result (exit code 0xC0000005, access violation)
   ```
 
-## 設定
+### 時間制限
 
-設定は何も書かなくてかまいません。`Cuno.toml` の `[test] framework` で使うテストフレームワークを選べ、書かなければ、このページで書いたテストの `"cuno"` になります（[設定ファイルの仕様](../specs/manifest.md#test)）。
+1 つのテストが 60 秒を超えると、cuno はそのテストと、それが起動したプロセスを終わらせ、失敗にして残りのテストを続けます（[テストの仕様](../specs/testing.md#実行)）。
+
+```text
+the test did not finish within 60 seconds and was stopped
+help: raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>
+```
+
+長いテストがあるときは、`Cuno.toml` で制限を変えます。`0` で制限なしです。1 回だけ変えるなら `cuno test --timeout 300` と書きます。
 
 ```toml
 [test]
-framework = "cuno"
+timeout = 300
 ```
 
-GoogleTest・Catch2・doctest で書いたテストがあるなら、`framework` にその名前（`"googletest"`・`"catch2"`・`"doctest"`）を書きます。cuno がフレームワークを取ってきてビルドし、`tests/` のテストを 1 つずつ実行します。このページの cuno のテストも、同じファイルに一緒に書けます（[テストの仕様](../specs/testing.md#b-の要件)）。
+### テストをまとめて動かす
+
+1 テスト 1 プロセスは、テストの数が多いと、プロセスの起動の分だけ時間がかかります（Windows では 1 テストあたり約 14 ms）。テストどうしが状態を共有しないと分かっているなら、複数のテストを 1 つのプロセスで動かせます（[テストの仕様](../specs/testing.md#実行方式-まとめて実行する)）。
+
+```toml
+[test]
+isolation = "batch"
+```
+
+- 組のプロセスが失敗したら、その組のテストを 1 テスト 1 プロセスで動かし直します。失敗したテストの特定と、その出力は、1 テスト 1 プロセスのときと同じです。
+- 前のテストが変えたグローバル変数が次のテストに残るので、単独なら失敗するテストが通ることがあります。そのため既定は `"process"` です。
+
+## サニタイザで動かす
+
+範囲外のアクセスや未定義動作を、テストの実行中に見つけられます。サニタイザ用のプロファイルを `Cuno.toml` に書いておき、`--profile` で選びます（[テストの仕様](../specs/testing.md#サニタイザ)）。
+
+```toml
+[profile.asan]
+inherits = "dev"
+sanitize = ["address"]
+```
+
+```sh
+cuno test --profile asan
+```
+
+- サニタイザを付けたビルドは、そのプロファイルの出力先に置かれます。ふだんのビルドと混ざらず、切り替えても全部をビルドし直しません。
+- 依存にも同じサニタイザが付きます。パス依存とワークスペースのメンバーに加え、CMake でビルドするレシピのライブラリも、同じサニタイザでビルドします（[ビルドの仕様](../specs/build.md#サニタイザ)、[依存ライブラリの仕様](../specs/dependencies.md#ビルド)）。
+- `"address"`（AddressSanitizer）はどのコンパイラでも使えます。ただし Windows の MinGW GCC は除きます。`"undefined"`（UndefinedBehaviorSanitizer）は、MSVC と MinGW GCC 以外で使えます。使えない組み合わせはエラーになります（[ビルドの仕様](../specs/build.md#サニタイザ)）。
+- Windows では、サニタイザの DLL を cuno が `PATH` に置くので、設定は要りません。
+- `cuno_expect_crash` の文言にサニタイザの報告（`heap-buffer-overflow` など）を書けば、サニタイザが止めることを確かめるテストにもできます。
+
+## カバレッジを取る
+
+テストが、パッケージのコードのどの行を何回実行したかを数えられます。カバレッジ用のプロファイルを書き、`--profile` で選びます（[テストの仕様](../specs/testing.md#カバレッジ)）。
+
+```toml
+[profile.cov]
+inherits = "dev"
+coverage = true
+```
+
+```sh
+cuno test --profile cov
+```
+
+テストの結果の後に、行の割合を表示し、LCOV のファイルを書きます。
+
+```text
+coverage: 82.4% of lines (412/500)
+  src/calc.c: 90.0% (45/50)
+  src/parse.c: 81.5% (367/450)
+wrote target/cov/coverage/lcov.info
+```
+
+- 数えるのは、テストしたパッケージの `src/` のソースだけです。`tests/` のファイルや依存は数えません。
+- 計測の入れ方と集める道具は、コンパイラごとに cuno が選びます。clang 系では `llvm-cov`、GCC では `gcov`、MSVC では Visual Studio に付く `Microsoft.CodeCoverage.Console` を使います。道具がないときは、ビルドの前にエラーで知らせます。
+- `lcov.info` は、CI のサービスやエディタの拡張が読む形式です。HTML が欲しいときは、`genhtml` などで作ります。
+- clang 系と GCC では、クラッシュしたテストや時間制限で止めたテストが通った行は数えられません。
+
+## CI で使う
+
+`--junit` で、結果を JUnit 形式の XML にも書けます。CI がテストの結果を自分の画面で示せます。cuno は、どのフレームワークのテストの結果も、同じ形で書きます（[テストの仕様](../specs/testing.md#junit-の報告)）。
+
+```sh
+cuno test --junit target/junit.xml
+```
+
+- 前の実行のファイルは、ビルドの前に消します。ビルドに失敗したときに、前の成功の報告が残ることはありません。
+- 終了コードは、`--junit` の有無で変わりません。
+
+## ベンチマークを測る
+
+関数の速さは、`benches/` に書いたベンチマークで測ります。書き方はテストと同じく、同梱のヘッダの小文字のマクロです（[テストの仕様](../specs/testing.md#ベンチマーク)）。
+
+```c
+// benches/parse.c
+#include <cuno/bench.h>
+#include "parse.h"
+
+cuno_bench("parse small") {
+    struct input in = make_input(100);   /* 測らない */
+    cuno_bench_loop {
+        cuno_bench_keep(parse(&in));     /* 測る */
+    }
+    free_input(&in);
+}
+```
+
+```sh
+cuno bench
+```
+
+```text
+running 2 benchmarks
+bench parse large ... 98,765 ns/iter (+/- 1,203)
+bench parse small ... 1,234 ns/iter (+/- 56)
+
+bench result: ok. 2 measured; 0 failed; finished in 3.21s
+```
+
+- `cuno_bench_loop` の中だけを測ります。その外の準備と後片付けは測りません。
+- `cuno_bench_keep` に渡した値は、最適化で計算ごと消されません。
+- 既定のプロファイルは `release` です。最適化していないコードを測るときだけ、`--profile dev` と書きます（[コマンドの仕様](../specs/commands.md#cuno-bench-絞り込み)）。
+- ベンチマークは 1 つずつ、別のプロセスで動きます。並列には動かさないので、互いの時間を乱しません。
+
+## GoogleTest・Catch2・doctest を使う
+
+すでにこれらで書いたテストがあるときや、例外を確かめたいときは、`Cuno.toml` の `[test] framework` にその名前（`"googletest"`・`"catch2"`・`"doctest"`）を書きます（[設定ファイルの仕様](../specs/manifest.md#test)）。
+
+```toml
+[test]
+framework = "googletest"
+```
+
+```cpp
+// tests/calc_test.cpp
+#include <gtest/gtest.h>
+
+int add(int a, int b);
+
+TEST(Calc, Adds) {
+    EXPECT_EQ(add(1, 2), 3);
+}
+```
+
+cuno は、そのフレームワークに次のことを足します（[テストの仕様](../specs/testing.md#b-の要件)）。
+
+- **取得とビルド**: フレームワークを cuno が取ってきてビルドし、`tests/` の各ファイルにリンクします。`CMakeLists.txt` も、テストの登録も要りません。
+- **1 テスト 1 プロセス**: テストを 1 つずつ別のプロセスで動かします。クラッシュしたテストだけが失敗になり、時間制限もかかります。
+- **同じ表示**: 結果は、cuno のテストと同じ形で表示し、`--junit` にも同じ形で書きます。
+- **実行されないテストを成功にしない**: GoogleTest の無効にしたテスト（`DISABLED_`）は、スキップとして示します。テストを 1 つも持たない `tests/` のファイルはエラーです。
+
+同じファイルに、cuno のテストを一緒に書くこともできます。実装と同じファイルに書くテストは、どの `framework` でも cuno のテストで書きます。
 
 ## 持たないもの
 
 - サブケース（doctest の `SUBCASE`）とフィクスチャ専用の仕組みはありません。共通の処理は普通の関数で書きます（[テストの仕様](../specs/testing.md#共通ルール)）。
+- 例外を確かめるマクロはありません。GoogleTest・Catch2・doctest を一緒に使います。
 - モックはありません。必要なら外部のライブラリを使います（[テストの仕様](../specs/testing.md#範囲外)）。
 
 ## 予定
 
-- カバレッジ（`cuno test --coverage`）とベンチマーク（`cuno bench`）: 予定（M10、[ロードマップ](../roadmap.md#m10-テストの拡充)）。
 - OS や組み込みの、標準ライブラリのない環境でのテスト: 予定（時期未定、[ロードマップ](../roadmap.md#将来の検討事項)）。
