@@ -108,7 +108,12 @@ pub struct TestExecutable {
     pub beside: bool,
 }
 
+/// The variables one worker adds to the environment of every test it
+/// runs, given the worker's number.
+pub type WorkerEnv<'a> = &'a (dyn Fn(usize) -> Vec<(String, std::ffi::OsString)> + Sync);
+
 /// One run of a package's tests.
+#[derive(Clone, Copy)]
 pub struct TestRun<'a> {
     /// The executables, in the order to run them.
     pub executables: &'a [TestExecutable],
@@ -137,6 +142,11 @@ pub struct TestRun<'a> {
     pub cwd: &'a Path,
     /// The environment the tests get, as cuno was given it.
     pub env: &'a Env,
+    /// What each worker adds to that environment, when anything: GCC's
+    /// counts on Windows go to a directory per worker (`testing.md`,
+    /// "Coverage"). Workers are numbered per executable, and executables
+    /// run one after another, so two workers of one number never overlap.
+    pub worker_env: Option<WorkerEnv<'a>>,
     /// A cuno directory in which the run creates its own directory for the
     /// result files, removed when the run ends, so two runs sharing it
     /// never read each other's results.
@@ -511,11 +521,23 @@ fn run_executable(
     // another test, and those running finish (`testing.md`, "Execution").
     let stop = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
-        for _ in 0..workers {
+        for worker in 0..workers {
             let sender = sender.clone();
             let queue = &queue;
             let stop = &stop;
             scope.spawn(move || {
+                let env;
+                let own;
+                let r = match r.worker_env {
+                    Some(vars) => {
+                        env = vars(worker)
+                            .into_iter()
+                            .fold(r.env.clone(), |env, (name, value)| env.with(&name, value));
+                        own = TestRun { env: &env, ..*r };
+                        &own
+                    }
+                    None => r,
+                };
                 loop {
                     if stop.load(std::sync::atomic::Ordering::SeqCst) {
                         break;
@@ -1275,6 +1297,7 @@ mod tests {
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,
+                worker_env: None,
                 scratch,
                 case: NameCase::Insensitive,
                 // Stand-ins: `cuno test` passes the build's own values.
@@ -2128,6 +2151,7 @@ mod tests {
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,
+                worker_env: None,
                 scratch: scratch.path(),
                 case: NameCase::Insensitive,
                 tests_dir: "tests",

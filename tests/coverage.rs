@@ -267,6 +267,45 @@ fn coverage_counts_a_forking_test_once() {
     }
 }
 
+/// On Windows, GCC's counts go to a directory per worker, merged with
+/// `gcov-tool` and read as one: four tests at four jobs write to more
+/// than one directory, and the report counts each of them (`testing.md`,
+/// "Coverage").
+///
+/// Mutations:
+/// - leave the merged counts where they were merged (`used` reads none);
+/// - merge only the first worker's directory (`used` reads less than 4).
+///
+/// Each makes this test fail.
+#[cfg(windows)]
+#[test]
+fn windows_gcc_counts_each_worker_apart_and_merges_them() {
+    if require(Compiler::Gcc, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let p = project("used", "")
+        .file(
+            "tests/b.c",
+            "#include <cuno/test.h>\ncuno_test(\"none\") {}\n",
+        )
+        .file(
+            "tests/a.c",
+            "#include <cuno/test.h>\n#include \"calc.h\"\n\
+             cuno_test(\"a\") { cuno_check(used(1) == 2); }\n\
+             cuno_test(\"b\") { cuno_check(used(1) == 2); }\n\
+             cuno_test(\"c\") { cuno_check(used(1) == 2); }\n\
+             cuno_test(\"d\") { cuno_check(used(1) == 2); }\n",
+        );
+    let run = p.cuno(&["test", "--profile", "cov", "--compiler", "gcc", "-j", "4"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let workers = std::fs::read_dir(p.path().join("target/cov/coverage/gcov"))
+        .unwrap()
+        .count();
+    assert!(workers >= 2, "{workers}");
+    let lcov = std::fs::read_to_string(p.path().join("target/cov/coverage/lcov.info")).unwrap();
+    assert_eq!(hits(&lcov, 2), Some(4), "{lcov}");
+}
+
 /// Tests that wrote no counts give a warning and no report, rather than
 /// a share of `0/0`, and the tests' exit code stands: here a file where
 /// the counts' directory goes, so none can be written.

@@ -442,6 +442,7 @@ fn the_runner_judges_what_the_build_made() {
                 timeout: Some(std::time::Duration::from_secs(60)),
                 fail_fast: false,
                 batch: false,
+                worker_env: None,
                 root: p.path(),
                 cwd: p.path(),
                 env: &env,

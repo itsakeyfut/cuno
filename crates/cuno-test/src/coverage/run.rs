@@ -32,6 +32,10 @@ pub enum Tools {
     Gcov {
         /// `gcov`.
         gcov: PathBuf,
+        /// `gcov-tool`, given on Windows, where each worker's tests write
+        /// their counts to a directory of their own that it merges
+        /// (`docs/en/specs/testing.md`, "Coverage").
+        gcov_tool: Option<PathBuf>,
     },
     /// MSVC: Microsoft.CodeCoverage.Console instruments the executables and
     /// collects their counts.
@@ -126,6 +130,77 @@ impl Coverage {
             Tools::Gcov { .. } => env.without(&["GCOV_PREFIX", "GCOV_PREFIX_STRIP"]),
             Tools::Microsoft { .. } => env.clone(),
         }
+    }
+
+    /// What worker `worker` adds to its tests' environment: on Windows,
+    /// GCC's counts go to a directory of the worker's own, as MinGW's
+    /// libgcov retries a lock on a shared `.gcda` once a second, and tests
+    /// ending together miss their time limit (`docs/en/specs/testing.md`,
+    /// "Coverage"). A worker runs its tests one after another.
+    pub fn worker_env(&self, worker: usize) -> Vec<(String, OsString)> {
+        match &self.tools {
+            Tools::Gcov {
+                gcov_tool: Some(_), ..
+            } => vec![(
+                "GCOV_PREFIX".to_owned(),
+                self.workers_dir().join(worker.to_string()).into_os_string(),
+            )],
+            Tools::Gcov { .. } | Tools::Llvm { .. } | Tools::Microsoft { .. } => Vec::new(),
+        }
+    }
+
+    /// Where the workers' GCC counts are kept.
+    fn workers_dir(&self) -> PathBuf {
+        self.dir.join("gcov")
+    }
+
+    /// Merges the workers' GCC counts with `tool` and puts the result
+    /// beside the objects, where `gcov` reads it. libgcov writes the count
+    /// file of `D:/x/y.gcda` at `<prefix>/x/y.gcda`, without the drive.
+    fn merge_workers(&self, tool: &Path, env: &Env) -> Result<(), String> {
+        let mut workers: Vec<PathBuf> = std::fs::read_dir(self.workers_dir())
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect()
+            })
+            .unwrap_or_default();
+        workers.sort();
+        let Some(mut merged) = workers.first().cloned() else {
+            return Ok(());
+        };
+        // `gcov-tool` makes the output directory but not its parent.
+        let outputs = self.dir.join("gcov-merged");
+        std::fs::create_dir_all(&outputs).map_err(|e| format!("{}: {e}", outputs.display()))?;
+        for (i, next) in workers.iter().enumerate().skip(1) {
+            let out = outputs.join(i.to_string());
+            let args: Vec<OsString> = vec![
+                "merge".into(),
+                merged.clone().into_os_string(),
+                next.clone().into_os_string(),
+                "-o".into(),
+                out.clone().into_os_string(),
+            ];
+            run(tool, &args, env, &self.root)?;
+            merged = out;
+        }
+        for (_, dir) in &self.packages {
+            let tail: PathBuf = dir
+                .components()
+                .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                .collect();
+            let from = merged.join(&tail);
+            for gcda in files_named(&from, "gcda") {
+                let Ok(rest) = gcda.strip_prefix(&from) else {
+                    continue;
+                };
+                let to = dir.join(rest);
+                std::fs::copy(&gcda, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+            }
+        }
+        Ok(())
     }
 
     /// Starts MSVC's collecting session, which the instrumented copies
@@ -312,7 +387,10 @@ impl Coverage {
                 let text = run(cov, &args, env, &self.root)?;
                 Ok(Some(super::read_lcov(&text)))
             }
-            Tools::Gcov { gcov } => {
+            Tools::Gcov { gcov, gcov_tool } => {
+                if let Some(tool) = gcov_tool {
+                    self.merge_workers(tool, env)?;
+                }
                 let gcda: Vec<PathBuf> = (self.packages.iter())
                     .flat_map(|(_, dir)| files_named(dir, "gcda"))
                     .collect();
@@ -427,6 +505,58 @@ fn files_named(dir: &Path, extension: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With `gcov-tool`, each worker's GCC counts go to a directory of its
+    /// own under the coverage directory; without it, and for the other
+    /// compilers, a worker adds nothing (`docs/en/specs/testing.md`,
+    /// "Coverage").
+    ///
+    /// Mutation: give every worker the same directory, or none; this test
+    /// fails.
+    #[test]
+    fn each_worker_gets_its_own_gcc_counts_directory() {
+        let coverage = |tools: Tools| {
+            Coverage::new(
+                tools,
+                PathBuf::from("C:/p/target/cov/coverage"),
+                &[],
+                Path::new("C:/p"),
+                NameCase::Insensitive,
+            )
+            .unwrap()
+        };
+        let gcc = coverage(Tools::Gcov {
+            gcov: PathBuf::from("gcov"),
+            gcov_tool: Some(PathBuf::from("gcov-tool")),
+        });
+        let prefix = |worker: usize| gcc.worker_env(worker);
+        assert_eq!(
+            prefix(3),
+            [(
+                "GCOV_PREFIX".to_owned(),
+                PathBuf::from("C:/p/target/cov/coverage")
+                    .join("gcov")
+                    .join("3")
+                    .into_os_string()
+            )]
+        );
+        assert_ne!(prefix(0), prefix(1));
+        for tools in [
+            Tools::Gcov {
+                gcov: PathBuf::from("gcov"),
+                gcov_tool: None,
+            },
+            Tools::Llvm {
+                profdata: PathBuf::from("p"),
+                cov: PathBuf::from("c"),
+            },
+            Tools::Microsoft {
+                console: PathBuf::from("m"),
+            },
+        ] {
+            assert!(coverage(tools).worker_env(0).is_empty());
+        }
+    }
 
     /// `.gcda` paths are split into runs that stay under the limit, each
     /// path in exactly one run, in order; a path longer than the limit is a
