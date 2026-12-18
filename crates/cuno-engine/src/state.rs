@@ -849,8 +849,9 @@ fn framed(bytes: &mut Vec<u8>, part: &[u8]) {
 /// in the cuno home, which outlives an upgrade of cuno, a PCH's and a unity
 /// batch's. Changing it renames them all. The content of the inputs a
 /// record keeps is hashed with XXH3 instead, which reads large files far
-/// faster; a record from another cuno is never read, so that hash can
-/// change with a release.
+/// faster. That hash can change with a release: a record from another
+/// release is never read, and a hash from another function runs its step
+/// again.
 pub fn fnv(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
