@@ -100,7 +100,7 @@ export default defineConfig({
     },
   },
   themeConfig: {
-    logo: { light: '/logo-light.svg', dark: '/logo-dark.svg' },
+    logo: '/logo.svg',
     search: { provider: 'local' },
     socialLinks: [{ icon: 'github', link: REPOSITORY }],
   },

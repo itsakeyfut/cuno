@@ -1,7 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="cuno">
-  <!-- The favicon: its tile follows the browser's colour scheme.
-       logo-light.svg and logo-dark.svg are the two fixed versions.
-       Four cards in a spiral: each one lies on the next, clockwise. SVG
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="13 12 102 102" width="128" height="128" role="img" aria-label="cuno">
+  <!-- Four cards in a spiral: each one lies on the next, clockwise. SVG
        cannot stack shapes in a cycle, so the first card drawn is drawn again
        where it overlaps the last. -->
   <defs>
@@ -9,11 +7,6 @@
       <rect x="43.08" y="36" width="32" height="50" rx="6" transform="skewX(-15.642)"/>
     </clipPath>
   </defs>
-  <style>
-    .tile { fill: #F3F1EC; }
-    @media (prefers-color-scheme: dark) { .tile { fill: #1D2433; } }
-  </style>
-  <rect class="tile" width="128" height="128" rx="28"/>
   <g transform="skewX(-15.642)">
     <rect x="66.36" y="62" width="32" height="50" rx="6" fill="#22A65A"/>
     <rect x="88.2" y="40" width="32" height="50" rx="6" fill="#2F7BEF"/>

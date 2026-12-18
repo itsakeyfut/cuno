@@ -1,4 +1,4 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"><img src="assets/logo-light.svg" width="96" alt="cuno"></picture></p>
+<p align="center"><img src="assets/logo.svg" width="96" alt="cuno"></p>
 
 <h1 align="center">cuno</h1>
 
