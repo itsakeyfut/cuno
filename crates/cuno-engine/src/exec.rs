@@ -514,6 +514,7 @@ fn perform(
         .copied()
         .collect();
     records.save_output(step, &shown);
+    records.produced(&step.output);
     let headers = match &step.headers {
         Some(headers) => std::fs::read(headers.file())
             .ok()
@@ -1827,6 +1828,29 @@ mod tests {
         build(root, &late, &spawner).unwrap();
         assert_eq!(spawner.runs.load(Ordering::SeqCst), 3, "the late step ran");
         assert!(root.join("late.exe").is_file());
+    }
+
+    /// A step that succeeded leaves its output's stamp known to the build,
+    /// taken on its own thread, so the steps that read it do not hash it
+    /// again (#869).
+    ///
+    /// Mutation: do not call `produced` after a step succeeds; this test
+    /// fails.
+    #[test]
+    fn a_step_s_output_is_known_once_it_is_written() {
+        let (dir, graph, spawner) = compile_case(Box::new(|| {}));
+        let records = Records::new([OsStr::new("v1")], &[], cuno_core::NameCase::Insensitive);
+        execute(
+            &graph,
+            (&Env::default(), &Env::default()),
+            dir.path(),
+            1,
+            &spawner,
+            Some(&records),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(records.knows(&graph.steps[0].output));
     }
 
     fn build(root: &Path, graph: &Graph, spawner: &Compiles) -> Result<(), Failed> {
