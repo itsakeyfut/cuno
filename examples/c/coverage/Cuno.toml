@@ -1,0 +1,9 @@
+[package]
+name = "coverage-c"
+version = "0.1.0"
+c-std = "c17"
+
+# cuno test --profile cov counts which lines the tests ran.
+[profile.cov]
+inherits = "dev"
+coverage = true

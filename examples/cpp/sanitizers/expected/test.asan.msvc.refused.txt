@@ -1,0 +1,2 @@
+error: msvc does not support `sanitize = ["undefined"]` in profile `asan`
+help: use clang or clang-cl for "undefined", or remove it from the profile

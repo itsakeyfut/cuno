@@ -1,0 +1,6 @@
+[package]
+name = "test-isolation"
+version = "0.1.0"
+
+[test]
+isolation = "batch"   # several tests in one process; the default is "process"

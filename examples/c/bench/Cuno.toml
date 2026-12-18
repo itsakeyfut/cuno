@@ -1,0 +1,4 @@
+[package]
+name = "bench-c"
+version = "0.1.0"
+c-std = "c17"

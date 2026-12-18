@@ -1,0 +1,8 @@
+[package]
+name = "sanitizers"
+version = "0.1.0"
+
+# cuno test --profile asan builds the tests with both sanitizers.
+[profile.asan]
+inherits = "dev"
+sanitize = ["address", "undefined"]

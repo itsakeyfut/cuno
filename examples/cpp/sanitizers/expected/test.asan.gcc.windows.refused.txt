@@ -1,0 +1,2 @@
+error: gcc does not support `sanitize = ["address"]` in profile `asan`
+help: use msvc, clang-cl or clang for "address", or remove it from the profile
