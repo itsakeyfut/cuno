@@ -227,6 +227,11 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
   - 理由: これがないと、プログラムは起動時に DLL がないと終わる（`0xC0000135`）。手で `PATH` を設定させない。
   - 見つからないときは、`warning:` で知らせる（そのままでは、そのプログラムは起動しない）。
   - `runtime = "static"` でも、AddressSanitizer を付けたプログラムはこの DLL を使う（どのコンパイラでも）。
+- Linux の clang では、サニタイザ（AddressSanitizer・UndefinedBehaviorSanitizer）の実行時ライブラリを、使えるときは共有ライブラリで使う。cuno のプログラム・テスト・`shared` のライブラリのリンクと、CMake で作るレシピのリンクのすべてに `-shared-libsan` を付け、実行時ライブラリのディレクトリを RUNPATH に書く（`-Xlinker -rpath -Xlinker <ディレクトリ>`。カンマを含むパスも分割されない形。レシピには CMake の `SHELL:` の 1 項目で渡す）。
+  - 使えるとき: clang に `-print-runtime-dir` で尋ねたディレクトリに `libclang_rt.asan-x86_64.so`（または `libclang_rt.asan.so`）があり、`readelf -rW` がそのファイルに `__asan_default_options` の再配置を示すとき。どれかが欠けるとき（`readelf` がないときを含む）は、これまでどおり静的な実行時ライブラリを使う。
+  - 理由（共有にする理由）: clang は既定では実行時ライブラリを実行ファイルにだけ静的に入れ、共有ライブラリのリンクには入れない。そのため、自分のリンクで未定義のシンボルを拒む共有ライブラリ（`-Wl,--no-undefined` を付ける SDL3 など）はリンクできない。共有の実行時ライブラリなら、ライブラリもプログラムも同じものを使い、リンクできる（GCC は初めからこの形）。ライブラリだけを共有にすると `Your application is linked against incompatible ASan runtimes.` で止まるので、すべてのリンクに付ける。RUNPATH に書くので、`cuno run` を通さずに起動しても、デバッガからでも動く。レシピがビルドの途中で動かす補助のプログラムにも同じ RUNPATH を付ける。
+  - 理由（確かめる理由）: `-Wl,-Bsymbolic-functions` 付きでリンクされた実行時ライブラリ（Ubuntu の LLVM 19.1.6 より前のパッケージ。Ubuntu 24.04 の clang 18 を含む）は、プログラムが定める `__asan_default_options`・`__ubsan_default_options` を無視する。共有にすると、最初の誤りで止まるよう定めたプログラムが続けて動き、終了コード 0 で終わる（成功と報告して誤る）。その再配置がない実行時ライブラリは、これを無視するものなので使わない。場所を clang に尋ねるのは、ラッパー（ccache など）やシンボリックリンクを通しても、ドライバがリンクするものと同じ実行時ライブラリを指すため。
+  - 費用: LLVM をメジャーバージョンで上げて古いディレクトリが消えると、前のビルドは起動時に実行時ライブラリが見つからずに止まる（ビルドし直せば直る）。`LD_PRELOAD` を使うと、AddressSanitizer は `ASan runtime does not come first in initial library list` で止まる（GCC で作ったものと同じ）。静的な実行時ライブラリで作ったホスト（clang の既定のサニタイザで作ったゲームエンジンなど）に読み込ませる共有ライブラリは、`Your application is linked against incompatible ASan runtimes.` で止まる。
 - 依存にも同じサニタイザを付ける。パス依存とワークスペースのメンバーはルートのプロファイルで、レシピで CMake を使ってビルドするものはルートのプロファイルの `sanitize` でビルドする（[依存ライブラリの仕様](dependencies.md#ビルド)）。
 - サニタイザが有効かは、コードから分かる: AddressSanitizer は `__has_feature(address_sanitizer)`（Clang）と `__SANITIZE_ADDRESS__`（MSVC・GCC）。独自のメモリ割り当てを持つコードは、これで `ASAN_POISON_MEMORY_REGION` などを使い分けられる。
 - どの行も、実際の cl 19.52・clang-cl 22・clang 22・MinGW GCC 16.2 で確かめた（Linux は Ubuntu 24.04 の GCC 13・Clang 18）。

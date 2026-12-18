@@ -125,6 +125,12 @@ pub struct Prepared {
     /// `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS");
     /// empty elsewhere.
     pub macos_identity: Vec<OsString>,
+    /// Where Linux clang's shared sanitizer runtime is, as the driver
+    /// reports it (`-print-runtime-dir`), when that runtime honours a
+    /// program's own options (`docs/en/specs/build.md`, "Sanitizers"); none
+    /// for any other compiler, or when the runtime is missing or ignores
+    /// them, and the static runtime is linked.
+    pub sanitizer_runtime: Option<PathBuf>,
 }
 
 impl Prepared {
@@ -324,6 +330,9 @@ pub fn prepare(
             TargetOs::Macos => macos_identity(&selected.executable, host, &env, run)?,
             TargetOs::Windows | TargetOs::Linux => Vec::new(),
         };
+        let sanitizer_runtime = crate::flags::shared_sanitizer_runtime(target, selected.kind)
+            .then(|| sanitizer_runtime(&selected.executable, &env, run))
+            .flatten();
         return Ok(Prepared {
             env,
             user_path: given_path,
@@ -332,6 +341,7 @@ pub fn prepare(
             gcc,
             driver_include,
             macos_identity,
+            sanitizer_runtime,
         });
     };
     let sdk = msvc::find_windows_sdk(env, registry)?;
@@ -343,7 +353,54 @@ pub fn prepare(
         gcc: None,
         driver_include: Vec::new(),
         macos_identity: Vec::new(),
+        sanitizer_runtime: None,
     })
+}
+
+/// The directory `driver` names with `-print-runtime-dir`, when it holds
+/// the shared AddressSanitizer runtime under either of LLVM's names
+/// (`libclang_rt.asan-x86_64.so` in `lib/linux`, `libclang_rt.asan.so` in
+/// a per-target directory) and that runtime honours a program's own
+/// options. Asked of the driver, so a wrapper or a link reaches the runtime
+/// the driver links; anything else is none, and the static runtime is
+/// linked as before.
+fn sanitizer_runtime(driver: &Path, env: &Env, run: &dyn Runner) -> Option<PathBuf> {
+    let env = env.with("LC_ALL", "C".into()).without(&["LANGUAGE"]);
+    let cwd = driver.parent().unwrap_or(Path::new("."));
+    let output = run
+        .run_in(
+            driver,
+            &[std::ffi::OsStr::new("-print-runtime-dir")],
+            &env,
+            cwd,
+        )
+        .ok()?;
+    if !output.success {
+        return None;
+    }
+    let dir = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    let asan = ["libclang_rt.asan-x86_64.so", "libclang_rt.asan.so"]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|file| file.is_file())?;
+    honours_own_options(&asan, &env, run).then_some(dir)
+}
+
+/// Whether the shared runtime `file` lets a program's own
+/// `__asan_default_options` and `__ubsan_default_options` take the place of
+/// its defaults: its calls to them go through a dynamic relocation, which
+/// `readelf -rW` lists. A runtime linked with `-Wl,-Bsymbolic-functions`,
+/// as Ubuntu built LLVM before 19.1.6, binds them to its own defaults and
+/// has none, so a program that asks to stop at its first error runs on and
+/// exits 0 (`docs/en/specs/build.md`, "Sanitizers"). No `readelf` reads as
+/// no.
+fn honours_own_options(file: &Path, env: &Env, run: &dyn Runner) -> bool {
+    let args = [std::ffi::OsStr::new("-rW"), file.as_os_str()];
+    run.run(Path::new("readelf"), &args, env)
+        .is_ok_and(|output| {
+            let text = String::from_utf8_lossy(&output.stdout);
+            output.success && text.contains("__asan_default_options")
+        })
 }
 
 /// The directories `driver` searches for `#include <...>`, in its order and
@@ -412,6 +469,7 @@ mod tests {
             gcc: None,
             driver_include: Vec::new(),
             macos_identity: Vec::new(),
+            sanitizer_runtime: None,
         };
         assert_eq!(
             with_toolset.include_dirs(),
@@ -425,6 +483,7 @@ mod tests {
             gcc: None,
             driver_include: Vec::new(),
             macos_identity: Vec::new(),
+            sanitizer_runtime: None,
         };
         assert!(without.include_dirs().is_empty());
     }
@@ -445,6 +504,7 @@ mod tests {
             gcc: None,
             driver_include: Vec::new(),
             macos_identity: Vec::new(),
+            sanitizer_runtime: None,
         };
         let env = Env::from_pairs(
             [
@@ -482,6 +542,7 @@ mod tests {
             gcc: None,
             driver_include: dirs.iter().map(PathBuf::from).collect(),
             macos_identity: Vec::new(),
+            sanitizer_runtime: None,
         };
         let gcc13 = prepared(&["/usr/include/c++/13", "/usr/include"]);
         let gcc14 = prepared(&["/usr/include/c++/14", "/usr/include"]);
@@ -640,6 +701,14 @@ End of search list.
         fails: bool,
         stderr: Option<&'static str>,
         asked: std::cell::Cell<u32>,
+        /// What `-print-runtime-dir` prints.
+        runtime: Option<PathBuf>,
+        /// How often `-print-runtime-dir` was asked.
+        runtime_asked: std::cell::Cell<u32>,
+        /// Whether `-print-runtime-dir` fails.
+        runtime_fails: bool,
+        /// What `readelf -rW` prints for the runtime.
+        relocations: &'static str,
     }
 
     impl LinuxClang {
@@ -648,13 +717,27 @@ End of search list.
                 fails: false,
                 stderr: None,
                 asked: Default::default(),
+                runtime: None,
+                runtime_asked: Default::default(),
+                runtime_fails: false,
+                relocations: "",
             }
         }
     }
 
     impl Runner for LinuxClang {
-        fn run(&self, _: &Path, _: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
-            panic!("Clang is asked in its own directory")
+        fn run(&self, program: &Path, args: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
+            assert_eq!(
+                program,
+                Path::new("readelf"),
+                "Clang is asked in its own directory"
+            );
+            assert_eq!(args[0], OsStr::new("-rW"));
+            Ok(crate::Output {
+                success: true,
+                stdout: self.relocations.as_bytes().to_vec(),
+                stderr: Vec::new(),
+            })
         }
 
         fn run_in(
@@ -664,10 +747,19 @@ End of search list.
             env: &Env,
             cwd: &Path,
         ) -> std::io::Result<crate::Output> {
-            self.asked.set(self.asked.get() + 1);
             assert_eq!(Some(cwd), program.parent());
             assert_eq!(env.get("LC_ALL"), Some(OsStr::new("C")));
             assert_eq!(env.get("LANGUAGE"), None);
+            if args == [OsStr::new("-print-runtime-dir")] {
+                self.runtime_asked.set(self.runtime_asked.get() + 1);
+                let dir = self.runtime.clone().unwrap_or_default();
+                return Ok(crate::Output {
+                    success: !self.runtime_fails,
+                    stdout: format!("{}\n", dir.display()).into_bytes(),
+                    stderr: Vec::new(),
+                });
+            }
+            self.asked.set(self.asked.get() + 1);
             assert_eq!(args, ["-E", "-v", "-x", "c++", "/dev/null"].map(OsStr::new));
             let stderr = match (self.stderr, self.fails) {
                 (Some(stderr), _) => stderr,
@@ -680,6 +772,64 @@ End of search list.
                 stderr: stderr.as_bytes().to_vec(),
             })
         }
+    }
+
+    /// Linux clang is asked where its shared sanitizer runtime is, and the
+    /// answer is kept only when the AddressSanitizer runtime is there and
+    /// `readelf` lists a relocation for `__asan_default_options`, so a
+    /// program's own options take effect; a runtime without one (Ubuntu's
+    /// clang 18), a failed answer or an empty directory leave none, and
+    /// the static runtime is linked (`docs/en/specs/build.md`,
+    /// "Sanitizers").
+    ///
+    /// Mutations:
+    /// - keep a runtime without the relocation;
+    /// - keep a directory that holds no runtime, or a failed answer.
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_linux_clang_names_its_shared_sanitizer_runtime() {
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("lib/clang/22/lib/linux");
+        std::fs::create_dir_all(&dir).unwrap();
+        let empty = root.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(dir.join("libclang_rt.asan-x86_64.so"), "").unwrap();
+        const HONOURS: &str =
+            "000000123 000000a07 R_X86_64_JUMP_SLOT 0 __asan_default_options + 0\n";
+        let ask = |kind: CompilerKind, runtime: &Path, runtime_fails: bool, relocations| {
+            let run = LinuxClang {
+                runtime: Some(runtime.to_owned()),
+                runtime_fails,
+                relocations,
+                ..LinuxClang::answering()
+            };
+            let selected = Selected {
+                kind,
+                executable: "/usr/bin/clang".into(),
+                ..selected(None)
+            };
+            let prepared = prepare(
+                &selected,
+                &env(),
+                HostOs::Linux,
+                linux,
+                &Kits(PathBuf::new()),
+                &run,
+            );
+            (
+                prepared.ok().and_then(|p| p.sanitizer_runtime),
+                run.runtime_asked.get(),
+            )
+        };
+        assert_eq!(
+            ask(CompilerKind::Clang, &dir, false, HONOURS),
+            (Some(dir.clone()), 1)
+        );
+        assert_eq!(ask(CompilerKind::Clang, &dir, false, "").0, None);
+        assert_eq!(ask(CompilerKind::Clang, &empty, false, HONOURS).0, None);
+        assert_eq!(ask(CompilerKind::Clang, &dir, true, HONOURS).0, None);
     }
 
     /// A Clang building for Linux is asked where its system headers are,
@@ -1266,6 +1416,7 @@ End of search list.
             gcc: None,
             driver_include: Vec::new(),
             macos_identity: got,
+            sanitizer_runtime: None,
         };
         assert!(prepared.identity("16.0.0").ends_with(&want));
     }

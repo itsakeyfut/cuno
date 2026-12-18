@@ -866,6 +866,9 @@ pub struct Toolchain<'a> {
     /// What besides a step's arguments identifies its command: the
     /// compiler's version and the environment cuno builds for it.
     pub identity: Vec<OsString>,
+    /// Where Linux clang's shared sanitizer runtime is, when it is used
+    /// (`cuno_toolchain::prepare::Prepared::sanitizer_runtime`).
+    pub sanitizer_runtime: Option<&'a Path>,
 }
 
 impl<'a> Toolchain<'a> {
@@ -881,6 +884,7 @@ impl<'a> Toolchain<'a> {
             rule_env: (prepared.env).with_path_first(prepared.user_path.as_deref()),
             include: prepared.include_dirs(),
             identity: prepared.identity(&version),
+            sanitizer_runtime: prepared.sanitizer_runtime.as_deref(),
         }
     }
 }
@@ -1002,6 +1006,7 @@ mod tests {
 
     fn prepared() -> Prepared {
         Prepared {
+            sanitizer_runtime: None,
             env: Env::from_pairs(
                 [("INCLUDE".into(), "C:/msvc/include;C:/sdk/ucrt".into())],
                 NameCase::Insensitive,

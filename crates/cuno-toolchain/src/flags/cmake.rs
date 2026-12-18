@@ -153,9 +153,23 @@ pub fn cmake_sanitizers(
                 ]
             }),
         (CompilerKind::ClangCl, _) => Vec::new(),
-        // CMake links through the driver, which takes its flag.
+        // CMake links through the driver, which takes its flag; Linux
+        // clang's links use the shared runtime, as cuno's own do, and the
+        // recipe's helper programs find it through RUNPATH too. The RUNPATH
+        // is one `SHELL:` item, as CMake merges repeated `-Xlinker` options
+        // and a `-Wl,` one would split a comma in the directory.
         (CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc, _) => {
-            vec![compile.clone()]
+            let mut link = vec![compile.clone()];
+            let shared =
+                crate::flags::compile::shared_runtime_args(target, kind, sanitizers, sanitizer_dir);
+            if let (false, Some(dir)) = (shared.is_empty(), sanitizer_dir) {
+                link.push("-shared-libsan".to_owned());
+                link.push(format!(
+                    "SHELL:-Xlinker -rpath -Xlinker \"{}\"",
+                    dir.display()
+                ));
+            }
+            link
         }
     };
     CMakeSanitizers {
@@ -380,6 +394,8 @@ mod tests {
     /// - pick the wrong thunk
     /// - give clang-cl AddressSanitizer's libraries for undefined alone
     /// - give Apple clang none
+    /// - give Linux clang's recipes no `-shared-libsan` or no RUNPATH, or
+    ///   give them to GCC
     ///
     /// Each makes this test fail.
     #[test]
@@ -439,7 +455,6 @@ mod tests {
         );
         for (kind, target) in [
             (CompilerKind::Clang, windows()),
-            (CompilerKind::Clang, linux),
             (CompilerKind::Gcc, linux),
             (CompilerKind::AppleClang, macos),
         ] {
@@ -451,6 +466,31 @@ mod tests {
                     vec!["-fsanitize=address,undefined".to_owned()]
                 ),
                 "{kind:?}"
+            );
+        }
+        // Linux clang's links use the shared runtime, its directory in
+        // RUNPATH as one `SHELL:` item, for either sanitizer alone too; with
+        // no directory found, the driver's flag alone, as before.
+        for sanitizers in [both, address, undefined] {
+            let flag = crate::flags::sanitize_flag(CompilerKind::Clang, sanitizers).unwrap();
+            assert_eq!(
+                given(CompilerKind::Clang, linux, Runtime::Dynamic, sanitizers).link,
+                [
+                    flag.clone(),
+                    "-shared-libsan".to_owned(),
+                    format!("SHELL:-Xlinker -rpath -Xlinker \"{}\"", dir.display())
+                ]
+            );
+            assert_eq!(
+                cmake_sanitizers(
+                    CompilerKind::Clang,
+                    linux,
+                    Runtime::Dynamic,
+                    sanitizers,
+                    None
+                )
+                .link,
+                [flag]
             );
         }
         assert_eq!(

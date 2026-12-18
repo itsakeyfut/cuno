@@ -75,6 +75,12 @@ pub(crate) fn recipe_home(
     // added only when there are any, so a build without them keeps its key.
     if sanitize.any() {
         key.push(format!("sanitize {}", sanitize.names().join(",")));
+        // Linux clang's shared runtime changes how the recipe links, so a
+        // build linked before it was found, or against another one, is not
+        // reused (`build.md`, "Sanitizers").
+        if let Some(dir) = tool.sanitizer_runtime {
+            key.push(format!("sanitizer-runtime {}", dir.display()));
+        }
     }
     // Their versions are in their directories' names.
     key.push(format!("cmake {}", recipe.cmake.display()));
@@ -297,18 +303,19 @@ endif()\n";
     Ok(path)
 }
 
-/// Where the AddressSanitizer libraries are that a recipe's link names,
-/// when the profile asks for it; none otherwise.
+/// Where the sanitizer runtime is that a recipe's link names, when the
+/// profile asks for a sanitizer; none otherwise.
 fn sanitizer_dir(
     kind: cuno_toolchain::select::CompilerKind,
     executable: &Path,
     target: Target,
     sanitize: Sanitizers,
+    shared: Option<&Path>,
 ) -> Option<PathBuf> {
-    if !sanitize.address {
+    if !sanitize.any() {
         return None;
     }
-    cuno_toolchain::flags::asan_dir_for_cmake_link(target, kind, executable)
+    cuno_toolchain::flags::sanitizer_dir_for_cmake_link(target, kind, executable, shared)
 }
 
 /// Plans `dependency`, a library from a recipe, as CMake's configure and its
@@ -410,7 +417,14 @@ pub(crate) fn plan_recipe(
         target,
         runtime,
         sanitize,
-        sanitizer_dir(kind, &tool.selected.executable, target, sanitize).as_deref(),
+        sanitizer_dir(
+            kind,
+            &tool.selected.executable,
+            target,
+            sanitize,
+            tool.sanitizer_runtime,
+        )
+        .as_deref(),
     );
     if let Some(flags) = &sanitizers.compile {
         args.push(define(
@@ -1027,6 +1041,7 @@ mod tests {
         app.dependencies.push(mini.clone());
         let env = Env::from_pairs([], NameCase::Insensitive);
         let tool = Toolchain {
+            sanitizer_runtime: None,
             selected: clang(Version::find_in("22.1.8").unwrap()),
             env: &env,
             rule_env: env.clone(),
@@ -1084,6 +1099,7 @@ mod tests {
             let _dirs = (a, b, recipes);
             let env = Env::from_pairs([], NameCase::Insensitive);
             let tool = Toolchain {
+                sanitizer_runtime: None,
                 selected: clang(Version::find_in("22.1.8").unwrap()),
                 env: &env,
                 rule_env: env.clone(),
@@ -1139,6 +1155,7 @@ mod tests {
         };
         let env = Env::from_pairs([], NameCase::Insensitive);
         let toolchain = |selected: &'static Selected, identity: &str| Toolchain {
+            sanitizer_runtime: None,
             selected,
             env: Box::leak(Box::new(env.clone())),
             rule_env: env.clone(),

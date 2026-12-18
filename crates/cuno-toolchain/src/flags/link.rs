@@ -40,10 +40,10 @@ pub struct LinkInput<'a> {
     /// them (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
     /// etc.)").
     pub run_dirs: &'a [PathBuf],
-    /// Where the driver's AddressSanitizer libraries are
-    /// ([`super::asan_runtime_dir`]). Windows clang links them by name when
+    /// Where the sanitizer runtime is ([`super::sanitizer_dir_for_driver_link`]).
+    /// Windows clang links AddressSanitizer's libraries from it by name when
     /// the C runtime is the DLL, because its driver would pick the static C
-    /// runtime's libraries.
+    /// runtime's libraries; Linux clang writes it into RUNPATH.
     pub sanitizer_dir: Option<&'a Path>,
     /// Whether it links a test executable that counts which lines run
     /// (`docs/en/specs/testing.md`, "Coverage").
@@ -350,6 +350,16 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             };
             if let Some(flag) = super::compile::sanitize_flag(input.kind, driver) {
                 args.push(flag.into());
+            }
+            // Linux clang's runtime is shared by every link, found through
+            // RUNPATH (build.md, "Sanitizers").
+            for arg in super::compile::shared_runtime_args(
+                input.target,
+                input.kind,
+                profile.sanitize,
+                input.sanitizer_dir,
+            ) {
+                args.push(arg.into());
             }
             // testing.md, "Coverage": the driver links the counting runtime.
             if input.coverage {
@@ -723,15 +733,17 @@ mod tests {
     /// The sanitizers' link arguments: MSVC's link takes none, clang-cl is
     /// given the C runtime beside `-fsanitize`, Windows clang names
     /// AddressSanitizer's libraries for the C runtime's DLL (and keeps the
-    /// driver's choice for the static one, and for `undefined`), and
-    /// Linux's GCC takes `-fsanitize` (`docs/en/specs/build.md`,
+    /// driver's choice for the static one, and for `undefined`), Linux's
+    /// GCC takes `-fsanitize` alone, and Linux clang adds the shared
+    /// runtime with its directory in RUNPATH (`docs/en/specs/build.md`,
     /// "Sanitizers").
     ///
     /// Mutations:
     /// - give MSVC's link a flag
     /// - leave `/MD` or `-fsanitize` off clang-cl's
     /// - let Windows clang pick the libraries for the DLL
-    /// - leave GCC's link without `-fsanitize`
+    /// - leave GCC's link without `-fsanitize`, or give it the shared runtime
+    /// - leave `-shared-libsan` or the RUNPATH off Linux clang's
     ///
     /// Each makes this test fail.
     #[test]
@@ -800,9 +812,12 @@ mod tests {
                 && !clang_static.iter().any(|a| a.contains("clang_rt")),
             "{clang_static:?}"
         );
-        let gcc = link(linux(), CompilerKind::Gcc, &build(), None);
+        let gcc = link(linux(), CompilerKind::Gcc, &build(), Some(dir));
         assert!(
-            gcc.contains(&"-fsanitize=address,undefined".to_owned()),
+            gcc.contains(&"-fsanitize=address,undefined".to_owned())
+                && !gcc
+                    .iter()
+                    .any(|a| a == "-shared-libsan" || a.contains("-rpath,C:/llvm")),
             "{gcc:?}"
         );
         let clang_cl_static = link(windows(), CompilerKind::ClangCl, &static_build, None);
@@ -810,12 +825,54 @@ mod tests {
             clang_cl_static.contains(&"/MT".to_owned()),
             "{clang_cl_static:?}"
         );
+        // Linux clang links the shared runtime, its directory in RUNPATH
+        // through `-Xlinker`, which a comma does not split.
         let linux_clang = link(linux(), CompilerKind::Clang, &build(), Some(dir));
+        let shared = [
+            "-shared-libsan".to_owned(),
+            "-Xlinker".to_owned(),
+            "-rpath".to_owned(),
+            "-Xlinker".to_owned(),
+            dir.display().to_string(),
+        ];
         assert!(
             linux_clang.contains(&"-fsanitize=address,undefined".to_owned())
+                && linux_clang.windows(5).any(|w| w == shared)
                 && !linux_clang.iter().any(|a| a.contains("clang_rt")),
             "{linux_clang:?}"
         );
+        // AddressSanitizer or UndefinedBehaviorSanitizer alone takes it too.
+        for (address, undefined) in [(true, false), (false, true)] {
+            let profile = ProfileSettings {
+                sanitize: Sanitizers { address, undefined },
+                ..profile()
+            };
+            let build = build();
+            let one = |dir: Option<&Path>| -> Vec<String> {
+                let input = LinkInput {
+                    kind: CompilerKind::Clang,
+                    target: linux(),
+                    version: crate::Version::find_in("18.1.3").unwrap(),
+                    build: &build,
+                    profile: &profile,
+                    output: exe,
+                    cxx: false,
+                    lto_object: Path::new("obj/app.lto.o"),
+                    run_dirs: &[],
+                    sanitizer_dir: dir,
+                    coverage: false,
+                };
+                link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
+                    .iter()
+                    .map(|a| a.to_string_lossy().replace('\\', "/"))
+                    .collect()
+            };
+            let alone = one(Some(dir));
+            assert!(alone.windows(5).any(|w| w == shared), "{alone:?}");
+            // Without a runtime directory, the static runtime as before.
+            let none = one(None);
+            assert!(!none.iter().any(|a| a == "-shared-libsan"), "{none:?}");
+        }
     }
 
     /// Windows' clang names AddressSanitizer's libraries only when it is

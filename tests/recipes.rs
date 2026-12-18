@@ -3872,3 +3872,182 @@ fn a_listed_recipe_defines_reach_only_its_own_compiles() {
     assert_eq!(ran.code, Some(0), "{name}: {}", ran.stderr);
     assert_eq!(ran.stdout.trim(), "6", "{name}");
 }
+
+/// `strict`, a shared C library whose own link refuses undefined symbols
+/// (`-Wl,--no-undefined`, as SDL3's does), which runs a helper program of
+/// its own while it builds, and which overflows a heap buffer
+/// (`strict_poke`) and a signed integer (`strict_add`).
+#[cfg(target_os = "linux")]
+fn strict() -> Source<'static> {
+    Source {
+        name: "strict",
+        version: "1.0.0",
+        files: vec![
+            (
+                "CMakeLists.txt",
+                "cmake_minimum_required(VERSION 3.15)\nproject(strict C)\n\
+                 add_executable(gen gen.c)\n\
+                 add_custom_command(OUTPUT gen.h COMMAND gen ${CMAKE_CURRENT_BINARY_DIR}/gen.h DEPENDS gen)\n\
+                 add_library(strict SHARED strict.c gen.h)\n\
+                 target_include_directories(strict PRIVATE ${CMAKE_CURRENT_BINARY_DIR})\n\
+                 target_link_options(strict PRIVATE -Wl,--no-undefined)\n\
+                 install(TARGETS strict LIBRARY DESTINATION lib)\n\
+                 install(FILES strict.h DESTINATION include)\n"
+                    .to_owned(),
+            ),
+            (
+                "gen.c",
+                "#include <stdio.h>\nint main(int argc, char **argv) {\n\
+                 FILE *f = argc > 1 ? fopen(argv[1], \"w\") : 0;\n\
+                 if (!f) return 1;\n\
+                 fputs(\"#define STRICT_SIZE 8\\n\", f);\n\
+                 return fclose(f);\n}\n"
+                    .to_owned(),
+            ),
+            (
+                "strict.h",
+                "#pragma once\n__attribute__((visibility(\"default\"))) int strict_poke(int i);\n\
+                 __attribute__((visibility(\"default\"))) int strict_add(int a, int b);\n"
+                    .to_owned(),
+            ),
+            (
+                "strict.c",
+                "#include \"strict.h\"\n#include \"gen.h\"\n#include <stdlib.h>\n\
+                 int strict_poke(int i) {\n\
+                 volatile int n = i;\n\
+                 char *p = (char *)malloc(STRICT_SIZE);\n\
+                 int r;\n\
+                 p[n] = 1;\n\
+                 r = p[0];\n\
+                 free(p);\n\
+                 return r;\n}\n\
+                 int strict_add(int a, int b) { return a + b; }\n"
+                    .to_owned(),
+            ),
+        ],
+    }
+}
+
+/// A clang here whose shared sanitizer runtime honours a program's own
+/// options, the newest first: its runtime lists a relocation for
+/// `__asan_default_options` (Ubuntu's clang 18's does not).
+#[cfg(target_os = "linux")]
+fn clang_with_a_shared_runtime() -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir("/usr/lib")
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("llvm-"))
+        .map(|e| e.path().join("bin/clang"))
+        .filter(|clang| clang.is_file())
+        .collect();
+    found.sort();
+    found.into_iter().rev().find(|clang| {
+        let dir = Command::new(clang).arg("-print-runtime-dir").output().ok();
+        let dir = dir.map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+        dir.map(|d| d.join("libclang_rt.asan-x86_64.so"))
+            .and_then(|so| Command::new("readelf").arg("-rW").arg(so).output().ok())
+            .is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("__asan_default_options"))
+    })
+}
+
+/// On Linux, a clang whose shared sanitizer runtime honours a program's
+/// own options builds a shared recipe whose own link refuses undefined
+/// symbols, under AddressSanitizer and UndefinedBehaviorSanitizer, by
+/// linking every link to the shared runtime with its directory in
+/// RUNPATH: the recipe and its helper program link and run, an error
+/// inside the library is reported through `cuno run`, and the program
+/// run directly finds the runtime too (`docs/en/specs/build.md`,
+/// "Sanitizers"). Skipped where no such clang is installed (Ubuntu 24.04's
+/// clang 18 links the static runtime).
+///
+/// Mutations:
+/// - give the recipe's link no `-shared-libsan` (its `--no-undefined`
+///   link fails);
+/// - write no RUNPATH (the helper program, then the program, does not
+///   start).
+///
+/// Each makes this test fail.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_recipe_that_refuses_undefined_symbols_links_under_clang_s_sanitizers() {
+    let Some(clang) = clang_with_a_shared_runtime() else {
+        return;
+    };
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [dependencies]\nstrict = \"1\"\n\n\
+             [profile.asan]\ninherits = \"dev\"\nsanitize = [\"address\"]\n\n\
+             [profile.ub]\ninherits = \"dev\"\nsanitize = [\"undefined\"]\n",
+        )
+        .file(
+            "app/.cuno/config.toml",
+            &format!("[toolchain.paths]\nclang = \"{}\"\n", clang.display()),
+        )
+        .file(
+            "app/src/main.c",
+            "#include <limits.h>\n#include <stdio.h>\n#include <string.h>\n#include <strict.h>\n\
+             int main(int argc, char **argv) {\n\
+             if (argc > 1 && strcmp(argv[1], \"poke\") == 0) return strict_poke(8);\n\
+             if (argc > 1 && strcmp(argv[1], \"add\") == 0) printf(\"%d\\n\", strict_add(INT_MAX, 1));\n\
+             else printf(\"%d\\n\", strict_add(2, 3));\n\
+             return 0;\n}\n",
+        );
+    let version = pack(&p, &strict(), None);
+    recipe(&p, "strict", "shared", "", &version);
+    set_index(&p);
+    let Some(path) = tools(&p) else {
+        return;
+    };
+    let run = cuno(
+        &p,
+        &["run", "--compiler", "clang", "--profile", "asan"],
+        Some(&path),
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "5");
+    let poke = cuno(
+        &p,
+        &[
+            "run",
+            "--compiler",
+            "clang",
+            "--profile",
+            "asan",
+            "--",
+            "poke",
+        ],
+        Some(&path),
+    );
+    assert!(
+        poke.code != Some(0)
+            && poke
+                .stderr
+                .contains("ERROR: AddressSanitizer: heap-buffer-overflow")
+            && poke.stderr.contains("strict.c"),
+        "{}",
+        poke.stderr
+    );
+    // Run directly, without `cuno run`: RUNPATH finds the runtime.
+    let direct = p.run(p.path().join("app/target/asan/app"), &["poke"]);
+    assert!(
+        direct
+            .stderr
+            .contains("ERROR: AddressSanitizer: heap-buffer-overflow"),
+        "{:?}: {}",
+        direct.code,
+        direct.stderr
+    );
+    let add = cuno(
+        &p,
+        &["run", "--compiler", "clang", "--profile", "ub", "--", "add"],
+        Some(&path),
+    );
+    assert!(
+        add.stderr.contains("strict.c") && add.stderr.contains("signed integer overflow"),
+        "{:?}: {}",
+        add.code,
+        add.stderr
+    );
+}
