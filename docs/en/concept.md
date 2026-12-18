@@ -110,7 +110,7 @@ Today, on Windows, MSVC, clang, clang-cl and GCC (MinGW-w64) are supported; on L
 
 Old habits should not cost newcomers their experience.
 
-Today, C++17 / C11 and later are supported, with C++20 / C17 as the default. `cuno test` runs cuno's tests, and will also run tests written with GoogleTest, Catch2 and doctest. cuno's tests are written one way for both C and C++ ([Testing specification](specs/testing.md)).
+Today, C++17 / C11 and later are supported, with C++20 / C17 as the default. `cuno test` runs cuno's tests, and also tests written with GoogleTest, Catch2 and doctest. cuno's tests are written one way for both C and C++ ([Testing specification](specs/testing.md)).
 
 ### 7. Self-contained in a single binary
 
@@ -174,8 +174,8 @@ The order and the completion criteria are in the [roadmap](roadmap.md).
 
 | When | What |
 |---|---|
-| Next | Richer testing (running GoogleTest tests with `cuno test`, for example) |
-| Games first | Builds faster than Ninja, coexistence with game engines (Unreal Engine, Godot), game templates and recipes |
+| Next | Build speed (builds as fast as Ninja or faster) |
+| Games first | Coexistence with game engines (Unreal Engine, Godot), game templates and recipes |
 | General C/C++ development | Migrating from CMake, cross-compilation (Android / WebAssembly), installing compilers automatically |
 | Future | A formatter of cuno's own, OS and embedded development (freestanding) |
 

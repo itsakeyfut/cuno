@@ -110,7 +110,7 @@ GCC、Clang、MSVC の 3 系統すべてを対象にし、Windows と MSVC を�
 
 古い慣習のために、新しく始める人の体験を犠牲にしません。
 
-今の cuno では、対象は C++17 / C11 以降で、既定は C++20 / C17 です。`cuno test` は cuno のテストを実行し、GoogleTest・Catch2・doctest のテストも実行できるようにします。cuno のテストは、C と C++ で 1 つの書き方です（[テストの仕様](specs/testing.md)）。
+今の cuno では、対象は C++17 / C11 以降で、既定は C++20 / C17 です。`cuno test` は cuno のテストに加えて、GoogleTest・Catch2・doctest のテストも実行します。cuno のテストは、C と C++ で 1 つの書き方です（[テストの仕様](specs/testing.md)）。
 
 ### 7. 単一バイナリで完結する
 
@@ -178,8 +178,8 @@ C/C++ 向けのツールとの主な違いは次のとおりです。
 
 | 時期 | 内容 |
 |---|---|
-| 次 | テストの拡充（GoogleTest のテストを `cuno test` で実行する、など） |
-| ゲームを一級に | Ninja 以上に速いビルド、ゲームエンジン（Unreal Engine、Godot）との共存、ゲームのひな形とレシピ |
+| 次 | ビルドの速さ（Ninja と同じかそれ以上に速いビルド） |
+| ゲームを一級に | ゲームエンジン（Unreal Engine、Godot）との共存、ゲームのひな形とレシピ |
 | 汎用の C/C++ 開発 | CMake からの移行、クロスコンパイル（Android / WebAssembly）、コンパイラの自動インストール |
 | 将来 | 自作のフォーマッタ、OS・組み込み開発（freestanding） |
 
