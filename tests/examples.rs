@@ -156,6 +156,49 @@ fn test_results(stderr: &str) -> String {
         .collect()
 }
 
+/// The first of `names` in `example`'s `expected/`, read.
+fn first_expected(example: &Path, names: &[String]) -> Option<String> {
+    names
+        .iter()
+        .find_map(|name| std::fs::read_to_string(example.join("expected").join(name)).ok())
+}
+
+/// The profiles `example`'s Cuno.toml defines besides `dev` and `release`:
+/// each `[profile.<name>]` header, which `cuno test --profile <name>` runs.
+fn custom_profiles(example: &Path) -> Vec<String> {
+    let manifest = std::fs::read_to_string(example.join("Cuno.toml")).unwrap_or_default();
+    manifest
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("[profile.")?.strip_suffix(']'))
+        .filter(|name| !name.contains('.') && !["dev", "release"].contains(name))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The `error:` and `help:` lines of `stderr`, which a refusal is compared
+/// by; a warning printed before it is not part of what is checked.
+fn refusal_lines(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter(|line| line.starts_with("error:") || line.starts_with("help:"))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// The lines a command printed that start with `prefix`, each without its
+/// `; finished in ...` time.
+fn lines_starting(stderr: &str, prefix: &str) -> String {
+    stderr
+        .lines()
+        .filter(|line| line.starts_with(prefix))
+        .map(|line| {
+            line.split_once("; finished in ")
+                .map_or(line, |(kept, _)| kept)
+        })
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
 /// Whether `example` has tests: a `tests/` directory, or a source that
 /// includes a bundled test header. Such an example must say its results in
 /// `expected/test.txt`, so one forgotten is an error rather than tests that
@@ -300,6 +343,88 @@ fn check(example: &Path, name: &str, compiler: Compiler) {
             want,
             "{} reported other results:\n{err}",
             at("test")
+        );
+    }
+    // Each profile the example defines runs `cuno test --profile`. Its
+    // expectation is either the results, `expected/test.<profile>.txt`, or
+    // the refusal this compiler gives, `test.<profile>.<compiler>.refused.txt`
+    // (narrowed by system where the refusal is one system's). A compiler
+    // with neither fails here: a combination is never skipped unsaid.
+    let system = std::env::consts::OS;
+    for profile in custom_profiles(example) {
+        let refused = first_expected(
+            example,
+            &[
+                format!("test.{profile}.{name}.{system}.refused.txt"),
+                format!("test.{profile}.{name}.refused.txt"),
+            ],
+        );
+        let results = first_expected(
+            example,
+            &[
+                format!("test.{profile}.{name}.txt"),
+                format!("test.{profile}.{system}.txt"),
+                format!("test.{profile}.txt"),
+            ],
+        );
+        let run = project.cuno(&["-q", "test", "--compiler", name, "--profile", &profile]);
+        let err = run.stderr.replace("\r\n", "\n");
+        let what = at(&format!("test --profile {profile}"));
+        match (refused, results) {
+            (Some(want), _) => {
+                assert_eq!(run.code, Some(3), "{what} was not refused:\n{err}");
+                assert_eq!(refusal_lines(&err), want, "{what} was refused otherwise");
+            }
+            (None, Some(want)) => {
+                // A compiler whose coverage tools are missing is like a
+                // missing compiler: this host cannot run it.
+                if run.code == Some(3)
+                    && err.starts_with("error: coverage with ")
+                    && err.contains(" needs ")
+                {
+                    eprintln!("{what}: skipped, {}", err.lines().next().unwrap_or(""));
+                    continue;
+                }
+                assert_eq!(run.code, Some(0), "{what}:\n{err}");
+                assert_eq!(
+                    test_results(&err),
+                    want,
+                    "{what} reported other results:\n{err}"
+                );
+                if let Some(want) = first_expected(
+                    example,
+                    &[
+                        format!("coverage.{profile}.{name}.txt"),
+                        format!("coverage.{profile}.{system}.txt"),
+                        format!("coverage.{profile}.txt"),
+                    ],
+                ) {
+                    assert_eq!(
+                        lines_starting(&err, "coverage:"),
+                        want,
+                        "{what} reported other coverage:\n{err}"
+                    );
+                }
+            }
+            (None, None) => {
+                panic!("{what}: expected/ has neither test.{profile}.txt nor a refusal for {name}")
+            }
+        }
+    }
+    // An example with benchmarks runs them, and says how many were measured
+    // in `expected/bench.txt`. The times are not compared: they differ
+    // from run to run.
+    if example.join("benches").is_dir() {
+        let want = first_expected(example, &["bench.txt".to_owned()])
+            .unwrap_or_else(|| panic!("{label} has benches/ and no expected/bench.txt"));
+        let run = project.cuno(&["-q", "bench", "--compiler", name]);
+        let err = run.stderr.replace("\r\n", "\n");
+        assert_eq!(run.code, Some(0), "{}:\n{err}", at("bench"));
+        assert_eq!(
+            lines_starting(&err, "bench result:"),
+            want,
+            "{} reported other results:\n{err}",
+            at("bench")
         );
     }
     for (profile, flags, dir) in PROFILES {
@@ -509,6 +634,15 @@ macro_rules! examples {
 
 examples! {
     c_std_release = "c/std-release",
+    c_expect_crash = "c/expect-crash",
+    c_coverage = "c/coverage",
+    c_bench = "c/bench",
+    cpp_bench = "cpp/bench",
+    cpp_sanitizers = "cpp/sanitizers",
+    cpp_test_isolation = "cpp/test-isolation",
+    cpp_test_timeout = "cpp/test-timeout",
+    // Fetches doctest: run by hand with --ignored.
+    cpp_doctest = "cpp/doctest" ignore "fetches doctest; run with --ignored",
     c_hello = "c/hello",
     c_multi_file = "c/multi-file",
     c_system_library = "c/system-library" windows_only "links shlwapi, a Windows library",

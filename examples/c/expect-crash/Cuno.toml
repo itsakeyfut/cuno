@@ -1,0 +1,4 @@
+[package]
+name = "expect-crash"
+version = "0.1.0"
+c-std = "c17"

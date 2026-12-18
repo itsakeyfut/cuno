@@ -1,0 +1,1 @@
+bench result: ok. 2 measured; 0 failed
