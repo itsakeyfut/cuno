@@ -487,8 +487,7 @@ pub fn build(
         host,
         build_target,
     )
-    .profile_dir()
-    .join(cuno_test::coverage::run::COVERAGE_DIR);
+    .coverage_dir();
     let mut coverage = match &goal {
         Goal::Test { .. } => prepare_coverage(
             &chosen,

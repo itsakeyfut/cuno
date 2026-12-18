@@ -15,10 +15,6 @@ use crate::graph::{Graph, StepKind};
 /// with: the files cuno keeps beside the executables for itself.
 const LIST_PREFIX: &str = ".cuno-beside-";
 
-/// The directories cuno keeps in a profile's directory, where nothing
-/// copied may go (`build.md`, "Output directory").
-const CUNO_DIRS: [&str; 6] = ["obj", "gen", "lib", "test", "bench", "coverage"];
-
 /// The name of the list of what one package copied into one directory.
 fn list_name(package: &str) -> String {
     format!("{LIST_PREFIX}{package}")
@@ -37,10 +33,11 @@ pub(crate) struct Placement {
 }
 
 /// Whether `relative`, a path a placement copies to, is cuno's own: a list,
-/// a file cuno keeps there, or inside one of its directories.
+/// a file cuno keeps there, or inside one of its directories
+/// ([`crate::layout::ProfileDir`]).
 fn is_cunos(relative: &str) -> bool {
     let first = relative.split('/').next().unwrap_or(relative);
-    first.starts_with(".cuno") || CUNO_DIRS.iter().any(|d| first.eq_ignore_ascii_case(d))
+    first.starts_with(".cuno") || crate::layout::profile_dir_named(first).is_some()
 }
 
 /// What `graph`'s rule steps marked `beside-executables` copy into each

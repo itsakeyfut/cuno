@@ -137,47 +137,75 @@ pub fn is_claimed(target_dir: &cuno_manifest::OutputDir) -> bool {
     target_dir.as_path().join(MARKER).is_file()
 }
 
-/// The directories a build makes in a profile's directory, beside the
-/// executables: what an executable may not be named, in any case and on
-/// any target ([`profile_dir_named`]). In the order the refusals' help
-/// shows them to the user.
-pub const PROFILE_DIRS: [&str; 4] = [GEN_DIR, LIB_DIR, OBJ_DIR, TEST_DIR];
+/// A directory a build makes in a profile's directory, beside the
+/// executables. An executable or a package may not take one of these names,
+/// in any case and on any target ([`profile_dir_named`]), and a rule may not
+/// copy into one (`docs/en/specs/build.md`, "Output directory"). Every
+/// [`Layout`] path in the profile's directory starts with one of them, so a
+/// new directory is a new variant and the refusals follow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileDir {
+    /// The benchmark executables and each `cuno bench` run's results.
+    Bench,
+    /// A coverage run's counts and report (`docs/en/specs/testing.md`,
+    /// "Coverage").
+    Coverage,
+    /// Where the custom rules write.
+    Gen,
+    /// The libraries, apart from the executables.
+    Lib,
+    /// The program's objects.
+    Obj,
+    /// Everything of the test build.
+    Test,
+}
 
-/// [`PROFILE_DIRS`] as a refusal's help lists them: `gen, lib, obj and
-/// test`.
+impl ProfileDir {
+    /// Every variant, in the order the refusals' help lists them.
+    pub const ALL: [ProfileDir; 6] = [
+        ProfileDir::Bench,
+        ProfileDir::Coverage,
+        ProfileDir::Gen,
+        ProfileDir::Lib,
+        ProfileDir::Obj,
+        ProfileDir::Test,
+    ];
+
+    /// The directory's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            ProfileDir::Bench => "bench",
+            ProfileDir::Coverage => "coverage",
+            ProfileDir::Gen => "gen",
+            ProfileDir::Lib => "lib",
+            ProfileDir::Obj => "obj",
+            ProfileDir::Test => "test",
+        }
+    }
+}
+
+/// [`ProfileDir::ALL`] as a refusal's help lists them: `bench, coverage,
+/// gen, lib, obj and test`.
 pub fn profile_dirs_listed() -> String {
-    let (last, rest) = PROFILE_DIRS
-        .split_last()
-        .expect("PROFILE_DIRS is not empty");
+    let names: Vec<&str> = ProfileDir::ALL.iter().map(|d| d.name()).collect();
+    let (last, rest) = names.split_last().expect("ProfileDir::ALL is not empty");
     format!("{} and {last}", rest.join(", "))
 }
 
-/// The directory of [`PROFILE_DIRS`] an executable named `name` would
-/// collide with, compared without case: refused on every target, so that
-/// a project that builds on one system builds on the others, where
-/// executables have no suffix or the file system does not distinguish case
+/// The name of the [`ProfileDir`] an executable named `name` would collide
+/// with, compared without case: refused on every target, so that a project
+/// that builds on one system builds on the others, where executables have
+/// no suffix or the file system does not distinguish case
 /// (`docs/en/specs/project-layout.md`, "Entry files and package body").
 pub fn profile_dir_named(name: &str) -> Option<&'static str> {
-    PROFILE_DIRS
+    ProfileDir::ALL
         .into_iter()
+        .map(ProfileDir::name)
         .find(|dir| dir.eq_ignore_ascii_case(name))
 }
 
-/// Where the custom rules write.
-const GEN_DIR: &str = "gen";
-/// Where the libraries go, apart from the executables.
-const LIB_DIR: &str = "lib";
-/// Where the program's objects go.
-const OBJ_DIR: &str = "obj";
 /// Where a unity build's batches go, in a package's objects.
 const UNITY_DIR: &str = "unity";
-/// Where everything of the test build goes.
-const TEST_DIR: &str = "test";
-
-/// The directory of a profile holding its benchmark executables and each
-/// `cuno bench` run's results (`docs/en/specs/build.md`, "Output
-/// directory").
-const BENCH_DIR: &str = "bench";
 
 /// The paths of one profile's build under a target directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -323,7 +351,7 @@ impl Layout {
     /// has one.
     pub fn test_dir(&self) -> PathBuf {
         assert!(self.is_test(), "the test directory from a program's layout");
-        self.profile_dir.join(TEST_DIR)
+        self.profile_dir.join(ProfileDir::Test.name())
     }
 
     /// `<objects dir>/<package>/pch`, where `package`'s precompiled header
@@ -340,14 +368,17 @@ impl Layout {
     /// (`build.md`, "Custom rules"), so a batch would be written anew on
     /// every build.
     pub fn unity_dir(&self, package: &str) -> PathBuf {
-        self.profile_dir.join(OBJ_DIR).join(package).join(UNITY_DIR)
+        self.profile_dir
+            .join(ProfileDir::Obj.name())
+            .join(package)
+            .join(UNITY_DIR)
     }
 
     /// `<profile dir>/gen/<package>`, where `package`'s custom rules write,
     /// in the program and the test build alike (`docs/en/specs/build.md`,
     /// "Custom rules").
     pub fn gen_dir(&self, package: &str) -> PathBuf {
-        self.profile_dir.join(GEN_DIR).join(package)
+        self.profile_dir.join(ProfileDir::Gen.name()).join(package)
     }
 
     /// The object file for `source` of `package`:
@@ -444,7 +475,7 @@ impl Layout {
     /// profile, or the test directory.
     fn objects_dir(&self) -> PathBuf {
         match self.variant {
-            Variant::Normal => self.profile_dir.join(OBJ_DIR),
+            Variant::Normal => self.profile_dir.join(ProfileDir::Obj.name()),
             Variant::Test => self.test_dir(),
         }
     }
@@ -498,7 +529,7 @@ impl Layout {
     /// layout has one; asking a test layout is a bug in cuno.
     pub fn library(&self, file: &str) -> PathBuf {
         assert!(!self.is_test(), "a library from a test layout");
-        self.profile_dir.join(LIB_DIR).join(file)
+        self.profile_dir.join(ProfileDir::Lib.name()).join(file)
     }
 
     /// The test executable `name` of `package`:
@@ -536,7 +567,13 @@ impl Layout {
             !self.is_test(),
             "the benchmarks' directory from a test layout"
         );
-        self.profile_dir.join(BENCH_DIR)
+        self.profile_dir.join(ProfileDir::Bench.name())
+    }
+
+    /// `<profile dir>/coverage`, where a coverage run keeps its counts and
+    /// writes its report (`docs/en/specs/testing.md`, "Coverage").
+    pub fn coverage_dir(&self) -> PathBuf {
+        self.profile_dir.join(ProfileDir::Coverage.name())
     }
 
     /// `bench/<package>/bin/<name>`, the benchmark executable `name` of
@@ -808,14 +845,46 @@ mod tests {
     }
 
     /// Every directory a build makes in the profile's directory is one
-    /// [`PROFILE_DIRS`] names, so an executable with that name is refused; and
+    /// [`ProfileDir`] names, so an executable with that name is refused; and
     /// the program's and the tests' executables both reach the profile's
     /// directory, where the shared libraries are, by
     /// [`Layout::shared_libraries_from_executables`].
     ///
-    /// Mutation: leave a directory out of `PROFILE_DIRS`, put the test
-    /// executables one directory deeper or shallower, or give the tests
-    /// `""`; this test fails.
+    /// Mutation: have `coverage_dir` join `"cov"`, put the test executables
+    /// one directory deeper or shallower, or give the tests `""`; this test
+    /// fails.
+    /// Each [`ProfileDir`] is in [`ProfileDir::ALL`], at the place this
+    /// `match` gives it: a new variant does not compile until it is placed
+    /// here, and one left out of `ALL` fails.
+    ///
+    /// Mutation: drop `ProfileDir::Coverage` from `ALL` (and shorten the
+    /// array); this test fails.
+    #[test]
+    fn every_profile_directory_is_listed() {
+        let place = |d: ProfileDir| match d {
+            ProfileDir::Bench => 0,
+            ProfileDir::Coverage => 1,
+            ProfileDir::Gen => 2,
+            ProfileDir::Lib => 3,
+            ProfileDir::Obj => 4,
+            ProfileDir::Test => 5,
+        };
+        for d in [
+            ProfileDir::Bench,
+            ProfileDir::Coverage,
+            ProfileDir::Gen,
+            ProfileDir::Lib,
+            ProfileDir::Obj,
+            ProfileDir::Test,
+        ] {
+            assert_eq!(ProfileDir::ALL.get(place(d)), Some(&d), "{d:?}");
+        }
+        assert_eq!(
+            profile_dirs_listed(),
+            "bench, coverage, gen, lib, obj and test"
+        );
+    }
+
     #[test]
     fn the_profile_s_own_directories_and_its_libraries_are_known() {
         let dev = layout(Profile::DEV);
@@ -830,11 +899,17 @@ mod tests {
                 .unwrap()
                 .to_owned(),
             test.test_dir(),
+            dev.bench_dir(),
+            dev.coverage_dir(),
         ];
         for dir in made {
             assert_eq!(dir.parent(), Some(profile.as_path()), "{dir:?}");
             let name = dir.file_name().unwrap().to_str().unwrap();
-            assert!(PROFILE_DIRS.contains(&name), "{name} is not reserved");
+            assert_eq!(
+                profile_dir_named(name),
+                Some(name),
+                "{name} is not reserved"
+            );
         }
         for (exe, layout) in [
             (dev.exe("app"), &dev),

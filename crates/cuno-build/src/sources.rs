@@ -1475,8 +1475,7 @@ path = \"tools/b.cpp\"
             check_executable_names(&root, &s.bins)
                 .map_err(|e| (e.to_string(), cuno_core::CunoError::help(&e).unwrap()))
         };
-        let help =
-            "name the executable otherwise with [[bin]] name; gen, lib, obj and test are cuno's";
+        let help = "name the executable otherwise with [[bin]] name; bench, coverage, gen, lib, obj and test are cuno's";
         assert_eq!(
             checked("", &["src/main.cpp", "src/bin/test.cpp"]),
             Err((
@@ -1489,6 +1488,8 @@ path = \"tools/b.cpp\"
             ("Lib", "lib"),
             ("GEN", "gen"),
             ("Test", "test"),
+            ("bench", "bench"),
+            ("Coverage", "coverage"),
         ] {
             let bin = format!("[[bin]]\nname = \"{name}\"\npath = \"src/main.cpp\"\n");
             let (message, _) = checked(&bin, &["src/main.cpp"]).unwrap_err();

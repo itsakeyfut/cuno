@@ -139,7 +139,7 @@ The format of the first line of `--version` is fixed. Any additional information
 
 - Windows reserved names (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`, in any case) are also an error, on every OS.
   - Reason: a package name becomes a directory name and an executable name. On Windows, files or directories with these names cannot be created, or are hard to remove once created.
-- The names of the directories cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`, in any case) are also an error (exit code 2), on every OS, and nothing is created. With `--lib` they are not, since no default executable is made.
+- The names of the directories cuno makes in the profile's directory (`bench`, `coverage`, `gen`, `lib`, `obj`, `test`, in any case) are also an error (exit code 2), on every OS, and nothing is created. With `--lib` they are not, since no default executable is made.
   - Reason: the package name becomes the default executable's name, and the build commands refuse an executable of that name (exit code 3; [Project layout specification](project-layout.md#entry-files-and-package-body)). That a package just made would not build is shown before it is made. The exit code is also the build's.
 
 **If the target directory already exists**, it is an error (exit code 2). Turning an existing directory into a project is handled by [`cuno init`](#cuno-init-path).
@@ -244,7 +244,7 @@ The errors in the table below are exit code 2. A file or directory that cannot b
 |---|---|
 | The name does not satisfy the rules | `` error: `<name>` is not a valid package name `` and `help: a package name starts with a letter and has only letters, digits, - and _`. If the name came from the directory name, `help: name the package with --name` is also printed |
 | The name is a Windows reserved name | `` error: `<name>` is a reserved name on Windows `` and `help: choose another name` |
-| The name is the name of a cuno directory | `` error: `<name>` cannot name a package: its executable would take the name of cuno's `<directory>` directory `` and `help: choose another name; gen, lib, obj and test are cuno's`. If the name came from the directory name, `help: name the package with --name` is also printed |
+| The name is the name of a cuno directory | `` error: `<name>` cannot name a package: its executable would take the name of cuno's `<directory>` directory `` and `help: choose another name; bench, coverage, gen, lib, obj and test are cuno's`. If the name came from the directory name, `help: name the package with --name` is also printed |
 | The target already exists | `` error: `<path>` already exists `` |
 | `--std` is a standard cuno does not know | `` error: `<standard>` is not a standard cuno knows `` and `help: use one of c11, c17, c23, c++17, c++20, c++23` |
 

@@ -101,11 +101,11 @@ error: src/ has its own Cuno.toml, which would make it another package
 
 - Reason: the place where the package's code lives being another package is almost certainly a mistake. Read silently, it would again leave the build alone using that code, as above.
 
-An executable that has the name of a directory cuno makes in the profile's directory (`gen`, `lib`, `obj`, `test`; [Build specification](build.md#output-directory)), compared without regard to case (the package name of the default executable, a `[[bin]]` `name`, `src/bin/test.cpp`, `Test` and so on), is also an error (exit code 3). It is an error on every OS. Besides the build, the same holds when writing `compile_commands.json` (`cuno lint` and so on), and `cuno metadata` empties that package's `targets` and warns.
+An executable that has the name of a directory cuno makes in the profile's directory (`bench`, `coverage`, `gen`, `lib`, `obj`, `test`; [Build specification](build.md#output-directory)), compared without regard to case (the package name of the default executable, a `[[bin]]` `name`, `src/bin/test.cpp`, `Test` and so on), is also an error (exit code 3). It is an error on every OS. Besides the build, the same holds when writing `compile_commands.json` (`cuno lint` and so on), and `cuno metadata` empties that package's `targets` and warns.
 
 ```text
 error: an executable cannot be named `test`, as cuno keeps its `test` directory beside the executables (src/bin/test.cpp)
-help: name the executable otherwise with [[bin]] name; gen, lib, obj and test are cuno's
+help: name the executable otherwise with [[bin]] name; bench, coverage, gen, lib, obj and test are cuno's
 ```
 
 - Reason: on Linux, with no extension, the executable would have the directory's path, so its link fails or cuno cannot make the directory. On a disk that does not tell case apart (such as `/mnt/c` used from WSL), `Test` has that path too. On Windows `.exe` is added, so they never meet; but accepting the names on Windows alone would let the same project build on Windows and fail on Linux.
