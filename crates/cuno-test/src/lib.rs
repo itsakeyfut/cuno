@@ -108,7 +108,12 @@ pub struct TestExecutable {
     pub beside: bool,
 }
 
+/// The variables one worker adds to the environment of every test it
+/// runs, given the worker's number.
+pub type WorkerEnv<'a> = &'a (dyn Fn(usize) -> Vec<(String, std::ffi::OsString)> + Sync);
+
 /// One run of a package's tests.
+#[derive(Clone, Copy)]
 pub struct TestRun<'a> {
     /// The executables, in the order to run them.
     pub executables: &'a [TestExecutable],
@@ -137,6 +142,11 @@ pub struct TestRun<'a> {
     pub cwd: &'a Path,
     /// The environment the tests get, as cuno was given it.
     pub env: &'a Env,
+    /// What each worker adds to that environment, when anything: GCC's
+    /// counts on Windows go to a directory per worker (`testing.md`,
+    /// "Coverage"). Workers are numbered per executable, and executables
+    /// run one after another, so two workers of one number never overlap.
+    pub worker_env: Option<WorkerEnv<'a>>,
     /// A cuno directory in which the run creates its own directory for the
     /// result files, removed when the run ends, so two runs sharing it
     /// never read each other's results.
@@ -430,7 +440,9 @@ fn list(
 ) -> Result<(Vec<ToRun>, bool), ListFailure> {
     let file = results.join(format!("list-{index}.txt"));
     let Invocation { args, vars } = exe.framework.listing(&file);
-    let env = with_vars(r.env, vars);
+    // Worker 0's: the listing runs before any worker starts, and its
+    // counts belong with the tests' (`testing.md`, "Coverage").
+    let env = with_vars(&worker_environment(r, 0), vars);
     let path = cuno_core::program::shown(&exe.path, r.cwd).display();
     let output = r
         .launcher
@@ -511,11 +523,14 @@ fn run_executable(
     // another test, and those running finish (`testing.md`, "Execution").
     let stop = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
-        for _ in 0..workers {
+        for worker in 0..workers {
             let sender = sender.clone();
             let queue = &queue;
             let stop = &stop;
             scope.spawn(move || {
+                let env = worker_environment(r, worker);
+                let own = TestRun { env: &env, ..*r };
+                let r = &own;
                 loop {
                     if stop.load(std::sync::atomic::Ordering::SeqCst) {
                         break;
@@ -1043,6 +1058,17 @@ pub(crate) fn read_text(file: &Path) -> io::Result<String> {
 }
 
 /// `env` with `vars` set over it.
+/// The environment the tests of worker `worker` run with: the run's,
+/// with what the worker adds.
+fn worker_environment(r: &TestRun<'_>, worker: usize) -> Env {
+    match r.worker_env {
+        Some(vars) => vars(worker)
+            .into_iter()
+            .fold(r.env.clone(), |env, (name, value)| env.with(&name, value)),
+        None => r.env.clone(),
+    }
+}
+
 fn with_vars(env: &Env, vars: Vec<(&'static str, OsString)>) -> Env {
     vars.into_iter()
         .fold(env.clone(), |env, (name, value)| env.with(name, value))
@@ -1102,6 +1128,11 @@ mod tests {
         results: Mutex<Vec<PathBuf>>,
         /// The limit each launch was given.
         limits: Mutex<Vec<Option<Duration>>>,
+        /// Whether each worker adds `CUNO_WORKER=<its number>` to its
+        /// tests' environment.
+        workers: bool,
+        /// Each launch: whether it listed, and its `CUNO_WORKER`.
+        seen: Mutex<Vec<(bool, Option<String>)>>,
         /// Executables whose listing runs past its limit.
         slow_lists: Vec<PathBuf>,
         /// The run's limit, when not 60 seconds.
@@ -1122,6 +1153,11 @@ mod tests {
             limit: Option<Duration>,
         ) -> io::Result<ProcessOutput> {
             self.limits.lock().unwrap().push(limit);
+            self.seen.lock().unwrap().push((
+                args[0] == "--list",
+                env.get("CUNO_WORKER")
+                    .map(|w| w.to_string_lossy().into_owned()),
+            ));
             let result = PathBuf::from(env.get("CUNO_TEST_RESULT").unwrap());
             if self.unstartable.iter().any(|u| u == exe) {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "not there"));
@@ -1262,6 +1298,8 @@ mod tests {
         let env = Env::from_pairs([], NameCase::Insensitive);
         let out = Captured::default();
         let mut shell = Shell::new(Box::new(out.clone()), color, &env, false);
+        let numbered =
+            |worker: usize| vec![("CUNO_WORKER".to_owned(), OsString::from(worker.to_string()))];
         let summary = run(
             &TestRun {
                 package: "app",
@@ -1275,6 +1313,7 @@ mod tests {
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,
+                worker_env: fake.workers.then_some(&numbered as WorkerEnv<'_>),
                 scratch,
                 case: NameCase::Insensitive,
                 // Stand-ins: `cuno test` passes the build's own values.
@@ -2072,6 +2111,50 @@ mod tests {
         assert!(text.contains("test skip after ... FAILED\n"), "{text}");
     }
 
+    /// What a worker adds reaches every test it runs, each worker with its
+    /// own number, and the listing gets worker 0's, as it runs before any
+    /// worker starts (`testing.md`, "Coverage").
+    ///
+    /// Mutations:
+    /// - give every worker the number 0;
+    /// - leave the workers' variables out of the tests' environment;
+    /// - list without worker 0's variables.
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn each_worker_s_variables_reach_its_tests_and_the_listing() {
+        let mut fake = Fake {
+            workers: true,
+            hold: Duration::from_millis(60),
+            ..Fake::default()
+        };
+        let names = ["a", "b", "c", "d"];
+        fake.lists
+            .insert(PathBuf::from("C:/p/app.exe"), Ok(listing(&names)));
+        for name in names {
+            fake.tests.insert(name.into(), passing());
+        }
+        let (summary, _) = run_with(&fake, &[exe("C:/p/app.exe")], 2, false, None);
+        assert_eq!(summary.passed, 4);
+        let seen = fake.seen.lock().unwrap().clone();
+        assert!(
+            seen.iter()
+                .filter(|(listed, _)| *listed)
+                .all(|(_, w)| w.as_deref() == Some("0")),
+            "{seen:?}"
+        );
+        let ran: std::collections::BTreeSet<_> = seen
+            .iter()
+            .filter(|(listed, _)| !listed)
+            .map(|(_, w)| w.clone())
+            .collect();
+        assert_eq!(
+            ran,
+            [Some("0".to_owned()), Some("1".to_owned())].into(),
+            "{seen:?}"
+        );
+    }
+
     /// Tests run up to `jobs` at once, never more, and with one job one at
     /// a time.
     ///
@@ -2128,6 +2211,7 @@ mod tests {
                 root: Path::new(ROOT),
                 cwd: Path::new(ROOT),
                 env: &env,
+                worker_env: None,
                 scratch: scratch.path(),
                 case: NameCase::Insensitive,
                 tests_dir: "tests",

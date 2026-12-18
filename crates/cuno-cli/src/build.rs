@@ -601,6 +601,9 @@ pub fn build(
                 Some(coverage) => coverage.env(&test_env),
                 None => test_env,
             };
+            let worker_env = coverage
+                .as_ref()
+                .map(|c| move |worker: usize| c.worker_env(worker));
             let summary = cuno_test::run(
                 &cuno_test::TestRun {
                     executables: &executables,
@@ -624,6 +627,7 @@ pub fn build(
                     // The environment cuno was given, as `cuno run` passes it,
                     // with the DLLs' directory on `PATH` on Windows.
                     env: &test_env,
+                    worker_env: worker_env.as_ref().map(|f| f as cuno_test::WorkerEnv<'_>),
                     scratch: &scratch,
                     case: host.name_case(),
                     launcher: &cuno_test::SystemLauncher,
@@ -833,7 +837,14 @@ fn prepare_coverage(
         CoverageTools::Llvm { profdata, cov } => {
             cuno_test::coverage::run::Tools::Llvm { profdata, cov }
         }
-        CoverageTools::Gcov { gcov } => cuno_test::coverage::run::Tools::Gcov { gcov },
+        // Each worker's counts apart on Windows only, where MinGW's libgcov
+        // retries a lock once a second (testing.md, "Coverage").
+        CoverageTools::Gcov { gcov } => cuno_test::coverage::run::Tools::Gcov {
+            gcov_tool: (target.os() == cuno_toolchain::TargetOs::Windows)
+                .then(|| cuno_toolchain::coverage::gcov_tool(&gcov, &|p| p.is_file()))
+                .flatten(),
+            gcov,
+        },
         CoverageTools::Microsoft { console } => {
             cuno_test::coverage::run::Tools::Microsoft { console }
         }
