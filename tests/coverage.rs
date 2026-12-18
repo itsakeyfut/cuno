@@ -306,6 +306,68 @@ fn windows_gcc_counts_each_worker_apart_and_merges_them() {
     assert_eq!(hits(&lcov, 2), Some(4), "{lcov}");
 }
 
+/// On Windows, GCC's per-worker counts reach every package of a run and
+/// survive a deep project directory: each member of a workspace counts
+/// its own tests, and a project 100 characters deep still counts, as the
+/// count files' paths leave out the packages' common directory
+/// (`testing.md`, "Coverage").
+///
+/// Mutations:
+/// - copy the merged counts back for the first package only (`second`
+///   counts none);
+/// - strip nothing from the count files' paths (the deep project counts
+///   none).
+///
+/// Each makes this test fail.
+#[cfg(windows)]
+#[test]
+fn windows_gcc_counts_every_member_and_a_deep_project() {
+    if require(Compiler::Gcc, Language::C, "x.c", "x.exe").is_none() {
+        return;
+    }
+    let deep = format!("{}/{}", "d".repeat(40), "e".repeat(40));
+    let member = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [lib]\nkind = \"static\"\n\n\
+             [profile.cov]\ninherits = \"dev\"\ncoverage = true\n"
+        )
+    };
+    let source = |name: &str| format!("int {name}_one(void) {{ return 1; }}\n");
+    let tests = |name: &str| {
+        (0..4)
+            .map(|i| format!("cuno_test(\"{name}{i}\") {{ cuno_check({name}_one() == 1); }}\n"))
+            .fold(
+                format!("#include <cuno/test.h>\nint {name}_one(void);\n"),
+                |all, t| all + &t,
+            )
+    };
+    let p = Project::new()
+        .file(
+            &format!("{deep}/Cuno.toml"),
+            "[workspace]\nmembers = [\"first\", \"second\"]\n",
+        )
+        .file(&format!("{deep}/first/Cuno.toml"), &member("first"))
+        .file(&format!("{deep}/first/src/first.c"), &source("first"))
+        .file(&format!("{deep}/first/tests/t.c"), &tests("first"))
+        .file(&format!("{deep}/second/Cuno.toml"), &member("second"))
+        .file(&format!("{deep}/second/src/second.c"), &source("second"))
+        .file(&format!("{deep}/second/tests/t.c"), &tests("second"));
+    let root = p.path().join(&deep);
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["test", "--profile", "cov", "--compiler", "gcc", "-j", "4"])
+        .current_dir(&root);
+    let run = p.run_command(cmd);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let lcov = std::fs::read_to_string(root.join("target/cov/coverage/lcov.info")).unwrap();
+    for name in ["first", "second"] {
+        assert!(
+            lcov.contains(&format!("SF:{name}/src/{name}.c\nDA:1,4\n")),
+            "{name}:\n{lcov}"
+        );
+    }
+}
+
 /// Tests that wrote no counts give a warning and no report, rather than
 /// a share of `0/0`, and the tests' exit code stands: here a file where
 /// the counts' directory goes, so none can be written.

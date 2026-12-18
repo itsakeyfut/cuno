@@ -167,14 +167,19 @@ fn tools_beside(
 }
 
 /// The `gcov-tool` that merges the count files of the `gcov` at `gcov`:
-/// beside it, named as it is with `gcov` replaced by `gcov-tool` (`gcov-13`
-/// gives `gcov-tool-13`); `None` when there is none
+/// beside it, named as it is with its last `gcov` replaced by `gcov-tool`
+/// (`gcov-13` gives `gcov-tool-13`), or else a bare `gcov-tool` beside
+/// it, as `gcov` is found; `None` when there is neither
 /// (`docs/en/specs/testing.md`, "Coverage").
 pub fn gcov_tool(gcov: &Path, exists: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
     let name = gcov.file_name()?.to_string_lossy();
     let at = name.rfind("gcov")?;
-    let tool = gcov.with_file_name(format!("{}gcov-tool{}", &name[..at], &name[at + 4..]));
-    exists(&tool).then_some(tool)
+    let named = gcov.with_file_name(format!("{}gcov-tool{}", &name[..at], &name[at + 4..]));
+    let mut bare = gcov.with_file_name("gcov-tool");
+    if let Some(ext) = gcov.extension() {
+        bare.set_extension(ext);
+    }
+    [named, bare].into_iter().find(|tool| exists(tool))
 }
 
 #[cfg(test)]
@@ -182,10 +187,15 @@ mod tests {
     use super::*;
 
     /// `gcov-tool` is found beside `gcov` by the same name, prefix and
-    /// suffix kept, and is none when absent.
+    /// suffix kept and the last `gcov` replaced, else a bare `gcov-tool`,
+    /// and is none when neither is there.
     ///
-    /// Mutation: look for a bare `gcov-tool`, or drop the suffix; this
-    /// test fails.
+    /// Mutations:
+    /// - look only for a bare `gcov-tool`, or never for one;
+    /// - drop the suffix;
+    /// - replace the first `gcov` in the name.
+    ///
+    /// Each makes this test fail.
     #[test]
     fn gcov_tool_is_named_as_its_gcov() {
         for (gcov, tool) in [
@@ -198,6 +208,10 @@ mod tests {
                 "/usr/bin/x86_64-linux-gnu-gcov-13",
                 "/usr/bin/x86_64-linux-gnu-gcov-tool-13",
             ),
+            (
+                "/opt/gcov/bin/gcov-gcov-13",
+                "/opt/gcov/bin/gcov-gcov-tool-13",
+            ),
         ] {
             let found = move |p: &Path| p == Path::new(tool);
             assert_eq!(
@@ -206,6 +220,12 @@ mod tests {
                 "{gcov}"
             );
         }
+        // Only a bare `gcov-tool` beside a suffixed `gcov`.
+        let found = |p: &Path| p == Path::new("/usr/bin/gcov-tool");
+        assert_eq!(
+            gcov_tool(Path::new("/usr/bin/gcov-13"), &found),
+            Some(PathBuf::from("/usr/bin/gcov-tool"))
+        );
         assert_eq!(gcov_tool(Path::new("/usr/bin/gcov"), &|_| false), None);
     }
 

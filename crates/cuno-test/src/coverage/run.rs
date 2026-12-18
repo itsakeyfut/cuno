@@ -73,6 +73,13 @@ pub struct Coverage {
     case: NameCase,
     /// MSVC's collecting session, once started.
     session: Option<String>,
+    /// The directory every package's test-build directory is in, which
+    /// GCC's per-worker count paths leave out (`GCOV_PREFIX_STRIP`), so a
+    /// count file's path does not hold the project's path twice.
+    common: PathBuf,
+    /// What reading the counts found worth a warning without failing,
+    /// shown when the run finishes.
+    notes: Vec<String>,
 }
 
 impl Coverage {
@@ -90,6 +97,7 @@ impl Coverage {
         if matches!(tools, Tools::Llvm { .. }) && dir.to_string_lossy().contains('%') {
             return Err(PercentInPath(dir));
         }
+        let common = common_directory(packages.iter().map(|(_, test)| test.as_path()));
         Ok(Coverage {
             tools,
             dir,
@@ -99,6 +107,8 @@ impl Coverage {
             root: root.to_owned(),
             case,
             session: None,
+            common,
+            notes: Vec::new(),
         })
     }
 }
@@ -139,12 +149,21 @@ impl Coverage {
     /// "Coverage"). A worker runs its tests one after another.
     pub fn worker_env(&self, worker: usize) -> Vec<(String, OsString)> {
         match &self.tools {
+            // libgcov puts a count file at the prefix followed by the
+            // object's path, which the strip shortens to its part below
+            // `common`. It counts the drive as a part.
             Tools::Gcov {
                 gcov_tool: Some(_), ..
-            } => vec![(
-                "GCOV_PREFIX".to_owned(),
-                self.workers_dir().join(worker.to_string()).into_os_string(),
-            )],
+            } => vec![
+                (
+                    "GCOV_PREFIX".to_owned(),
+                    self.workers_dir().join(worker.to_string()).into_os_string(),
+                ),
+                (
+                    "GCOV_PREFIX_STRIP".to_owned(),
+                    strip_count(&self.common).to_string().into(),
+                ),
+            ],
             Tools::Gcov { .. } | Tools::Llvm { .. } | Tools::Microsoft { .. } => Vec::new(),
         }
     }
@@ -155,9 +174,11 @@ impl Coverage {
     }
 
     /// Merges the workers' GCC counts with `tool` and puts the result
-    /// beside the objects, where `gcov` reads it. libgcov writes the count
-    /// file of `D:/x/y.gcda` at `<prefix>/x/y.gcda`, without the drive.
-    fn merge_workers(&self, tool: &Path, env: &Env) -> Result<(), String> {
+    /// beside the objects, where `gcov` reads it. With the strip,
+    /// libgcov writes the count file of `<common>/x/y.gcda` at
+    /// `<prefix>/x/y.gcda`. What the tool warns of, though it succeeds, is
+    /// kept for a warning: a count file it could not read is skipped.
+    fn merge_workers(&mut self, tool: &Path, env: &Env) -> Result<(), String> {
         let mut workers: Vec<PathBuf> = std::fs::read_dir(self.workers_dir())
             .map(|entries| {
                 entries
@@ -183,15 +204,16 @@ impl Coverage {
                 "-o".into(),
                 out.clone().into_os_string(),
             ];
-            run(tool, &args, env, &self.root)?;
+            let (_, warned) = run_warning(tool, &args, env, &self.root)?;
+            if !warned.is_empty() {
+                self.notes
+                    .push(format!("{} warned: {warned}", tool.display()));
+            }
             merged = out;
         }
         for (_, dir) in &self.packages {
-            let tail: PathBuf = dir
-                .components()
-                .filter(|c| matches!(c, std::path::Component::Normal(_)))
-                .collect();
-            let from = merged.join(&tail);
+            let tail = dir.strip_prefix(&self.common).unwrap_or(dir);
+            let from = merged.join(tail);
             for gcda in files_named(&from, "gcda") {
                 let Ok(rest) = gcda.strip_prefix(&from) else {
                     continue;
@@ -292,7 +314,11 @@ impl Coverage {
     /// code is left to the tests (`testing.md`, "Coverage"). `executables`
     /// are the test executables as built.
     pub fn finish(&mut self, executables: &[PathBuf], env: &Env, cwd: &Path, shell: &mut Shell) {
-        let read = match self.read(executables, env) {
+        let read = self.read(executables, env);
+        for note in std::mem::take(&mut self.notes) {
+            shell.warning(note);
+        }
+        let read = match read {
             Ok(Some(read)) => read,
             // Nothing to report from, which a share of `0/0` would hide
             // (testing.md, "Coverage").
@@ -388,9 +414,11 @@ impl Coverage {
                 Ok(Some(super::read_lcov(&text)))
             }
             Tools::Gcov { gcov, gcov_tool } => {
-                if let Some(tool) = gcov_tool {
-                    self.merge_workers(tool, env)?;
+                let gcov = gcov.clone();
+                if let Some(tool) = gcov_tool.clone() {
+                    self.merge_workers(&tool, env)?;
                 }
+                let gcov = &gcov;
                 let gcda: Vec<PathBuf> = (self.packages.iter())
                     .flat_map(|(_, dir)| files_named(dir, "gcda"))
                     .collect();
@@ -464,6 +492,64 @@ fn batches(paths: &[PathBuf], most: usize) -> Vec<&[PathBuf]> {
 }
 
 /// Runs `tool` and returns its standard output, or why it failed.
+/// [`run`], also returning the first line of what the tool wrote to
+/// stderr when it succeeded anyway.
+fn run_warning(
+    tool: &Path,
+    args: &[OsString],
+    env: &Env,
+    cwd: &Path,
+) -> Result<(String, String), String> {
+    let output = cuno_core::program::command(tool, args, env, cwd)
+        .output()
+        .map_err(|e| format!("{}: {e}", tool.display()))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.success() {
+        let first = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        Ok((stdout, first.trim().to_owned()))
+    } else {
+        Err(format!(
+            "{} failed: {}",
+            tool.display(),
+            stderr.lines().next().unwrap_or(stdout.trim())
+        ))
+    }
+}
+
+/// The deepest directory that holds every one of `dirs`: their common
+/// leading components.
+fn common_directory<'a>(dirs: impl Iterator<Item = &'a Path>) -> PathBuf {
+    let mut common: Option<Vec<std::path::Component<'a>>> = None;
+    for dir in dirs {
+        let parts: Vec<_> = dir.components().collect();
+        common = Some(match common {
+            None => parts,
+            Some(c) => c
+                .into_iter()
+                .zip(parts)
+                .take_while(|(a, b)| a == b)
+                .map(|(a, _)| a)
+                .collect(),
+        });
+    }
+    common.unwrap_or_default().into_iter().collect()
+}
+
+/// How many leading parts of a path in `dir` `GCOV_PREFIX_STRIP` removes
+/// to leave the part below `dir`: libgcov counts a drive (`D:`) as a part,
+/// and each directory below the root.
+fn strip_count(dir: &Path) -> usize {
+    dir.components()
+        .filter(|c| {
+            matches!(
+                c,
+                std::path::Component::Prefix(_) | std::path::Component::Normal(_)
+            )
+        })
+        .count()
+}
+
 fn run(tool: &Path, args: &[OsString], env: &Env, cwd: &Path) -> Result<String, String> {
     let output = cuno_core::program::command(tool, args, env, cwd)
         .output()
@@ -507,19 +593,32 @@ mod tests {
     use super::*;
 
     /// With `gcov-tool`, each worker's GCC counts go to a directory of its
-    /// own under the coverage directory; without it, and for the other
+    /// own under the coverage directory, with the packages' common
+    /// directory stripped from their paths; without it, and for the other
     /// compilers, a worker adds nothing (`docs/en/specs/testing.md`,
     /// "Coverage").
     ///
-    /// Mutation: give every worker the same directory, or none; this test
-    /// fails.
+    /// Mutations:
+    /// - give every worker the same directory, or none;
+    /// - strip nothing, or leave the drive uncounted.
+    ///
+    /// Each makes this test fail.
     #[test]
     fn each_worker_gets_its_own_gcc_counts_directory() {
         let coverage = |tools: Tools| {
             Coverage::new(
                 tools,
                 PathBuf::from("C:/p/target/cov/coverage"),
-                &[],
+                &[
+                    (
+                        PathBuf::from("C:/p/a/src"),
+                        PathBuf::from("C:/p/target/cov/test/a"),
+                    ),
+                    (
+                        PathBuf::from("C:/p/b/src"),
+                        PathBuf::from("C:/p/target/cov/test/b"),
+                    ),
+                ],
                 Path::new("C:/p"),
                 NameCase::Insensitive,
             )
@@ -530,15 +629,21 @@ mod tests {
             gcov_tool: Some(PathBuf::from("gcov-tool")),
         });
         let prefix = |worker: usize| gcc.worker_env(worker);
+        // The strip leaves out `C:`, `p`, `target`, `cov` and `test`, the
+        // packages' common directory, so a count file's path keeps only
+        // `a/...` or `b/...` below the prefix.
         assert_eq!(
             prefix(3),
-            [(
-                "GCOV_PREFIX".to_owned(),
-                PathBuf::from("C:/p/target/cov/coverage")
-                    .join("gcov")
-                    .join("3")
-                    .into_os_string()
-            )]
+            [
+                (
+                    "GCOV_PREFIX".to_owned(),
+                    PathBuf::from("C:/p/target/cov/coverage")
+                        .join("gcov")
+                        .join("3")
+                        .into_os_string()
+                ),
+                ("GCOV_PREFIX_STRIP".to_owned(), "5".into()),
+            ]
         );
         assert_ne!(prefix(0), prefix(1));
         for tools in [
