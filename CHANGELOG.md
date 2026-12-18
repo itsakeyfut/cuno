@@ -7,6 +7,73 @@ release notes on GitHub.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-18
+
+`cuno test` runs GoogleTest, Catch2 and doctest suites as well as cuno's
+own tests, each test in its own process under a time limit. Sanitizers
+and coverage are one line in a profile, for the package, its
+dependencies and recipes alike, and `cuno bench` measures benchmarks
+written like tests. Results can be written as a JUnit report for CI.
+GoogleTest and Catch2 join the recipe index.
+
+### Added
+
+- `[test] framework = "googletest"`, `"catch2"` or `"doctest"`: cuno
+  fetches and builds the framework and runs its tests one process per
+  test, beside cuno's own tests in the same files.
+- A time limit per test, `[test] timeout` (60 seconds by default) and
+  `cuno test --timeout`; a test that runs over is stopped with the
+  processes it started and reported as failed.
+- `cuno test --fail-fast` stops starting tests after the first failure.
+- `[test] isolation = "batch"` runs several tests in one process, and
+  runs a failed group again one test per process.
+- `cuno test --junit <path>` writes the results as JUnit XML.
+- `cuno_expect_crash` declares that a cuno test passes when the code
+  stops with the given text on standard error.
+- `cuno_check_eq` and the other comparisons compare strings by their
+  characters, wide and Unicode strings in C++ included, and other C++
+  types by their own operators.
+- Sanitizers from a profile's `sanitize = ["address", "undefined"]`,
+  applied to path dependencies, workspace members and recipes. On Linux,
+  clang links the shared sanitizer runtime where it honours a program's
+  options.
+- Coverage from a profile's `coverage = true`, on MSVC, clang, clang-cl
+  and GCC, reported per file and written to `lcov.info`.
+- `cuno bench` builds the benchmarks in `benches/`, written with
+  `cuno/bench.h`, and measures them one at a time.
+- Custom build rules can run several commands in order, may match no
+  input with `allow-empty`, and can copy their outputs beside the
+  executables.
+- `[workspace.profile.<name>]`: custom profiles every member takes.
+- Recipes for GoogleTest and Catch2.
+
+### Changed
+
+- The C++20 lambda API of cuno's tests is gone; tests are written with
+  the `cuno_test` macros in C and C++ alike.
+- cuno's check macros used outside a cuno test stop the program with
+  an error, instead of being ignored or stopping without a message.
+- An unknown key close to a known one (a misspelling such as
+  `[depedencies]`) is an error that names the key meant, in the user's
+  own `Cuno.toml` files and `config.toml`. A key close to none stays a
+  warning.
+- The testing guide opens with what cuno's tests do that GoogleTest and
+  Catch2 do not, and covers the time limit, coverage, benchmarks and the
+  other frameworks.
+
+### Fixed
+
+- A rule's program is found on the user's `PATH` before the toolchain's
+  directories.
+- A source a rule had just generated is no longer compiled again, and
+  its program relinked, by a build started within two seconds of it.
+- A member's or path dependency's `Cuno.toml` warnings are shown; a
+  member's misspelt table was ignored without a word.
+- A C program that links a shared C++ library is linked with the C++
+  driver.
+- cuno's test runtime allocates nothing that a debug runtime's leak
+  check reports as the program's.
+
 ## [0.6.0] - 2026-12-15
 
 Several packages build together as a workspace, from one root, with one
