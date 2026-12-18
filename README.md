@@ -1,6 +1,4 @@
-<p align="center"><img src="assets/logo.svg" width="96" alt="cuno"></p>
-
-<h1 align="center">cuno</h1>
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-stacked-dark.svg"><img src="assets/logo-stacked.svg" width="160" alt="cuno"></picture></h1>
 
 <p align="center">
   <a href="https://crates.io/crates/cuno"><img src="https://img.shields.io/crates/v/cuno.svg" alt="Crates.io"></a>
