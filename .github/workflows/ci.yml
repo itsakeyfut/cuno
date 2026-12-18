@@ -29,6 +29,34 @@ defaults:
     shell: bash
 
 jobs:
+  # Whether the macOS tests run: on every push, and on a pull request that
+  # changes anything but documentation (docs/, site/, assets/, Markdown),
+  # as macOS runners are scarce and a documentation change cannot break
+  # only there. Only the answer leaves this job, never a file name.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.files.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request's merge commit and its first parent, the base.
+          fetch-depth: 2
+      - id: files
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          others=$(git diff --name-only HEAD^1 HEAD | grep -vE '^(docs|site|assets)/|\.md$' || true)
+          if [ -n "$others" ]; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+          fi
+
   fmt:
     runs-on: windows-latest
     steps:
@@ -107,7 +135,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     name: install-sh (${{ matrix.os }})
     steps:
@@ -173,20 +201,26 @@ jobs:
   # for an issue to bring it to a system is ignored there, naming the issue. Off Windows, clippy also runs here, for the code that
   # only builds there.
   #
-  # macOS runs on every pull request too (docs/en/specs/architecture.md):
-  # a change that breaks only there and reaches main leaves main red, and
-  # while it is red other failures go unseen (#970). A hosted macOS runner
-  # is sometimes not given for 15 minutes, and the job is then cancelled
-  # with no step run; that is not a failure, and the job is run again.
+  # macOS runs on every pull request that changes more than documentation
+  # (docs/en/specs/architecture.md): a change that breaks only there and
+  # reaches main leaves main red, and while it is red other failures go
+  # unseen (#970). A hosted macOS runner is sometimes not given for 15
+  # minutes, and the job is then cancelled with no step run; that is not a
+  # failure, and the job is run again.
   # Windows runs its tests as three jobs by what they cover, as its runner
   # is CPU-bound and a single job ran past 12 minutes; elsewhere one job
-  # runs them all.
+  # runs them all. macOS stays one job: split in three (#1009), two of the
+  # three waited 15 minutes for a runner and were cancelled, while one job
+  # waits for one runner. Its version is fixed, so a new `macos-latest`
+  # does not change the runner under a pull request.
   test:
+    needs: changes
+    timeout-minutes: 45
     name: Test (${{ matrix.os }}${{ matrix.part != 'all' && format(', {0}', matrix.part) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && '["ubuntu-latest", "macos-15"]' || '["ubuntu-latest"]') }}
         part: [all]
         include:
           - os: windows-latest

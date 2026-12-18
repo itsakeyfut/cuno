@@ -205,8 +205,8 @@ Embedding Lua (`cuno-script`) is not implemented, and no library for it has been
 
 - Unit tests per crate.
 - Integration tests that actually invoke the compilers (MSVC, Clang, GCC) (`tests/`).
-- CI: GitHub Actions. Pull requests and main are both tested on Windows, Linux and macOS runners. A job cancelled because no macOS runner was given (no step ran) is not a failure and is run again. The job that checks `install.sh` on macOS runs on main and release branches only.
-  - Reason: a change that breaks only on macOS (#970) that reaches main leaves main red, and while it is red other failures go unseen. A cancelled runner costs a rerun, but it never counts tests that did not run as passed.
+- CI: GitHub Actions. Pull requests and main are both tested on Windows, Linux and macOS runners, except that a pull request changing only documentation (`docs/`, `site/`, `assets/`, Markdown) skips macOS. macOS runs its tests as one job, on a runner of a fixed version. A job cancelled because no macOS runner was given (no step ran) is not a failure and is run again. The job that checks `install.sh` on macOS runs on main and release branches only.
+  - Reason: a change that breaks only on macOS (#970) that reaches main leaves main red, and while it is red other failures go unseen. A cancelled runner costs a rerun, but it never counts tests that did not run as passed. macOS runners are scarce, so fewer are asked for: one job, and none for a documentation change. Split into three jobs, two of the three waited 15 minutes for a runner and were cancelled (#1009).
 
 ## Rust
 
