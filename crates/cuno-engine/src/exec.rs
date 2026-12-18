@@ -283,9 +283,6 @@ enum Report {
     /// It ran, and was left unrecorded for the files dated in the future
     /// given, if any.
     Ran(Output, Vec<PathBuf>),
-    /// It was up to date and did not run, with what it printed when it
-    /// last succeeded.
-    UpToDate(Vec<u8>),
 }
 
 /// Runs `graph` with `env` in `cwd`, at most `jobs` steps at a time, each
@@ -321,6 +318,18 @@ pub fn execute(
                     if !ready {
                         continue;
                     }
+                    // Checked here rather than on a thread of its own: with
+                    // each file stat'ed once per build, a check is mostly
+                    // lookups, and checks on many threads contend on the file
+                    // system and the records' locks (#868). Later steps come
+                    // after it in the graph, so they are seen in this pass.
+                    if let Some(records) = records
+                        && records.up_to_date(step)
+                    {
+                        state[i] = State::Done;
+                        replay(step, records.saved_output(step), on);
+                        continue;
+                    }
                     state[i] = State::Running;
                     running += 1;
                     let waited: Vec<&Path> = step
@@ -346,11 +355,6 @@ pub fn execute(
                         // A panic is a failure that still reports back, so
                         // the wait below always ends.
                         let report = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                            if let Some(records) = records
-                                && records.up_to_date(step)
-                            {
-                                return Report::UpToDate(records.saved_output(step));
-                            }
                             let _ = done.send((i, Report::Starting));
                             // A rule runs in its own package's root, the
                             // directory its relative paths are written from
@@ -401,21 +405,6 @@ pub fn execute(
             match report {
                 Report::Starting => on(Event::Started(step)),
                 Report::Line(line) => on(Event::Line(step, &line)),
-                Report::UpToDate(saved) => {
-                    running -= 1;
-                    state[i] = State::Done;
-                    // What it printed last time, with the color requested
-                    // then removed when no color is requested now
-                    // (`docs/en/specs/commands.md`, "Format").
-                    if !saved.is_empty() {
-                        let saved = if step.color.is_empty() && step.takes_color {
-                            cuno_core::without_color(&saved)
-                        } else {
-                            saved
-                        };
-                        on(Event::Replayed(step, &saved));
-                    }
-                }
                 Report::Ran(output, ahead) => {
                     running -= 1;
                     on(Event::Finished(step, &output));
@@ -437,6 +426,21 @@ pub fn execute(
     } else {
         Err(Failed(failed))
     }
+}
+
+/// Shows what an up-to-date step printed when it last ran, with the color
+/// requested then removed when no color is requested now
+/// (`docs/en/specs/commands.md`, "Format").
+fn replay(step: &Step, saved: Vec<u8>, on: &mut dyn FnMut(Event<'_>)) {
+    if saved.is_empty() {
+        return;
+    }
+    let saved = if step.color.is_empty() && step.takes_color {
+        cuno_core::without_color(&saved)
+    } else {
+        saved
+    };
+    on(Event::Replayed(step, &saved));
 }
 
 /// How Ninja starts each line it prints while a recipe builds: the edges
@@ -486,6 +490,7 @@ fn perform(
     let started = SystemTime::now();
     // As it is shown, so what is kept is what was shown.
     let output = without_echo(step, run(step, (env, rule_env), cwd, spawner, on_line));
+
     if !output.success {
         return (output, Vec::new());
     }

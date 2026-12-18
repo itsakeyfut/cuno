@@ -19,7 +19,8 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cuno_core::NameCase;
@@ -65,6 +66,16 @@ struct Stamp {
     hash: u64,
 }
 
+/// A file read, where it leads and the names it is looked for by.
+type Named = (Place, Vec<PathBuf>);
+
+/// When a file was modified and its size, as one stat saw them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Meta {
+    modified: u128,
+    size: u64,
+}
+
 /// A step's record.
 struct Record {
     command: u64,
@@ -80,6 +91,20 @@ struct Record {
 pub struct Records {
     identity: Vec<u8>,
     known: Mutex<HashMap<PathBuf, Stamp>>,
+    /// Each file as the build first saw it: a file is stat'ed once per
+    /// build, and every check judges it by that (`build.md`, "Deciding
+    /// what changed", "Deciding by the state at the start of the build").
+    /// A file a step of this build writes is first looked at after it is
+    /// written: a step is checked only once the steps it waits for are
+    /// done, so what it reads of theirs is already written.
+    seen: Mutex<HashMap<PathBuf, Meta>>,
+    /// How many times a file was stat'ed, for the tests to count.
+    stats: AtomicUsize,
+    /// The names each file read is looked for by, for a set of searched
+    /// directories and the compiler's directory: the same for every step
+    /// of a package, so worked out once per file rather than per step
+    /// (#868). Keyed by the hash of what they depend on and the file.
+    names: Mutex<HashMap<(u64, PathBuf), Arc<Named>>>,
     /// The compiler's own include directories (`INCLUDE`), where a header
     /// found is named relative to its directory but no file is looked for.
     system: Vec<Place>,
@@ -112,6 +137,9 @@ impl Records {
         Records {
             identity: bytes,
             known: Mutex::new(HashMap::new()),
+            seen: Mutex::new(HashMap::new()),
+            stats: AtomicUsize::new(0),
+            names: Mutex::new(HashMap::new()),
             system: system.iter().map(|dir| Place::of(dir, case)).collect(),
             case,
             places: Mutex::new(HashMap::new()),
@@ -397,8 +425,15 @@ impl Records {
                 || installed.as_ref().is_some_and(|i| place.within(i))
         };
         let mut places: Vec<(PathBuf, Place)> = Vec::new();
-        let beside = read.iter().filter_map(|file| file.parent());
-        for dir in step.searched.iter().map(PathBuf::as_path).chain(beside) {
+        // The read files lie in few directories: each is worked out once.
+        let mut parents: Vec<&Path> = Vec::new();
+        let mut seen_parent: HashSet<&Path> = HashSet::new();
+        for parent in read.iter().filter_map(|file| file.parent()) {
+            if seen_parent.insert(parent) {
+                parents.push(parent);
+            }
+        }
+        for dir in step.searched.iter().map(PathBuf::as_path).chain(parents) {
             let place = self.place(dir);
             if !own(&place) && !places.iter().any(|(_, p)| p.same(&place)) {
                 places.push((dir.to_owned(), place));
@@ -409,23 +444,49 @@ impl Records {
         for dir in &in_step {
             self.load(dir);
         }
-        for file in read {
-            let file_place = self.place(file);
-            // Named relative to the directories searched by name: a header
-            // found beside its includer was found in the first place
-            // searched, so nothing comes before it there.
-            let mut names: BTreeSet<PathBuf> = searched
-                .iter()
-                .chain(&self.system)
-                .filter_map(|base| file_place.relative(base))
-                .filter(|rel| rel.file_name().is_some())
-                .collect();
-            // One of the compiler's own outside `INCLUDE`, such as a header
-            // that ships with Clang, is searched for by its file name.
-            if names.is_empty() && own(&file_place) {
-                names.extend(file.file_name().map(PathBuf::from));
+        // What the names of a file depend on besides the file: the
+        // directories searched by name and the compiler's directory.
+        let key = {
+            let mut bytes = Vec::new();
+            for dir in &step.searched {
+                framed(&mut bytes, dir.as_os_str().as_encoded_bytes());
             }
-            for name in &names {
+            framed(&mut bytes, step.program.as_os_str().as_encoded_bytes());
+            fnv(&bytes)
+        };
+        for file in read {
+            let known = self
+                .names
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&(key, file.clone()))
+                .cloned();
+            let entry = known.unwrap_or_else(|| {
+                let file_place = self.place(file);
+                // Named relative to the directories searched by name: a
+                // header found beside its includer was found in the first
+                // place searched, so nothing comes before it there.
+                let mut names: BTreeSet<PathBuf> = searched
+                    .iter()
+                    .chain(&self.system)
+                    .filter_map(|base| file_place.relative(base))
+                    .filter(|rel| rel.file_name().is_some())
+                    .collect();
+                // One of the compiler's own outside `INCLUDE`, such as a
+                // header that ships with Clang, is searched for by its
+                // file name.
+                if names.is_empty() && own(&file_place) {
+                    names.extend(file.file_name().map(PathBuf::from));
+                }
+                let entry = Arc::new((file_place, names.into_iter().collect::<Vec<_>>()));
+                self.names
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert((key, file.clone()), Arc::clone(&entry));
+                entry
+            });
+            let (file_place, names) = &*entry;
+            for name in names {
                 // Only the places whose listing holds the name's first
                 // part can hold it, so the rest are never checked.
                 let Some(first) = name.components().next() else {
@@ -434,7 +495,7 @@ impl Records {
                 for dir in self.holding(first.as_os_str(), &in_step) {
                     if self.listed(&dir, name) {
                         let candidate = dir.join(name);
-                        if !self.place(&candidate).same(&file_place) {
+                        if !self.place(&candidate).same(file_place) {
                             found.insert(candidate);
                         }
                     }
@@ -530,24 +591,29 @@ impl Records {
     /// `path` as it is now. Its content is hashed only when its time or
     /// size differs from what is known of it.
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
-        let meta = fs::metadata(path)?;
-        let modified = meta
-            .modified()?
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let size = meta.len();
+        let meta = self.meta(path)?;
         let known = self.known.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(stamp) = known.get(path)
-            && stamp.modified == modified
-            && stamp.size == size
+            && stamp.modified == meta.modified
+            && stamp.size == meta.size
         {
             return Ok(*stamp);
         }
         drop(known);
+        let bytes = fs::read(path)?;
+        // The hash must be of the file as `meta` saw it. A file edited
+        // since the build first saw it (or while it was read) has no hash
+        // for that time and size: the check runs the step, and a record is
+        // not written, so the edit is never recorded under the old time.
+        if read_meta(path)? != meta {
+            return Err(io::Error::other(
+                "an input changed after the build first saw it",
+            ));
+        }
         let stamp = Stamp {
-            modified,
-            size,
-            hash: fnv(&fs::read(path)?),
+            modified: meta.modified,
+            size: meta.size,
+            hash: fnv(&bytes),
         };
         self.known
             .lock()
@@ -555,6 +621,44 @@ impl Records {
             .insert(path.to_owned(), stamp);
         Ok(stamp)
     }
+
+    /// `path`'s time and size as the build first saw them, stat'ing it
+    /// only the first time.
+    fn meta(&self, path: &Path) -> io::Result<Meta> {
+        if let Some(meta) = self
+            .seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(path)
+        {
+            return Ok(*meta);
+        }
+        self.stats.fetch_add(1, Ordering::Relaxed);
+        let meta = read_meta(path)?;
+        self.seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.to_owned(), meta);
+        Ok(meta)
+    }
+
+    /// How many times a file was stat'ed so far.
+    #[cfg(test)]
+    fn stat_count(&self) -> usize {
+        self.stats.load(Ordering::Relaxed)
+    }
+}
+
+/// `path`'s modification time and size, from the file system.
+fn read_meta(path: &Path) -> io::Result<Meta> {
+    let meta = fs::metadata(path)?;
+    Ok(Meta {
+        modified: meta
+            .modified()?
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+        size: meta.len(),
+    })
 }
 
 /// The files kept beside `output`: its record, then what the step that
@@ -708,6 +812,34 @@ pub fn fnv(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A no-op build stats each file once, however many steps read it.
+    ///
+    /// Mutation: stat on every call in `meta`; this test fails.
+    #[test]
+    fn a_file_is_stat_ed_once_per_build() {
+        let (case, _) = recorded();
+        let records = fresh();
+        for _ in 0..5 {
+            assert!(records.up_to_date(&case.step));
+        }
+        // The input once; the output is checked to exist, not stat'ed here.
+        assert_eq!(records.stat_count(), 1);
+    }
+
+    /// A build judges a file by what it first saw: an edit during the
+    /// build is not seen by its later checks.
+    ///
+    /// Mutation: stat on every call in `meta`; this test fails.
+    #[test]
+    fn an_edit_during_the_build_waits_for_the_next() {
+        let (case, _) = recorded();
+        let records = fresh();
+        assert!(records.up_to_date(&case.step));
+        fs::write(&case.input, "int edited and longer;").unwrap();
+        assert!(records.up_to_date(&case.step), "seen as at the start");
+        assert!(!fresh().up_to_date(&case.step), "the next build sees it");
+    }
 
     /// `fnv` is FNV-1a with its published offset and prime: names on disk
     /// depend on it (a recipe's build in the cuno home), so it must not
@@ -953,13 +1085,20 @@ mod tests {
     }
 
     /// An input modified after the step started may or may not be what the
-    /// compiler read, so the step is left unrecorded and runs again.
+    /// compiler read. Seen first by the step's own record, it is refused;
+    /// seen earlier in the build, the record keeps the earlier stamp. Either
+    /// way the next build runs the step.
     ///
-    /// Mutation: record whatever the inputs are when the step ends; this test
-    /// fails.
+    /// Mutations:
+    /// - record whatever the inputs are when the step ends
+    /// - hash the file as it is now under the earlier time and size
+    ///
+    /// Each makes this test fail.
     #[test]
-    fn an_input_changed_while_the_step_ran_is_not_recorded() {
-        let (case, records) = recorded();
+    fn an_input_changed_while_the_step_ran_runs_again_next_build() {
+        // Not seen before the record: refused.
+        let (case, _) = recorded();
+        let records = fresh();
         records.forget(&case.step);
         let started = SystemTime::now() - Duration::from_secs(60);
         fs::write(&case.input, "int edited;").unwrap();
@@ -970,6 +1109,23 @@ mod tests {
         );
         assert!(!state_path(&case.step.output).exists());
         assert!(!fresh().up_to_date(&case.step));
+        // Seen and hashed before the edit, as a check would: the record
+        // holds the stamp from before the edit.
+        let (case, records) = recorded();
+        assert!(records.up_to_date(&case.step));
+        fs::write(&case.input, "int edited;").unwrap();
+        let _ = records.record(&case.step, std::slice::from_ref(&case.input), &[], later());
+        assert!(!fresh().up_to_date(&case.step));
+        // Seen but not hashed before the edit: no hash for the old time.
+        let (case, _) = recorded();
+        let records = fresh();
+        records.meta(&case.input).unwrap();
+        fs::write(&case.input, "int edited;").unwrap();
+        assert!(
+            records
+                .record(&case.step, std::slice::from_ref(&case.input), &[], later())
+                .is_err()
+        );
     }
 
     /// An input whose time is at the step's start, or within two seconds
@@ -985,7 +1141,7 @@ mod tests {
     /// Each makes this test fail.
     #[test]
     fn an_input_saved_just_before_the_step_is_not_recorded() {
-        let (case, records) = recorded();
+        let (case, _) = recorded();
         let started = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
         let at = |time: SystemTime| {
             fs::File::options()
@@ -994,7 +1150,8 @@ mod tests {
                 .unwrap()
                 .set_modified(time)
                 .unwrap();
-            records
+            // Each time is another build's view of the file.
+            fresh()
                 .record(&case.step, std::slice::from_ref(&case.input), &[], started)
                 .is_ok()
         };
@@ -1018,7 +1175,7 @@ mod tests {
     /// this test fails.
     #[test]
     fn what_the_build_made_before_the_step_has_no_margin() {
-        let (case, records) = recorded();
+        let (case, _) = recorded();
         let started = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
         fs::File::options()
             .write(true)
@@ -1027,8 +1184,8 @@ mod tests {
             .set_modified(started - Duration::from_millis(500))
             .unwrap();
         let input = std::slice::from_ref(&case.input);
-        assert!(records.record(&case.step, &[], input, started).is_ok());
-        assert!(records.record(&case.step, input, &[], started).is_err());
+        assert!(fresh().record(&case.step, &[], input, started).is_ok());
+        assert!(fresh().record(&case.step, input, &[], started).is_err());
         // Written at the start itself, it may be after the start: refused.
         fs::File::options()
             .write(true)
@@ -1036,7 +1193,7 @@ mod tests {
             .unwrap()
             .set_modified(started)
             .unwrap();
-        assert!(records.record(&case.step, &[], input, started).is_err());
+        assert!(fresh().record(&case.step, &[], input, started).is_err());
     }
 
     /// A record cut short, as when cuno is stopped while writing it, is not
@@ -1254,6 +1411,34 @@ mod tests {
 
     /// A step over `files`, written and dated long ago, that searches
     /// `searched`, recorded by `records`.
+    /// The names a file is looked for by depend on the step's searched
+    /// directories: two steps of one build reading the same header
+    /// through different directories each look for its name as they
+    /// would find it.
+    ///
+    /// Mutation: key the remembered names by the file alone (a constant
+    /// in place of the searched directories' hash); this test fails.
+    #[test]
+    fn a_file_s_names_follow_each_step_s_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let compile = || StepKind::Compile {
+            source: root.join("src/a.cpp"),
+        };
+        let through_inc = searching(compile(), root, &["inc/sub/x.h"], &["early", "inc"]);
+        let through_sub = searching(compile(), root, &["inc/sub/x.h"], &["early", "inc/sub"]);
+        fs::write(root.join("early/x.h"), "earlier").unwrap();
+        let read = [root.join("inc/sub/x.h")];
+        let records = fresh();
+        // Seen as `sub/x.h` first, which `early` does not hold.
+        assert!(records.found_elsewhere(&through_inc, &read).is_empty());
+        // Seen as `x.h`, which `early` now holds and comes first.
+        assert_eq!(
+            records.found_elsewhere(&through_sub, &read),
+            BTreeSet::from([root.join("early").join("x.h")])
+        );
+    }
+
     fn searching(kind: StepKind, root: &Path, files: &[&str], searched: &[&str]) -> Step {
         for file in files {
             let path = root.join(file);
