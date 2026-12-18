@@ -635,11 +635,14 @@ impl Records {
         }
         self.stats.fetch_add(1, Ordering::Relaxed);
         let meta = read_meta(path)?;
-        self.seen
+        // The first stat stays the build's view, if another step's stat
+        // got there first.
+        Ok(*self
+            .seen
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(path.to_owned(), meta);
-        Ok(meta)
+            .entry(path.to_owned())
+            .or_insert(meta))
     }
 
     /// How many times a file was stat'ed so far.
@@ -1409,8 +1412,6 @@ mod tests {
         assert!(fresh().up_to_date(&case.step));
     }
 
-    /// A step over `files`, written and dated long ago, that searches
-    /// `searched`, recorded by `records`.
     /// The names a file is looked for by depend on the step's searched
     /// directories: two steps of one build reading the same header
     /// through different directories each look for its name as they
@@ -1439,6 +1440,55 @@ mod tests {
         );
     }
 
+    /// The names a file is looked for by depend on the step's compiler too:
+    /// a header under one compiler's directory is that compiler's own,
+    /// looked for by its file name, and not the other's.
+    ///
+    /// Mutation: leave the program out of the remembered names' key; this
+    /// test fails.
+    #[test]
+    fn a_file_s_names_follow_each_step_s_compiler() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let compile = || StepKind::Compile {
+            source: root.join("src/a.cpp"),
+        };
+        let mut owner = searching(compile(), root, &["tools/include/x.h"], &["early"]);
+        owner.program = root.join("tools/bin/cc.exe");
+        let mut other = owner.clone();
+        other.program = root.join("elsewhere/bin/cc.exe");
+        fs::write(root.join("early/x.h"), "earlier").unwrap();
+        let read = [root.join("tools/include/x.h")];
+        let records = fresh();
+        // The compiler's own header, looked for by its name.
+        assert_eq!(
+            records.found_elsewhere(&owner, &read),
+            BTreeSet::from([root.join("early").join("x.h")])
+        );
+        // Another compiler's: under no directory searched, so no name.
+        assert!(records.found_elsewhere(&other, &read).is_empty());
+    }
+
+    /// An edit during a build that keeps the file's size but not its time
+    /// leaves no hash for the stamp the build first saw.
+    ///
+    /// Mutation: compare only the sizes after reading; this test fails.
+    #[test]
+    fn a_same_size_edit_after_the_first_stat_is_not_hashed_as_the_old() {
+        let (case, _) = recorded();
+        let records = fresh();
+        records.meta(&case.input).unwrap();
+        fs::write(&case.input, "int b;").unwrap();
+        set_time(&case.input, 2_000);
+        assert!(
+            records
+                .record(&case.step, std::slice::from_ref(&case.input), &[], later())
+                .is_err()
+        );
+    }
+
+    /// A step over `files`, written and dated long ago, that searches
+    /// `searched`, recorded by `records`.
     fn searching(kind: StepKind, root: &Path, files: &[&str], searched: &[&str]) -> Step {
         for file in files {
             let path = root.join(file);

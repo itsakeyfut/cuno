@@ -95,7 +95,7 @@ An input that cuno itself finished writing earlier in the same build, before the
 
 - Reason: cuno finishes writing it before the step starts, so it cannot race a user's edit.
 
-**Deciding by the state at the start of the build**: the modification time and size of an input are checked only once per file in a build, and that build's decisions use those values. If an input is edited during a build, that build still decides by the state at its start, and the edit is found as a change by the next build (the record holds the state at the start). Files cuno itself wrote during the same build use the values taken when they were written.
+**Deciding by the state at the start of the build**: the modification time and size of an input are checked only once per file in a build, and that build's decisions use those values. If an input is edited during a build, that build still decides by the state at its start, and the edit is found as a change by the next build (the record holds the state at the start). A file cuno writes during the same build (an object, or a header a custom rule generates) is written before any step that reads it is judged, since a step is judged only once the steps it waits for are done, so it is judged by its value as written.
 
 - Reason: checking the modification time of every input for each step made a build with nothing changed check the same headers as many times as there are steps, and the more parallel it ran, the slower it got (#868). An edit during a build that is not picked up by that build is always picked up by the next, so the build never keeps reporting success with stale code.
 

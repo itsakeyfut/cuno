@@ -308,7 +308,14 @@ pub fn execute(
     let (done, finished) = mpsc::channel::<(usize, Report)>();
     std::thread::scope(|scope| {
         loop {
-            if failed.is_empty() {
+            // Passes until one finds no step up to date: a step found up to
+            // date here finishes at once, and a step waiting for it may come
+            // before it in the graph, so another pass looks again. Without
+            // it, that step would never start, and the build would end with
+            // it unrun and report success.
+            let mut checked = true;
+            while failed.is_empty() && checked {
+                checked = false;
                 for (i, step) in graph.steps.iter().enumerate() {
                     if running >= jobs {
                         break;
@@ -321,13 +328,15 @@ pub fn execute(
                     // Checked here rather than on a thread of its own: with
                     // each file stat'ed once per build, a check is mostly
                     // lookups, and checks on many threads contend on the file
-                    // system and the records' locks (#868). Later steps come
-                    // after it in the graph, so they are seen in this pass.
+                    // system and the records' locks (#868). A check that
+                    // panics runs the step, as a check that fails would.
                     if let Some(records) = records
-                        && records.up_to_date(step)
+                        && std::panic::catch_unwind(AssertUnwindSafe(|| records.up_to_date(step)))
+                            .unwrap_or(false)
                     {
                         state[i] = State::Done;
                         replay(step, records.saved_output(step), on);
+                        checked = true;
                         continue;
                     }
                     state[i] = State::Running;
@@ -1780,6 +1789,44 @@ mod tests {
             during,
         };
         (root, Graph { steps: vec![step] }, spawner)
+    }
+
+    /// A link that waits for a compile, both recorded: a second build runs
+    /// neither, and a step listed before the up-to-date step it waits for
+    /// still runs once that step is found up to date.
+    ///
+    /// Mutations:
+    /// - never find a step with dependencies up to date
+    /// - check steps in one pass only
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_chain_of_up_to_date_steps_runs_nothing_and_a_late_waiter_still_runs() {
+        let (dir, graph, spawner) = compile_case(Box::new(|| {}));
+        let root = dir.path();
+        let compile = graph.steps[0].clone();
+        let link = |after: usize, name: &str| Step {
+            kind: StepKind::Link { bin: name.into() },
+            output: root.join(format!("{name}.exe")),
+            headers: None,
+            reads: Vec::new(),
+            after: vec![after],
+            ..compile.clone()
+        };
+        let chain = Graph {
+            steps: vec![compile.clone(), link(0, "app")],
+        };
+        build(root, &chain, &spawner).unwrap();
+        assert_eq!(spawner.runs.load(Ordering::SeqCst), 2);
+        build(root, &chain, &spawner).unwrap();
+        assert_eq!(spawner.runs.load(Ordering::SeqCst), 2, "nothing reran");
+        // A step listed first that waits for the compile, which is up to date.
+        let late = Graph {
+            steps: vec![link(1, "late"), compile],
+        };
+        build(root, &late, &spawner).unwrap();
+        assert_eq!(spawner.runs.load(Ordering::SeqCst), 3, "the late step ran");
+        assert!(root.join("late.exe").is_file());
     }
 
     fn build(root: &Path, graph: &Graph, spawner: &Compiles) -> Result<(), Failed> {
