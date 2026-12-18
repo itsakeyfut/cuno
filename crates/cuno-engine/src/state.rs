@@ -691,6 +691,11 @@ fn framed(bytes: &mut Vec<u8>, part: &[u8]) {
 
 /// 64-bit FNV-1a: fixed, so a hash recorded by one run means the same to
 /// the next, which the standard library's hasher does not promise.
+///
+/// `cuno-build` also names directories and files on disk by it: a recipe's
+/// build in the cuno home, which outlives an upgrade of cuno, a PCH's and a
+/// unity batch's. Changing it renames them all, so a faster record hash is a
+/// new function, not this one changed.
 pub fn fnv(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
@@ -703,6 +708,18 @@ pub fn fnv(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `fnv` is FNV-1a with its published offset and prime: names on disk
+    /// depend on it (a recipe's build in the cuno home), so it must not
+    /// change.
+    ///
+    /// Mutation: change the offset basis or the prime; this test fails.
+    #[test]
+    fn fnv_is_fixed_fnv_1a() {
+        assert_eq!(fnv(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv(b"foobar"), 0x8594_4171_f739_67e8);
+    }
     use crate::graph::StepKind;
     use std::ffi::OsString;
     use std::time::{Duration, SystemTime};

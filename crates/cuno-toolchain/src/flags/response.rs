@@ -5,6 +5,8 @@
 use crate::compiler::CompilerKind;
 use crate::{Target, TargetOs};
 
+// Defined in `cuno-core`, which `cuno-engine` writes response files by;
+// here beside the functions that choose it.
 pub use cuno_core::quoting::Quoting;
 
 /// How a link for `target` through `kind`'s driver reads its response

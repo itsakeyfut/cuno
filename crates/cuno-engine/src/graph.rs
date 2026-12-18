@@ -46,8 +46,8 @@ pub enum StepKind {
         import: Option<PathBuf>,
         /// The macro that marks what the library exports, named when the
         /// link writes no import library because nothing was marked
-        /// (`docs/en/specs/build.md`, "Building a library"). Given by the
-        /// planner, as the engine does not know `Cuno.toml`'s rules.
+        /// (`docs/en/specs/build.md`, "Building a library"). `cuno-build`'s
+        /// planner sets it, as the engine does not know `Cuno.toml`'s rules.
         api_macro: String,
     },
     /// Runs a custom rule's command on one input (`docs/en/specs/build.md`,
@@ -173,7 +173,8 @@ pub struct Step {
     pub looked_for: Vec<PathBuf>,
     /// Arguments put before `args` only when the step runs, to make the
     /// compiler color its diagnostics: part of neither the command a step
-    /// is judged by nor `compile_commands.json` (`commands.md`, "Format").
+    /// is judged by nor the compilation database `cuno-build` writes from
+    /// the graph (`commands.md`, "Format").
     pub color: Vec<OsString>,
     /// Whether cuno requests color from this step's program when cuno's own
     /// output is colored. Only then can the step's saved output contain
@@ -182,10 +183,10 @@ pub struct Step {
     /// (`commands.md`, "Format").
     pub takes_color: bool,
     /// Arguments put after `args`, telling a compile where to write the
-    /// headers it read (`dependency_args`): part of the command a step runs
-    /// and is judged by, and not of `compile_commands.json`, since they are
-    /// the build's own bookkeeping rather than what a source means. Empty
-    /// for a link.
+    /// headers it read: part of the command a step runs and is judged by,
+    /// and not of the compilation database `cuno-build` writes, since they
+    /// are the build's own bookkeeping rather than what a source means.
+    /// Empty for a link.
     pub dependency: Vec<OsString>,
     /// How a response file holding the arguments is quoted, for a step
     /// whose arguments go through one: a link or an archive on Windows,
@@ -194,6 +195,8 @@ pub struct Step {
     pub response: Option<Quoting>,
 }
 
+// Defined in `cuno-core`, which `cuno-toolchain` chooses it from too; here
+// so a step's field reads as the graph's.
 pub use cuno_core::quoting::Quoting;
 
 impl Step {

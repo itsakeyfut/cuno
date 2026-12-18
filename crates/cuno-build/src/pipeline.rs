@@ -1312,8 +1312,7 @@ fn precompiled_header(
 /// file cuno writes for the step, where it writes one, is also written
 /// here. Its text is fixed for its name, so it is dated long ago, since one
 /// written just before its step would be too new for the step to be
-/// recorded (`state.rs`,
-/// `SETTLE`).
+/// recorded (`docs/en/specs/build.md`, "Deciding what changed").
 fn write_pch_stub(files: &graph::PchFiles) -> Result<(), BuildError> {
     if files.made && files.output != files.pch && !files.pch.is_file() {
         let _ = std::fs::remove_file(crate::state::state_path(&files.output));
