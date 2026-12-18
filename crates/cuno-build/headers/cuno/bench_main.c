@@ -32,9 +32,11 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
-/* clock_gettime, which a strict C standard (`-std=c11`) leaves out. */
+/* clock_gettime, which a strict C standard (`-std=c11`) leaves out.
+   POSIX.1-2001, not 1993: macOS's <stdio.h> declares snprintf only from
+   200112L, where glibc declares it for any C99 compile. */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
-#define _POSIX_C_SOURCE 199309L
+#define _POSIX_C_SOURCE 200112L
 #endif
 
 #include <stdio.h>
