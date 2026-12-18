@@ -1614,8 +1614,26 @@ mod tests {
             "{:?}",
             fake.limits.lock().unwrap()
         );
+        assert_eq!(summary.passed, 6);
+        // Each test of a group gets the group's time divided by its size:
+        // one group of six that sleeps 0.3 s gives each about 0.05 s plus a
+        // sixth of what the runner adds, and the group's whole time would
+        // give at least 0.3 s. The threshold holds while a runner adds less
+        // than 0.6 s to the group.
+        let mut fake = Fake {
+            batch: true,
+            hold: Duration::from_millis(300),
+            ..Fake::default()
+        };
+        fake.lists
+            .insert(PathBuf::from("C:/p/a.exe"), Ok(listing(&six)));
+        for name in six {
+            fake.tests.insert(name.into(), passing());
+        }
+        let (summary, out) = run_with(&fake, &[exe("C:/p/a.exe")], 1, true, None);
+        assert_eq!(out.matches("together\n").count(), 1, "{out}");
         let case = &summary.suites[0].cases[0];
-        assert!(case.seconds < 0.075, "{}", case.seconds);
+        assert!(case.seconds < 0.15, "{}", case.seconds);
         // The group's file belongs to its first test; when that test
         // crashes alone, it reads as one that did not finish, not as the
         // group's records.
