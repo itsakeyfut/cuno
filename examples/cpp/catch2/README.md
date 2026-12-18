@@ -1,19 +1,12 @@
 # catch2-cpp
 
-A C++ program using Catch2 from the recipe index: two test cases of a small function, run by the program's own `main` with Catch2's compact report. The dependency was added with
-
-```sh
-cuno add catch2
-```
-
-and the program is then built and run with
+Catch2 tests run with `cuno test`. `[test] framework = "catch2"` in `Cuno.toml` is all it takes: cuno fetches Catch2, builds it with its CMake and the package's compiler and runtime, and links it into each file under `tests/`. The program in `src/` is built without it.
 
 ```sh
 cuno run
+cuno test
 ```
 
-cuno fetches Catch2 and builds it with its CMake on the first build, with the package's compiler and runtime, and links `Catch2Main` and `Catch2`. A program with a `main` of its own, as this one, takes nothing from `Catch2Main`; one without uses Catch2's.
+`tests/add.cpp` holds two Catch2 tests of `add` from the package body. cuno lists them through Catch2 and runs each in a process of its own, so a test that crashes fails alone, and shows their results the way it shows its own tests'. The same file also holds a test written with `cuno/test.h`: cuno compiles the file once and links it twice, with Catch2's `main` for its tests and with cuno's for the cuno test, so both kinds run from one source. See the [Testing guide](https://itsakeyfut.github.io/cuno/guides/testing.html#using-googletest-catch2-and-doctest).
 
-This example uses Catch2 as a library in a program of its own. To run Catch2 tests with `cuno test` instead, one process per test, set `[test] framework = "catch2"` in `Cuno.toml` ([Testing guide](https://itsakeyfut.github.io/cuno/guides/testing.html#using-googletest-catch2-and-doctest)).
-
-What the program prints is in `expected/`, which the repository's tests compare against. They fetch and build Catch2, so they are not run with the others; `cargo test --test examples catch2 -- --ignored` runs them.
+What the program prints is in `expected/`, and `expected/test.txt` holds the `test result:` line of each test executable without its time; the repository's tests compare against both. They fetch and build Catch2, so they are not run with the others; `cargo test --test examples catch2 -- --ignored` runs them.

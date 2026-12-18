@@ -1,19 +1,12 @@
 # googletest-cpp
 
-A C++ program using GoogleTest from the recipe index: two tests of a small function, run by the program's own `main`, which prints how many passed. The dependency was added with
-
-```sh
-cuno add googletest
-```
-
-and the program is then built and run with
+GoogleTest tests run with `cuno test`. `[test] framework = "googletest"` in `Cuno.toml` is all it takes: cuno fetches GoogleTest, builds it with its CMake and the package's compiler and runtime, and links it into each file under `tests/`. The program in `src/` is built without it.
 
 ```sh
 cuno run
+cuno test
 ```
 
-cuno fetches GoogleTest and builds it with its CMake on the first build, with the package's compiler and runtime, and links `gtest` and `gtest_main`. A program with a `main` of its own, as this one, takes nothing from `gtest_main`; one without uses GoogleTest's.
+`tests/add.cpp` holds two GoogleTest tests of `add` from the package body. cuno lists them through GoogleTest and runs each in a process of its own, so a test that crashes fails alone, and shows their results the way it shows its own tests'. The same file also holds a test written with `cuno/test.h`: cuno compiles the file once and links it twice, with GoogleTest's `main` for its tests and with cuno's for the cuno test, so both kinds run from one source. See the [Testing guide](https://itsakeyfut.github.io/cuno/guides/testing.html#using-googletest-catch2-and-doctest).
 
-This example uses GoogleTest as a library in a program of its own. To run GoogleTest tests with `cuno test` instead, one process per test, set `[test] framework = "googletest"` in `Cuno.toml` ([Testing guide](https://itsakeyfut.github.io/cuno/guides/testing.html#using-googletest-catch2-and-doctest)).
-
-What the program prints is in `expected/`, which the repository's tests compare against. They fetch and build GoogleTest, so they are not run with the others; `cargo test --test examples googletest -- --ignored` runs them.
+What the program prints is in `expected/`, and `expected/test.txt` holds the `test result:` line of each test executable without its time; the repository's tests compare against both. They fetch and build GoogleTest, so they are not run with the others; `cargo test --test examples googletest -- --ignored` runs them.
