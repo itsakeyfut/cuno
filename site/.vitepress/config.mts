@@ -100,7 +100,9 @@ export default defineConfig({
     },
   },
   themeConfig: {
-    logo: '/logo.svg',
+    // The wordmark already spells the name, so the title text beside it is off.
+    logo: { light: '/logo-wordmark.svg', dark: '/logo-wordmark-dark.svg' },
+    siteTitle: false,
     search: { provider: 'local' },
     socialLinks: [{ icon: 'github', link: REPOSITORY }],
   },

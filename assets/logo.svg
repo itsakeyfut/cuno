@@ -1,6 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="cuno">
-  <!-- A placeholder until the owner's own design replaces it. -->
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1e1e2e"/>
-  <path d="M74 38 A30 30 0 1 0 74 90" fill="none" stroke="#89b4fa" stroke-width="14" stroke-linecap="round"/>
-  <circle cx="88" cy="64" r="9" fill="#a6e3a1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="13 12 102 102" width="128" height="128" role="img" aria-label="cuno">
+  <!-- Four cards in a spiral: each one lies on the next, clockwise. SVG
+       cannot stack shapes in a cycle, so the first card drawn is drawn again
+       where it overlaps the last. -->
+  <defs>
+    <clipPath id="cuno-left-card">
+      <rect x="43.08" y="36" width="32" height="50" rx="6" transform="skewX(-15.642)"/>
+    </clipPath>
+  </defs>
+  <g transform="skewX(-15.642)">
+    <rect x="66.36" y="62" width="32" height="50" rx="6" fill="#22A65A"/>
+    <rect x="88.2" y="40" width="32" height="50" rx="6" fill="#2F7BEF"/>
+    <rect x="64.92" y="14" width="32" height="50" rx="6" fill="#F0433A"/>
+    <rect x="43.08" y="36" width="32" height="50" rx="6" fill="#F7C51E"/>
+  </g>
+  <rect x="66.36" y="62" width="32" height="50" rx="6" transform="skewX(-15.642)" fill="#22A65A" clip-path="url(#cuno-left-card)"/>
 </svg>
