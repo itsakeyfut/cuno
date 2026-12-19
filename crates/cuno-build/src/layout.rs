@@ -427,6 +427,15 @@ impl Layout {
     /// "Source collection and linking").
     fn beside_object(&self, package: &str, source: &Path, suffix: &str) -> PathBuf {
         let source = paths::lexical(source);
+        let under = source.parent().and_then(|dir| self.under(package, dir));
+        self.named(package, &source, under.as_deref(), suffix)
+    }
+
+    /// Where the directory `dir` of `package`'s sources is named from under
+    /// `obj/<package>`, as [`Layout::beside_object`] describes; `None`
+    /// when it is outside the project. It resolves `dir` and the places it
+    /// is compared with, which reads the file system.
+    fn under(&self, package: &str, dir: &Path) -> Option<PathBuf> {
         let case = self.host.name_case();
         // The source directories are the project's even when they are links
         // leading out of it (`SOURCE_DIRS`).
@@ -452,12 +461,16 @@ impl Layout {
             paths::relative(dir, &self.unity_dir(package), case)
                 .map(|r| Path::new(UNITY_DIR).join(r))
         };
-        let under = source.parent().and_then(|dir| {
-            unity(dir)
-                .or_else(|| generated(dir))
-                .or_else(|| paths::relative(dir, &self.root, case))
-                .or_else(|| SOURCE_DIRS.iter().find_map(|name| within(dir, name)))
-        });
+        unity(dir)
+            .or_else(|| generated(dir))
+            .or_else(|| paths::relative(dir, &self.root, case))
+            .or_else(|| SOURCE_DIRS.iter().find_map(|name| within(dir, name)))
+    }
+
+    /// `source`'s object, or another file beside it ending `suffix`, from
+    /// where its directory is named, `under`; panics when that is `None`,
+    /// as [`Layout::object`] does.
+    fn named(&self, package: &str, source: &Path, under: Option<&Path>, suffix: &str) -> PathBuf {
         let (Some(under), Some(file)) = (under, source.file_name()) else {
             panic!(
                 "an object was asked for {}, outside the project {}",
@@ -469,8 +482,21 @@ impl Layout {
         name.push(suffix);
         self.objects_dir()
             .join(package)
-            .join(ascii_path(&under))
+            .join(ascii_path(under))
             .join(name)
+    }
+
+    /// Names the objects of `package`'s sources as [`Layout::object`] and
+    /// [`Layout::check_stamp`] do, working out where each directory lies
+    /// once. That reads the file system, and a plan names many sources from
+    /// a few directories: per source, it was most of the time a build spent
+    /// planning (#870).
+    pub fn object_names<'a>(&'a self, package: &'a str) -> ObjectNames<'a> {
+        ObjectNames {
+            layout: self,
+            package,
+            under: std::collections::HashMap::new(),
+        }
     }
 
     /// The directory each package's objects are under: `obj/` of the
@@ -491,6 +517,15 @@ impl Layout {
         match paths::relative(&paths::lexical(path), &self.runs_in, self.host.name_case()) {
             Some(relative) if !relative.as_os_str().is_empty() => relative,
             _ => path.to_owned(),
+        }
+    }
+
+    /// [`Layout::from_root`] for many paths, each directory resolved once
+    /// (see [`FromRoot`]).
+    pub fn from_root_names(&self) -> FromRoot<'_> {
+        FromRoot {
+            layout: self,
+            dirs: std::cell::RefCell::new(std::collections::HashMap::new()),
         }
     }
 
@@ -601,6 +636,76 @@ impl Layout {
     /// `name` as the target names an executable.
     fn executable(&self, name: &str) -> String {
         self.target.executable(name)
+    }
+}
+
+/// [`Layout::from_root_names`]: [`Layout::from_root`] for the objects of
+/// a plan, resolving each one's directory once rather than the whole path
+/// per object, which reads the file system: a link names a thousand
+/// objects from a few directories (#870). The file is named in its
+/// directory as cuno names it, where `from_root` takes the name the file
+/// system gives an existing file: the two differ only for an object that
+/// is a link, or that exists under another case after its source was
+/// renamed, and both lead to the same file. A path the user gives, which
+/// may itself be a link, goes through `from_root`.
+pub struct FromRoot<'a> {
+    layout: &'a Layout,
+    /// Where each directory seen lies under the root, by its path as
+    /// written.
+    dirs: std::cell::RefCell<std::collections::HashMap<PathBuf, Option<PathBuf>>>,
+}
+
+impl FromRoot<'_> {
+    /// `path` as [`Layout::from_root`] names it.
+    pub fn of(&self, path: &Path) -> PathBuf {
+        let lexical = paths::lexical(path);
+        let (Some(dir), Some(name)) = (lexical.parent(), lexical.file_name()) else {
+            return self.layout.from_root(path);
+        };
+        let case = self.layout.host.name_case();
+        let under = (self.dirs.borrow_mut().entry(dir.to_owned()))
+            .or_insert_with(|| paths::relative(dir, &self.layout.runs_in, case))
+            .clone();
+        match under {
+            Some(under) => under.join(name),
+            None => path.to_owned(),
+        }
+    }
+}
+
+/// [`Layout::object_names`]: the objects of one package's sources, each
+/// directory resolved once. What it gives is what [`Layout::object`] and
+/// [`Layout::check_stamp`] give, as long as no directory it has seen moves
+/// meanwhile, which planning does not do.
+pub struct ObjectNames<'a> {
+    layout: &'a Layout,
+    package: &'a str,
+    /// Where each directory seen is named from, by its path as written.
+    under: std::collections::HashMap<PathBuf, Option<PathBuf>>,
+}
+
+impl ObjectNames<'_> {
+    /// [`Layout::object`] for `source`.
+    pub fn object(&mut self, source: &Path) -> PathBuf {
+        let suffix = self.layout.target.object_suffix();
+        self.beside(source, suffix)
+    }
+
+    /// [`Layout::check_stamp`] for `source`.
+    pub fn check_stamp(&mut self, source: &Path) -> PathBuf {
+        self.beside(source, ".check")
+    }
+
+    fn beside(&mut self, source: &Path, suffix: &str) -> PathBuf {
+        let source = paths::lexical(source);
+        let under = source.parent().and_then(|dir| {
+            let (layout, package) = (self.layout, self.package);
+            (self.under.entry(dir.to_owned()))
+                .or_insert_with(|| layout.under(package, dir))
+                .clone()
+        });
+        self.layout
+            .named(self.package, &source, under.as_deref(), suffix)
     }
 }
 
@@ -778,6 +883,53 @@ mod tests {
         );
         let outside = std::panic::catch_unwind(|| dev.object("app", Path::new("D:/q/a.cpp")));
         assert!(outside.is_err());
+    }
+
+    /// Naming many outputs with each directory resolved once gives what
+    /// naming each alone gives: sources of one name in different
+    /// directories, a generated source and a unity batch keep their own
+    /// objects, `.` and `..` are resolved, a name keeps its case, and a path
+    /// outside the root is left as written.
+    ///
+    /// Mutations:
+    /// - key what is remembered by the file's name instead of its directory
+    /// - name every source from the first directory seen
+    /// - leave a path outside the root resolved instead of as written
+    /// - fold the case of the file's name in `FromRoot`
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn outputs_named_together_are_named_as_each_alone() {
+        let dev = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
+            Profile::DEV,
+            Path::new("C:/p"),
+            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
+        );
+        let sources = [
+            PathBuf::from("C:/p/src/a.cpp"),
+            PathBuf::from("C:/p/src/u/a.cpp"),
+            PathBuf::from("C:/p/src/u/b.cpp"),
+            PathBuf::from("C:/p/src/U/../Main.cpp"),
+            PathBuf::from("C:/p/src/./c.cpp"),
+            PathBuf::from("C:/p/tests/a.cpp"),
+            dev.gen_dir("app").join("a.cpp"),
+            dev.unity_dir("app").join("unity_0.cpp"),
+        ];
+        let mut names = dev.object_names("app");
+        for source in &sources {
+            assert_eq!(names.object(source), dev.object("app", source));
+            assert_eq!(names.check_stamp(source), dev.check_stamp("app", source));
+        }
+        let from_root = dev.from_root_names();
+        let outputs = sources.iter().map(|s| dev.object("app", s)).chain([
+            PathBuf::from("C:/p/target/../target/debug/Main.o"),
+            PathBuf::from("D:/q/x/../lib.lib"),
+        ]);
+        for output in outputs {
+            assert_eq!(from_root.of(&output), dev.from_root(&output), "{output:?}");
+        }
     }
 
     /// A source a rule made is named from the generated-files directory,

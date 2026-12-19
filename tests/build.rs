@@ -1262,7 +1262,7 @@ fn compile_commands_are_written_by_every_build_command() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
         run.stderr
-            .starts_with("warning: could not write compile_commands.json: "),
+            .contains("warning: could not write compile_commands.json: "),
         "{}",
         run.stderr
     );

@@ -53,6 +53,32 @@ pub fn write_compile_commands(
     bundled: &Path,
     shell: &mut Shell,
 ) -> Result<std::io::Result<Vec<PathBuf>>, BuildError> {
+    compile_commands(
+        packages,
+        dir,
+        members,
+        target_dir,
+        (host, target),
+        tool,
+        bundled,
+        &mut |warning| shell.warning(warning),
+    )
+}
+
+/// [`write_compile_commands`], with each warning handed to `warn` rather
+/// than shown, so a build can write the file on a thread of its own and
+/// show the warnings once it joins it.
+#[allow(clippy::too_many_arguments)]
+fn compile_commands(
+    packages: &[&ResolvedPackage],
+    dir: &Path,
+    members: &[PathBuf],
+    target_dir: &cuno_manifest::OutputDir,
+    (host, target): (HostOs, Target),
+    tool: &Toolchain<'_>,
+    bundled: &Path,
+    warn: &mut dyn FnMut(String),
+) -> Result<std::io::Result<Vec<PathBuf>>, BuildError> {
     let mut editors = Graph::default();
     let in_workspace = packages.iter().any(|p| p.root() != dir);
     for package in packages {
@@ -82,7 +108,7 @@ pub fn write_compile_commands(
         // (`docs/en/specs/manifest.md`, "What is shared").
         let own = package.root().join(compdb::FILE);
         if in_workspace && own.is_file() {
-            shell.warning(format!(
+            warn(format!(
                 "{} is read by editors before the workspace's {}; remove it",
                 own.display(),
                 compdb::FILE
@@ -1664,11 +1690,6 @@ pub fn build_members(
     } = *first;
     let tool = &first.toolchain;
     same_compatibility(requests)?;
-    let mut graph = Graph::default();
-    // Each output in `graph`, so another member's step making it is kept once.
-    let mut made: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
-    let mut members = Vec::new();
-    let mut mode = Mode::Compile;
     let mut plans = Vec::new();
     for request in requests {
         plans.push(plan(request, shell)?);
@@ -1695,95 +1716,122 @@ pub fn build_members(
             }
         }
     }
-    // Written once the plans are made and before anything runs, so it is
-    // current even when a compile fails. The dev build's rules may fail to
-    // plan where this build's did not; compile_commands.json is the
-    // editors', so this build goes on.
-    let written = write_compile_commands(
-        described,
-        first.runs_in,
-        first.members,
-        target_dir,
-        host,
-        target,
-        tool,
-        bundled,
-        shell,
-    )
-    .map_err(|e| e.to_string());
+    // compile_commands.json depends on the plans only, so it is built and
+    // written on a thread of its own while the graph runs, and joined
+    // before the build reports, whether the build failed or not
+    // (`docs/en/specs/build.md`, "Output").
+    // The dev build's rules may fail to plan where this build's did not;
+    // compile_commands.json is the editors', so this build goes on.
+    let (ran, written, warnings) = std::thread::scope(|scope| {
+        let written = scope.spawn(|| {
+            let mut warnings = Vec::new();
+            let written = compile_commands(
+                described,
+                first.runs_in,
+                first.members,
+                target_dir,
+                (host, target),
+                tool,
+                bundled,
+                &mut |warning| warnings.push(warning),
+            );
+            (written, warnings)
+        });
+        let ran = (|| -> Result<_, BuildError> {
+            let mut graph = Graph::default();
+            // Each output in `graph`, so another member's step making it is
+            // kept once.
+            let mut made: std::collections::HashMap<PathBuf, usize> =
+                std::collections::HashMap::new();
+            let mut members = Vec::new();
+            let mut mode = Mode::Compile;
+            // Every request carries the settings' one output directory, so the
+            // first plan's claim stands for every member's.
+            let mut claimed = None;
+            for planned in plans {
+                claimed.get_or_insert(planned.claimed);
+                mode = planned.mode;
+                join(&mut graph, &mut made, planned.graph)?;
+                members.push((
+                    planned.layout,
+                    planned.exe,
+                    planned.executables,
+                    planned.test,
+                    planned.benches,
+                ));
+            }
+            let verb = match mode {
+                Mode::Compile => "Compiling",
+                Mode::Check => "Checking",
+            };
+            // What rules copy beside the executables, and where: settled now, so
+            // two packages placing one path stop the build before anything runs
+            // (`build.md`, "Custom rules", `beside-executables`). A check makes no
+            // executable, and so copies nothing.
+            let beside_targets: Vec<(PathBuf, Vec<String>)> = match mode {
+                Mode::Check => Vec::new(),
+                Mode::Compile => requests
+                    .iter()
+                    .filter_map(|request| {
+                        let name = &request.package.manifest.package.name;
+                        let layout =
+                            Layout::new(target_dir, profile, request.package.root(), host, target);
+                        let dir = match request.goal {
+                            Goal::Build | Goal::Run { .. } => layout.profile_dir().to_owned(),
+                            Goal::Test => layout.for_tests().test_dir().join(name).join("bin"),
+                            Goal::Bench => layout.bench_dir().join(name).join("bin"),
+                            Goal::Check { .. } => return None,
+                        };
+                        let packages = std::iter::once(name.clone())
+                            .chain(
+                                (request.package.dependencies_in_build_order().into_iter())
+                                    .map(|d| d.manifest.package.name.clone()),
+                            )
+                            .collect();
+                        Some((dir, packages))
+                    })
+                    .collect(),
+            };
+            let gen_dir = |package: &str| {
+                Layout::new(target_dir, profile, first.package.root(), host, target)
+                    .gen_dir(package)
+            };
+            let placements = crate::beside::placements(&graph, &beside_targets, &gen_dir)?;
+            let packages: Vec<&ResolvedPackage> = requests.iter().map(|r| r.package).collect();
+            run_graph(
+                &GraphRun {
+                    packages: &packages,
+                    runs_in: first.runs_in,
+                    _claimed: claimed
+                        .as_ref()
+                        .expect("a build plans at least one package"),
+                    tool,
+                    profile,
+                    host,
+                    target,
+                    jobs: first.jobs,
+                    spawner: first.spawner,
+                    sources: first.sources,
+                    verb,
+                },
+                &graph,
+                shell,
+            )?;
+            Ok((members, beside_targets, placements))
+        })();
+        let (written, warnings) = written
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (ran, written, warnings)
+    });
+    for warning in warnings {
+        shell.warning(warning);
+    }
+    let written = written.map_err(|e| e.to_string());
     if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
         shell.warning(format!("could not write {}: {e}", compdb::FILE));
     }
-    // Every request carries the settings' one output directory, so the
-    // first plan's claim stands for every member's.
-    let mut claimed = None;
-    for planned in plans {
-        claimed.get_or_insert(planned.claimed);
-        mode = planned.mode;
-        join(&mut graph, &mut made, planned.graph)?;
-        members.push((
-            planned.layout,
-            planned.exe,
-            planned.executables,
-            planned.test,
-            planned.benches,
-        ));
-    }
-    let verb = match mode {
-        Mode::Compile => "Compiling",
-        Mode::Check => "Checking",
-    };
-    // What rules copy beside the executables, and where: settled now, so
-    // two packages placing one path stop the build before anything runs
-    // (`build.md`, "Custom rules", `beside-executables`). A check makes no
-    // executable, and so copies nothing.
-    let beside_targets: Vec<(PathBuf, Vec<String>)> = match mode {
-        Mode::Check => Vec::new(),
-        Mode::Compile => requests
-            .iter()
-            .filter_map(|request| {
-                let name = &request.package.manifest.package.name;
-                let layout = Layout::new(target_dir, profile, request.package.root(), host, target);
-                let dir = match request.goal {
-                    Goal::Build | Goal::Run { .. } => layout.profile_dir().to_owned(),
-                    Goal::Test => layout.for_tests().test_dir().join(name).join("bin"),
-                    Goal::Bench => layout.bench_dir().join(name).join("bin"),
-                    Goal::Check { .. } => return None,
-                };
-                let packages = std::iter::once(name.clone())
-                    .chain(
-                        (request.package.dependencies_in_build_order().into_iter())
-                            .map(|d| d.manifest.package.name.clone()),
-                    )
-                    .collect();
-                Some((dir, packages))
-            })
-            .collect(),
-    };
-    let gen_dir = |package: &str| {
-        Layout::new(target_dir, profile, first.package.root(), host, target).gen_dir(package)
-    };
-    let placements = crate::beside::placements(&graph, &beside_targets, &gen_dir)?;
-    let packages: Vec<&ResolvedPackage> = requests.iter().map(|r| r.package).collect();
-    run_graph(
-        &GraphRun {
-            packages: &packages,
-            runs_in: first.runs_in,
-            _claimed: claimed
-                .as_ref()
-                .expect("a build plans at least one package"),
-            tool,
-            profile,
-            host,
-            target,
-            jobs: first.jobs,
-            spawner: first.spawner,
-            sources: first.sources,
-            verb,
-        },
-        &graph,
-        shell,
-    )?;
+    let (members, beside_targets, placements) = ran?;
     // Beside the executables of the profile, where the tests find them
     // too, as a shared dependency cuno built is.
     for request in requests {
@@ -2595,13 +2643,11 @@ pub(crate) mod tests {
 
     /// Stands in for clang: writes each step's output, and a compile's
     /// dependency file naming its source, and fails when told to. It notes
-    /// whether compile_commands.json was there when the first step ran, and
     /// how many steps ran at once.
     #[derive(Default)]
     struct Fake {
         runs: AtomicUsize,
         fail: AtomicBool,
-        compdb_first: Mutex<Option<bool>>,
         running: AtomicUsize,
         most: AtomicUsize,
         hold: Duration,
@@ -2609,15 +2655,11 @@ pub(crate) mod tests {
     }
 
     impl Spawner for Fake {
-        fn run(&self, step: &Step, _env: &Env, cwd: &Path) -> io::Result<Output> {
+        fn run(&self, step: &Step, _env: &Env, _cwd: &Path) -> io::Result<Output> {
             self.runs.fetch_add(1, Ordering::SeqCst);
             if matches!(step.kind, StepKind::Compile { .. }) {
                 self.compiles.lock().unwrap().push(step.args.clone());
             }
-            self.compdb_first
-                .lock()
-                .unwrap()
-                .get_or_insert_with(|| cwd.join(compdb::FILE).is_file());
             let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
             self.most.fetch_max(now, Ordering::SeqCst);
             std::thread::sleep(self.hold);
@@ -3431,22 +3473,38 @@ pub(crate) mod tests {
         assert_eq!(rules(Target::native(HostOs::Windows).unwrap()), 0);
     }
 
-    /// compile_commands.json is written before anything runs, so a failed
-    /// compile still leaves it current (`build.md`, "Output").
+    /// compile_commands.json is written alongside the graph, and the build
+    /// joins that write before it reports: a failed compile still leaves
+    /// the file current, and a write that fails is still reported
+    /// (`build.md`, "Output").
     ///
-    /// Mutation: write compile_commands.json after the graph has run,
-    /// whether before or after the failure returns; this test fails.
+    /// Mutations:
+    /// - return the run's failure before the write's warnings are shown
+    /// - leave out the write's error once it is joined
+    ///
+    /// Each makes this test fail.
     #[test]
-    fn compile_commands_are_written_before_anything_runs() {
+    fn compile_commands_are_written_and_reported_when_a_compile_fails() {
         let (root, manifest) = package();
         let fake = Fake::default();
         fake.fail.store(true, Ordering::SeqCst);
-        let result = run(root.path(), &manifest, Goal::Build, &fake);
+        let failed = |result: &Result<Built, BuildError>| {
+            matches!(result, Err(BuildError::Failed { link: false, .. }))
+        };
+        let (result, _) = build_with(root.path(), &manifest, &fake, Options::default());
+        assert!(failed(&result), "{result:?}");
+        assert!(root.path().join(compdb::FILE).is_file());
+
+        let file = root.path().join(compdb::FILE);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        std::fs::write(file.join("keep"), "").unwrap();
+        let (result, shown) = build_with(root.path(), &manifest, &fake, Options::default());
+        assert!(failed(&result), "{result:?}");
         assert!(
-            matches!(result, Err(BuildError::Failed { link: false, .. })),
-            "{result:?}"
+            shown.contains("warning: could not write compile_commands.json: "),
+            "{shown}"
         );
-        assert_eq!(*fake.compdb_first.lock().unwrap(), Some(true));
     }
 
     /// Every compile, and compile_commands.json, has cuno's bundled headers

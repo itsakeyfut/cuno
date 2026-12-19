@@ -615,6 +615,27 @@ fn a_member_s_own_compile_commands_is_warned_of() {
     assert!(p.path().join("game/compile_commands.json").is_file());
 }
 
+/// A build warns of a member's own `compile_commands.json` too: the build
+/// writes the root's on a thread of its own and shows what that thread
+/// warned of once it joins it (`docs/en/specs/manifest.md`, "What is
+/// shared").
+///
+/// Mutation: drop the warnings the thread writing compile_commands.json
+/// collects; this test fails.
+#[test]
+fn a_build_warns_of_a_member_s_own_compile_commands() {
+    let Some(name) = compiler() else { return };
+    let p = three().file("game/compile_commands.json", "[]");
+    let run = cuno_in(&p, ".", &["build", "-p", "game", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("is read by editors before the workspace's"),
+        "{}",
+        run.stderr
+    );
+}
+
 /// A member's problem that keeps the root's compile_commands.json from
 /// being written names the member, whichever member a command chose
 /// (`docs/en/specs/manifest.md`, "What is shared").
