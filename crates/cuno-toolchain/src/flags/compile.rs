@@ -218,24 +218,12 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
     }
 
     let define = if msvc_style { "/D" } else { "-D" };
-    let mut defines: Vec<&str> = build.defines.iter().map(String::as_str).collect();
-    if !profile.debug_assertions {
-        defines.push("NDEBUG");
-    }
-    if input.test {
-        defines.push("CUNO_TEST");
-    }
-    // The MSVC standard library's switch; libstdc++ needs only
-    // `-fno-exceptions` (build.md, "Settings and flags").
-    if cxx && !build.exceptions && input.kind.uses_msvc_stl(input.target) {
-        defines.push("_HAS_EXCEPTIONS=0");
-    }
-    for d in defines {
+    for d in defines(input) {
         out.0.push(format!("{define}{d}").into());
     }
 
     let include = if msvc_style { "/I" } else { "-I" };
-    for dir in input.include_dirs.iter().chain(&build.include_dirs) {
+    for dir in include_dirs(input) {
         let mut arg = OsString::from(include);
         arg.push(dir);
         out.0.push(arg);
@@ -257,6 +245,59 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
 
     out.0.extend(build.flags.iter().map(OsString::from));
     out.0
+}
+
+/// The macros a compile of `input` defines, in the order its command line
+/// defines them: the settings' own, then those cuno adds.
+fn defines<'a>(input: &CompileInput<'a>) -> Vec<&'a str> {
+    let (build, profile) = (input.build, input.profile);
+    let mut defines: Vec<&str> = build.defines.iter().map(String::as_str).collect();
+    if !profile.debug_assertions {
+        defines.push("NDEBUG");
+    }
+    if input.test {
+        defines.push("CUNO_TEST");
+    }
+    // The MSVC standard library's switch; libstdc++ needs only
+    // `-fno-exceptions` (build.md, "Settings and flags").
+    if input.lang == Lang::Cxx && !build.exceptions && input.kind.uses_msvc_stl(input.target) {
+        defines.push("_HAS_EXCEPTIONS=0");
+    }
+    defines
+}
+
+/// The include directories of a compile of `input` whose warnings are
+/// shown, in order: cuno's own, then the settings'.
+fn include_dirs<'a>(input: &CompileInput<'a>) -> impl Iterator<Item = &'a PathBuf> {
+    input.include_dirs.iter().chain(&input.build.include_dirs)
+}
+
+/// What an editor that is given no command line reads from a compile:
+/// Visual Studio's IntelliSense takes the include path, the definitions and
+/// the remaining options apart (`docs/en/specs/commands.md`, "`cuno ide
+/// vs`").
+#[derive(Debug, PartialEq, Eq)]
+pub struct EditorView {
+    /// Every include directory, those whose warnings are hidden last.
+    pub include_dirs: Vec<PathBuf>,
+    /// The macros defined, as `NAME` or `NAME=value`.
+    pub defines: Vec<String>,
+    /// The standard switch, then the settings' `flags` as written.
+    pub options: Vec<OsString>,
+}
+
+/// The [`EditorView`] of a compile of `input`, from the same lists
+/// [`compile_flags`] writes its command line from.
+pub fn editor_view(input: &CompileInput<'_>) -> EditorView {
+    EditorView {
+        include_dirs: (include_dirs(input).chain(input.system_include_dirs))
+            .cloned()
+            .collect(),
+        defines: defines(input).into_iter().map(str::to_owned).collect(),
+        options: std::iter::once(OsString::from(std_flag(input.kind, input.standard)))
+            .chain(input.build.flags.iter().map(OsString::from))
+            .collect(),
+    }
 }
 
 /// The full arguments for compiling, or checking, one `source`: the mode,
@@ -1209,6 +1250,72 @@ mod tests {
                 mode: Mode::Compile,
             };
             strings(compile_flags(&input))
+        }
+    }
+
+    /// An editor's view of a compile lists every include directory,
+    /// definition and the standard the command line passes, in its order,
+    /// with the settings' `flags` after the standard, for each compiler.
+    ///
+    /// Mutations:
+    /// - leave the hidden-warning include directories out of the view
+    /// - leave a macro cuno adds out of the view, or out of the command line
+    /// - leave the settings' `flags` out of the view
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn the_editor_view_holds_what_the_command_line_passes() {
+        let mut case = Case::new();
+        case.build.defines = vec!["A=1".to_owned()];
+        case.build.include_dirs = vec![PathBuf::from("user")];
+        case.build.flags = vec!["/Zc:preprocessor".to_owned()];
+        case.build.exceptions = false;
+        case.profile.debug_assertions = false;
+        case.include_dirs = vec![PathBuf::from("src")];
+        case.system_include_dirs = vec![PathBuf::from("vendor")];
+        case.test = true;
+        for kind in [CompilerKind::Msvc, CompilerKind::Clang] {
+            let input = CompileInput {
+                kind,
+                target: case.target,
+                lang: case.lang,
+                standard: case.standard,
+                build: &case.build,
+                profile: &case.profile,
+                include_dirs: &case.include_dirs,
+                system_include_dirs: &case.system_include_dirs,
+                test: case.test,
+                library: case.library,
+                mode: Mode::Compile,
+            };
+            let view = editor_view(&input);
+            let flags = case.flags(kind);
+            let (define, include, system) = match kind.syntax() {
+                Syntax::Cl => ("/D", "/I", "/external:I"),
+                Syntax::Gnu => ("-D", "-I", "-isystem"),
+            };
+            let passed_defines: Vec<&str> = flags
+                .iter()
+                .filter_map(|f| f.strip_prefix(define))
+                .collect();
+            assert_eq!(view.defines, passed_defines, "{kind:?}");
+            assert!(view.defines.iter().any(|d| d == "NDEBUG"), "{kind:?}");
+            let passed_dirs: Vec<&str> = (flags.iter())
+                .filter_map(|f| f.strip_prefix(system).or_else(|| f.strip_prefix(include)))
+                .collect();
+            let dirs: Vec<String> = (view.include_dirs.iter())
+                .map(|d| d.display().to_string())
+                .collect();
+            assert_eq!(dirs, passed_dirs, "{kind:?}");
+            assert_eq!(dirs, ["src", "user", "vendor"], "{kind:?}");
+            assert_eq!(
+                view.options,
+                [
+                    OsString::from(std_flag(kind, case.standard)),
+                    "/Zc:preprocessor".into()
+                ],
+                "{kind:?}"
+            );
         }
     }
 

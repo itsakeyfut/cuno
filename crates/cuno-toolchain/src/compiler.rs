@@ -106,6 +106,15 @@ impl CompilerKind {
         }
     }
 
+    /// Whether it reports a diagnostic as cl does (`file(line,col): error
+    /// C1234: ...`), which VS Code's `$msCompile` problem matcher reads.
+    pub fn reports_like_msvc(self) -> bool {
+        match self {
+            CompilerKind::Msvc | CompilerKind::ClangCl => true,
+            CompilerKind::Clang | CompilerKind::Gcc | CompilerKind::AppleClang => false,
+        }
+    }
+
     /// How it makes and reads a precompiled header.
     pub fn pch_scheme(self) -> PchScheme {
         match self {

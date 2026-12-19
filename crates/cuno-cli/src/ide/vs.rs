@@ -2,7 +2,6 @@
 //! build with cuno and start what cuno built under VS's debugger
 //! (`docs/en/specs/commands.md`, "`cuno ide vs`").
 
-use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +10,7 @@ use cuno_build::sources::Code;
 use cuno_core::{Env, Shell};
 use cuno_manifest::{ConfigError, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
-use cuno_toolchain::flags::compile_flags;
+use cuno_toolchain::flags::editor_view;
 use cuno_toolchain::{HostOs, Target};
 
 use super::IdeError;
@@ -92,11 +91,13 @@ fn windows(path: &Path) -> String {
     path.display().to_string().replace('/', "\\")
 }
 
-/// What IntelliSense reads, taken from the flags an editor is given for
-/// `package` on MSVC, as in compile_commands.json
-/// (`cuno_build::pipeline::editor_compile`): include directories (`/I`,
-/// `/external:I`), including those its rules write into, definitions (`/D`)
-/// and the standard (`/std:`).
+/// What IntelliSense reads for `package` on MSVC: the include
+/// directories, including those its rules write into, the definitions, and
+/// the standard switch with the settings' `flags`, from the settings an
+/// editor is given, as in compile_commands.json
+/// (`cuno_build::pipeline::editor_compile`). IntelliSense describes cl's
+/// compile, whichever compiler builds (`docs/en/specs/commands.md`, "`cuno
+/// ide vs`").
 fn intellisense(
     package: &ResolvedPackage,
     target: Target,
@@ -113,38 +114,16 @@ fn intellisense(
         rules,
         env,
     );
-    let flags: Vec<String> = compile_flags(&settings.input())
-        .iter()
-        .map(|f: &OsString| f.to_string_lossy().into_owned())
-        .collect();
-    read_flags(&flags)
-}
-
-/// Include directories, definitions and the standard, from MSVC compile
-/// flags, each flag's value either attached to it or in the next argument.
-fn read_flags(flags: &[String]) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let (mut includes, mut defines, mut options) = (Vec::new(), Vec::new(), Vec::new());
-    let mut flags = flags.iter().cloned();
-    while let Some(flag) = flags.next() {
-        let value = |prefix: &str, flags: &mut dyn Iterator<Item = String>| {
-            let rest = flag.strip_prefix(prefix)?;
-            Some(if rest.is_empty() {
-                flags.next()?
-            } else {
-                rest.to_owned()
-            })
-        };
-        if let Some(dir) = value("/external:I", &mut flags) {
-            includes.push(dir);
-        } else if let Some(dir) = value("/I", &mut flags) {
-            includes.push(dir);
-        } else if let Some(define) = value("/D", &mut flags) {
-            defines.push(define);
-        } else if flag.starts_with("/std:") {
-            options.push(flag);
-        }
-    }
-    (includes, defines, options)
+    let view = editor_view(&settings.input());
+    let text = |s: &std::ffi::OsStr| s.to_string_lossy().into_owned();
+    (
+        view.include_dirs
+            .iter()
+            .map(|d| text(d.as_os_str()))
+            .collect(),
+        view.defines,
+        view.options.iter().map(|o| text(o)).collect(),
+    )
 }
 
 /// The projects of the solution for `metadata`'s members: one per program,
@@ -720,37 +699,6 @@ mod tests {
             ),
             "tool-app-3"
         );
-    }
-
-    /// The flags IntelliSense reads: `/I` and `/external:I` directories,
-    /// `/D` definitions and `/std:`, each value attached to the flag or in
-    /// the next argument; other flags are ignored.
-    ///
-    /// Mutation: skip `/external:I`, or the separate-argument form; this
-    /// test fails.
-    #[test]
-    fn intellisense_reads_include_define_and_standard_flags() {
-        let flags: Vec<String> = [
-            "/c",
-            "/IC:/a",
-            "/I",
-            "C:/b",
-            "/external:IC:/c",
-            "/external:I",
-            "C:/d",
-            "/DX=1",
-            "/D",
-            "Y",
-            "/std:c17",
-            "/W4",
-        ]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-        let (includes, defines, options) = read_flags(&flags);
-        assert_eq!(includes, ["C:/a", "C:/b", "C:/c", "C:/d"]);
-        assert_eq!(defines, ["X=1", "Y"]);
-        assert_eq!(options, ["/std:c17"]);
     }
 
     /// The Solution Explorer lists the package's code split by extension,
