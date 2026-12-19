@@ -9,7 +9,7 @@
 //! means changing that table, and this test follows.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const SPEC: &str = "docs/en/specs/architecture.md";
@@ -411,28 +411,71 @@ fn only_cuno_core_lists_what_a_child_is_not_given() {
     }
 }
 
-/// cuno-build does not decide anything by naming a compiler kind
-/// (`architecture.md`, "Dependencies between crates"): it asks
-/// cuno-toolchain, where each decision is one match over every
-/// kind. Each file is read up to its `#[cfg(test)]` test module, because
-/// tests build fixtures for each kind. A variant is caught when written as
-/// a path (`CompilerKind::Msvc`) or imported (`use ...::CompilerKind::{..}`).
-/// Asking cuno-toolchain for a property such as `syntax()` is allowed: the
-/// match that answers it is in cuno-toolchain. Text in a string literal is
-/// reported too, which fails loudly rather than letting a comparison pass.
+/// No crate but cuno-toolchain decides anything by naming a compiler kind
+/// (`architecture.md`, "Dependencies between crates"): each asks
+/// cuno-toolchain, where each decision is one match over every kind, so a
+/// new kind does not compile until it answers. Each file is read up to its
+/// `#[cfg(test)]` test module, because tests build fixtures for each kind.
+/// A variant is caught when written as a path (`CompilerKind::Msvc`) or
+/// imported (`use ...::CompilerKind::{..}`); `CompilerKind::ALL`, the list
+/// of every kind, is not a decision. Text in a string literal is reported
+/// too, which fails loudly rather than letting a comparison pass.
+///
+/// Two places name a kind by design, each line of them in `allowed` with
+/// its reason. A line is allowed only when it is the allowed text exactly,
+/// so another comparison in the same file is still caught, and an allowed
+/// line that is no longer there fails, so the list holds no stale
+/// exception.
 ///
 /// Mutations:
 /// - put `p.kind == CompilerKind::Msvc` back into
-///   `crates/cuno-build/src/graph.rs`;
-/// - import `CompilerKind::{Msvc}` at the top of it;
-/// - put a `#[cfg(test)]` statement above that comparison.
+///   `crates/cuno-build/src/graph.rs`
+/// - put `matches!(kind, Some(CompilerKind::Msvc))` back into
+///   `crates/cuno-cli/src/ide/vscode.rs`
+/// - import `CompilerKind::{Msvc}` at the top of a file
+/// - put a `#[cfg(test)]` statement above such a comparison
+/// - give `allowed` an entry for a line that does not exist
+/// - compare another kind on a line that holds an allowed line's text
 ///
 /// Each makes this test fail.
 #[test]
-fn cuno_build_compares_no_compiler_kinds() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/cuno-build/src");
+fn no_crate_but_cuno_toolchain_names_a_compiler_kind() {
+    // Each allowed line: its file, its text with the indentation trimmed,
+    // and why it names a kind.
+    let names = ["Msvc", "Clang", "ClangCl", "Gcc", "AppleClang"];
+    let manifest = "crates/cuno-manifest/src/manifest/mod.rs";
+    let mapping = "the mapping between a compiler's name in Cuno.toml and its kind, \
+                   one exhaustive match each way";
+    let mut allowed: Vec<(&str, String, &str)> = (names.iter())
+        .flat_map(|n| {
+            [
+                (
+                    manifest,
+                    format!("CompilerKind::{n} => CompilerName::{n},"),
+                    mapping,
+                ),
+                (
+                    manifest,
+                    format!("CompilerName::{n} => CompilerKind::{n},"),
+                    mapping,
+                ),
+            ]
+        })
+        .collect();
+    allowed.push((
+        "crates/cuno-cli/src/ide/vs.rs",
+        "CompilerKind::Msvc,".to_owned(),
+        "a Visual Studio solution describes cl's compile to IntelliSense \
+         (commands.md, \"`cuno ide vs`\")",
+    ));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = Vec::new();
-    let mut files = vec![dir];
+    let mut used = vec![false; allowed.len()];
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("crates"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join("src"))
+        .filter(|dir| !dir.starts_with(root.join("crates/cuno-toolchain")))
+        .collect();
     while let Some(path) = files.pop() {
         if path.is_dir() {
             files.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
@@ -441,6 +484,11 @@ fn cuno_build_compares_no_compiler_kinds() {
         if path.extension().is_none_or(|e| e != "rs") {
             continue;
         }
+        let shown = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         let text = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         for (n, line) in lines.iter().enumerate() {
@@ -453,19 +501,31 @@ fn cuno_build_compares_no_compiler_kinds() {
             }
             let code = line.split("//").next().unwrap_or_default();
             // A variant or an import of variants, not a method such as
-            // `CompilerKind::found_by_running`.
+            // `CompilerKind::found_by_running` or the list `ALL`.
             let variant = code.match_indices("CompilerKind::").any(|(i, m)| {
-                code[i + m.len()..]
-                    .starts_with(|c: char| c.is_ascii_uppercase() || c == '{' || c == '*')
+                let rest = &code[i + m.len()..];
+                !rest.starts_with("ALL")
+                    && rest.starts_with(|c: char| c.is_ascii_uppercase() || c == '{' || c == '*')
             });
-            if variant {
-                found.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+            if !variant {
+                continue;
+            }
+            match (allowed.iter()).position(|(file, text, _)| shown == *file && code.trim() == text)
+            {
+                Some(i) => used[i] = true,
+                None => found.push(format!("{shown}:{}: {}", n + 1, line.trim())),
             }
         }
     }
     assert!(
         found.is_empty(),
-        "cuno-build compares compiler kinds; ask cuno-toolchain instead:\n{}",
+        "a crate other than cuno-toolchain names compiler kinds; ask cuno-toolchain instead:\n{}",
         found.join("\n")
     );
+    for ((file, text, why), used) in allowed.iter().zip(used) {
+        assert!(
+            used,
+            "{file} no longer names a kind on a line with {text:?} ({why}); remove the entry"
+        );
+    }
 }

@@ -34,7 +34,7 @@ fn from_folder(path: &Path, root: &Path) -> String {
 
 /// Whether `kind` reports errors as MSVC does, which `$msCompile` reads.
 fn msvc_errors(kind: Option<CompilerKind>) -> bool {
-    matches!(kind, Some(CompilerKind::Msvc | CompilerKind::ClangCl))
+    kind.is_some_and(CompilerKind::reports_like_msvc)
 }
 
 /// A program a run task and a launch setting are for: its package, when
