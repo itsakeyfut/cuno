@@ -630,7 +630,8 @@ fn ide_vscode_refuses_what_it_cannot_write() {
 /// are planned, never run, and their program is not looked for: here it is
 /// on no `PATH`, as a program only the compiler's environment provides is
 /// on none an editor command sees (`docs/en/specs/commands.md`, "`cuno ide
-/// vs`").
+/// vs`"). No warning is printed: looking for the program would warn that
+/// it is not found.
 ///
 /// Mutations:
 /// - leave the rules' directories out of the editor's compile input
@@ -701,9 +702,9 @@ fn ide_vs_lists_the_package_s_code_files() {
 }
 
 /// A member whose rules cannot be planned (here, an input pattern that
-/// matches no file) does not cost the solution: it is written, from a member that is
-/// fine, with a warning naming the member and why IntelliSense lacks what
-/// its rules make (`docs/en/specs/commands.md`, "`cuno ide vs`").
+/// matches no file) does not cost the solution: it is written, from a
+/// member that is fine, with a warning naming the member and why
+/// IntelliSense lacks what its rules make (`docs/en/specs/commands.md`, "`cuno ide vs`").
 ///
 /// Mutation: refuse the command when a member's rules cannot be planned,
 /// or leave out the warning; this test fails.
@@ -728,8 +729,9 @@ fn ide_vs_goes_on_without_what_a_member_s_rules_cannot_make() {
     let run = cuno_in(&p, "w/ok", &["ide", "vs"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
-        run.stderr
-            .contains("warning: `bad` is given IntelliSense without what its rules make:"),
+        run.stderr.contains(
+            "warning: `bad` is given IntelliSense without what its rules make: `data/*.none`"
+        ),
         "{}",
         run.stderr
     );
