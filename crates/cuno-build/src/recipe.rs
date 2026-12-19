@@ -1044,7 +1044,7 @@ mod tests {
             sanitizer_runtime: None,
             selected: clang(Version::find_in("22.1.8").unwrap()),
             env: &env,
-            rule_env: env.clone(),
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
             identity: vec![OsString::from("22.1.8")],
         };
@@ -1102,7 +1102,7 @@ mod tests {
                 sanitizer_runtime: None,
                 selected: clang(Version::find_in("22.1.8").unwrap()),
                 env: &env,
-                rule_env: env.clone(),
+                rule_env: crate::toolchain::RuleEnv::new(&env, None),
                 include: Vec::new(),
                 identity: vec![OsString::from("22.1.8")],
             };
@@ -1158,7 +1158,7 @@ mod tests {
             sanitizer_runtime: None,
             selected,
             env: Box::leak(Box::new(env.clone())),
-            rule_env: env.clone(),
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
             identity: vec![OsString::from(identity)],
         };

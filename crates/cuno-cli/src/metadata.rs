@@ -226,7 +226,7 @@ fn package(
             &settings.target_dir,
             host,
             target,
-            env,
+            &cuno_build::toolchain::RuleEnv::new(env, None),
             &members,
         )
         .unwrap_or_default();

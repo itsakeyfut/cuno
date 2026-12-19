@@ -88,11 +88,17 @@ impl Env {
         names: &[impl AsRef<str>],
         host: crate::HostOs,
     ) -> Option<std::path::PathBuf> {
-        self.search_dirs().into_iter().find_map(|dir| {
-            names
-                .iter()
-                .map(|name| dir.join(name.as_ref()))
-                .find(|candidate| host.can_run(candidate))
+        let candidates: Vec<std::path::PathBuf> = (self.search_dirs().into_iter())
+            .flat_map(|dir| names.iter().map(move |name| dir.join(name.as_ref())))
+            .collect();
+        // A batch at a time, each looked at in parallel, so a hit in an early
+        // directory does not wait for lookups in every later one. Sixteen is
+        // two of `HostOs::runnable`'s threads.
+        candidates.chunks(16).find_map(|batch| {
+            let runnable = host.runnable(batch);
+            (batch.iter().zip(runnable))
+                .find(|(_, can)| *can)
+                .map(|(path, _)| path.clone())
         })
     }
 
@@ -389,6 +395,51 @@ mod tests {
             NameCase::Sensitive
         };
         assert_eq!(NameCase::host(), expected);
+    }
+
+    /// A program in a directory past the first few is found, and the
+    /// first of two is the one found, though the directories are looked in
+    /// a batch at a time (#934).
+    ///
+    /// Mutations:
+    /// - look in the first batch only
+    /// - take the match of a later batch over an earlier one
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_program_past_the_first_batch_is_found_and_the_first_wins() {
+        use crate::HostOs;
+        let root = tempfile::tempdir().unwrap();
+        let dirs: Vec<std::path::PathBuf> = (0..40)
+            .map(|n| {
+                let dir = root.path().join(format!("d{n}"));
+                std::fs::create_dir(&dir).unwrap();
+                dir
+            })
+            .collect();
+        let env = Env::from_pairs(
+            [("PATH".into(), std::env::join_paths(&dirs).unwrap())],
+            NameCase::Sensitive,
+        );
+        // Each directory is one candidate, so 20 and 35 are in the second
+        // and third batches of sixteen.
+        for n in [35, 20] {
+            std::fs::write(dirs[n].join("tool"), "").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(
+                    dirs[n].join("tool"),
+                    std::fs::Permissions::from_mode(0o755),
+                )
+                .unwrap();
+            }
+            assert_eq!(
+                env.find_program(&["tool"], HostOs::current()),
+                Some(dirs[n].join("tool")),
+                "{n}"
+            );
+        }
     }
 
     /// The program found is in the first absolute `PATH` directory that

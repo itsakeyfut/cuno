@@ -102,6 +102,40 @@ impl HostOs {
     }
 }
 
+impl HostOs {
+    /// Which of `paths` this host can run ([`HostOs::can_run`]), in their
+    /// order. A long list is looked at on several threads: under WSL each
+    /// directory of `PATH` on a Windows drive takes about 2 ms to look in,
+    /// and a lookup goes through about a hundred of them (#934).
+    pub fn runnable(self, paths: &[std::path::PathBuf]) -> Vec<bool> {
+        // No thread gets fewer than `PER_THREAD` paths, as starting one costs
+        // more than looking at a few, and no more than `THREADS` start. The
+        // values are judged for WSL's slow directories, not tuned further.
+        const PER_THREAD: usize = 8;
+        const THREADS: usize = 16;
+        if paths.len() <= PER_THREAD {
+            return paths.iter().map(|path| self.can_run(path)).collect();
+        }
+        let chunk = paths.len().div_ceil(THREADS).max(PER_THREAD);
+        std::thread::scope(|scope| {
+            let parts: Vec<_> = (paths.chunks(chunk))
+                .map(|part| {
+                    scope.spawn(move || {
+                        part.iter()
+                            .map(|path| self.can_run(path))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            // Joined in the order started, so the answers are in the
+            // paths' order whichever thread finished first.
+            (parts.into_iter())
+                .flat_map(|part| part.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
+        })
+    }
+}
+
 /// Whether any of the file's execute permission bits is set. Which user
 /// they belong to is not checked, so a file only another user may run
 /// counts (`docs/en/specs/toolchain.md`, "Detection"). On a file system
@@ -120,6 +154,36 @@ fn has_execute_permission(_: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long list of candidates, looked at on several threads, is answered
+    /// in the list's order, as one thread would answer it: the first copy
+    /// found on `PATH` stays the first (#934).
+    ///
+    /// Mutations:
+    /// - gather the threads' answers in another order than the list's
+    /// - drop or repeat a part of the list
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn many_candidates_are_answered_in_their_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = HostOs::current();
+        let paths: Vec<std::path::PathBuf> =
+            (0..50).map(|n| dir.path().join(format!("p{n}"))).collect();
+        // 7 and 8 sit either side of the first thread's last path.
+        for n in [0, 7, 8, 23, 49] {
+            std::fs::write(&paths[n], "").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&paths[n], std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+            }
+        }
+        let one_by_one: Vec<bool> = paths.iter().map(|path| host.can_run(path)).collect();
+        assert_eq!(host.runnable(&paths), one_by_one);
+        assert_eq!(one_by_one.iter().filter(|&&can| can).count(), 5);
+    }
 
     /// Mutation: drop or misplace the `.exe` suffix; this test fails.
     #[test]

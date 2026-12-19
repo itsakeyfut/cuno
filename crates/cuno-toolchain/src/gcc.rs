@@ -126,12 +126,16 @@ fn find_in(
     if host == HostOs::Windows {
         dirs.extend(msys2.iter().map(|d| (d.clone(), Origin::Msys2)));
     }
+    let looked: Vec<(PathBuf, Origin)> = (dirs.into_iter())
+        .map(|(dir, origin)| (dir.join(&file), origin))
+        .collect();
+    // As every program on `PATH` is found: off Windows, a file that cannot
+    // run is passed over (`toolchain.md`, "Detection").
+    let paths: Vec<PathBuf> = looked.iter().map(|(path, _)| path.clone()).collect();
     candidates.extend(
-        dirs.into_iter()
-            .map(|(dir, origin)| (dir.join(&file), origin))
-            // As every program on `PATH` is found: off Windows, a file that
-            // cannot run is passed over (`toolchain.md`, "Detection").
-            .filter(|(path, _)| host.can_run(path)),
+        (looked.into_iter().zip(host.runnable(&paths)))
+            .filter(|(_, can)| *can)
+            .map(|(candidate, _)| candidate),
     );
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut found = Vec::new();
@@ -833,8 +837,8 @@ mod tests {
     /// after it on `PATH` is found, as a shell would run it
     /// (`docs/en/specs/toolchain.md`, "Detection").
     ///
-    /// Mutation: filter the candidates with `is_file` rather than
-    /// `HostOs::can_run`; this test fails.
+    /// Mutation: keep every candidate that is a file instead of filtering
+    /// with `HostOs::runnable`; this test fails.
     #[cfg(unix)]
     #[test]
     fn a_gcc_that_cannot_run_is_passed_over() {

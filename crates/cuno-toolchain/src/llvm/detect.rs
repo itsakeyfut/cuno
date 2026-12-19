@@ -216,12 +216,16 @@ pub fn find_llvm_tools(
             candidates.push((path.to_owned(), Origin::Configured));
         }
         let file = host.executable(tool.file_name());
+        let looked: Vec<(PathBuf, Origin)> = (dirs.iter())
+            .map(|(dir, origin)| (dir.join(&file), origin.clone()))
+            .collect();
+        // As every program on `PATH` is found: off Windows, a file that
+        // cannot run is passed over (`toolchain.md`, "Detection").
+        let paths: Vec<PathBuf> = looked.iter().map(|(path, _)| path.clone()).collect();
         candidates.extend(
-            dirs.iter()
-                .map(|(dir, origin)| (dir.join(&file), origin.clone()))
-                // As every program on `PATH` is found: off Windows, a file
-                // that cannot run is passed over (`toolchain.md`, "Detection").
-                .filter(|(path, _)| host.can_run(path)),
+            (looked.into_iter().zip(host.runnable(&paths)))
+                .filter(|(_, can)| *can)
+                .map(|(candidate, _)| candidate),
         );
         for (path, origin) in candidates {
             let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
@@ -516,8 +520,8 @@ mod tests {
     /// after it on `PATH` is found (`docs/en/specs/toolchain.md`,
     /// "Detection").
     ///
-    /// Mutation: filter the candidates with `is_file` rather than
-    /// `HostOs::can_run`; this test fails.
+    /// Mutation: keep every candidate that is a file instead of filtering
+    /// with `HostOs::runnable`; this test fails.
     #[cfg(unix)]
     #[test]
     fn a_clang_that_cannot_run_is_passed_over() {
