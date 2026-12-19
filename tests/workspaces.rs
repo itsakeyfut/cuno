@@ -293,14 +293,62 @@ fn a_workspace_with_no_members_says_so() {
     }
 }
 
+/// A member that is not built still has to select a compiler, as the
+/// workspace builds with one (`docs/en/specs/manifest.md`, "What is
+/// shared"): its own `[toolchain.version]` stops a build of another
+/// member, and of two that select none, the first is the one reported.
+///
+/// Mutations:
+/// - go on when a member not built selects no compiler
+/// - check a member against the root's `[toolchain.version]`
+/// - keep selecting after the first member that selects none
+///
+/// Each makes this test fail.
+#[test]
+fn a_member_not_built_that_selects_no_compiler_stops_the_build() {
+    let Some(name) = compiler() else { return };
+    let p = workspace()
+        .file(
+            "Cuno.toml",
+            &format!(
+                "[workspace]\nmembers = [\"engine\", \"game\", \"tool\"]\n\n\
+                 [workspace.toolchain]\ncompiler = \"{name}\"\n"
+            ),
+        )
+        // No version of any compiler meets this.
+        .file(
+            "game/Cuno.toml",
+            "[package]\nname = \"game\"\nversion = \"0.1.0\"\n\n\
+             [dependencies]\nengine = { path = \"../engine\" }\n\n\
+             [toolchain.version]\nmsvc = \">=999\"\nclang = \">=999\"\n\
+             clang-cl = \">=999\"\ngcc = \">=999\"\napple-clang = \">=999\"\n",
+        )
+        .file(
+            "tool/Cuno.toml",
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n\n\
+             [toolchain]\ncompiler = \"no-such-compiler\"\n",
+        )
+        .file("tool/src/main.cpp", "int main() {}\n");
+    let run = cuno_in(&p, ".", &["build", "-p", "engine"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(run.stderr.contains(">=999"), "{}", run.stderr);
+    assert!(!run.stderr.contains("no-such-compiler"), "{}", run.stderr);
+}
+
 /// Each member's own `[toolchain] compiler` chooses its compiler wherever
 /// it is built from, and a workspace whose members choose different ones
 /// is refused, even for a member built alone: the root's
 /// compile_commands.json describes every member with one compiler
 /// (`docs/en/specs/manifest.md`, "What is shared").
 ///
-/// Mutation: ready every member with the root's settings, skip the
-/// comparison, or compare only the members built; this test fails.
+/// Mutations:
+/// - ready every member with the root's settings
+/// - skip the comparison
+/// - compare only the members built
+/// - let `place_members` list only the project
+/// - let `select_members` stop after the first member
+///
+/// Each makes this test fail.
 #[test]
 fn a_member_s_own_compiler_is_used_from_the_root() {
     let here: Vec<&str> = COMPILERS

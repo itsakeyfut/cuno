@@ -253,16 +253,15 @@ pub fn default(
         &runner,
         &Needed::compilers([kind]),
     );
-    let found = detected.found(settings.msvc_path());
-    if let Err(error) = select::select(&asked, found, &settings.constraints, host) {
-        let error = cuno_toolchain::prepare::offering_clang(
-            error,
-            &asked,
-            &settings.constraints,
-            host,
-            &detected,
-            &|needed| ready::detect(Some(settings), env, host, &runner, needed),
-        );
+    if let Err(error) = ready::select_one(
+        &asked,
+        &settings.constraints,
+        Some(settings),
+        &detected,
+        env,
+        host,
+        &runner,
+    ) {
         shell.report_warning(&error);
     }
     Ok(0)
