@@ -668,6 +668,12 @@ error: --target is not supported yet
 
 プロジェクトの外（`Cuno.toml` が見つからない場所）でも実行できる。その場合はプロジェクトの層がない優先順位で選ぶ（[ツールチェーンの仕様](toolchain.md#選択)）。
 
+ワークスペースの中（ルートでもメンバーでも）では、ビルド系コマンドと同じく、メンバーごとにそのメンバーが選ぶコンパイラを選ぶ（[設定ファイルの仕様](manifest.md#共有するもの)）。診断するのは、メンバーの中ではそのメンバーが、ルートでは最初のメンバーが選ぶコンパイラ。`Selected` の理由は、そのメンバーの層を示す。
+
+- 違うコンパイラを選ぶメンバーがあれば、ビルドのエラーと同じ文を問題として出し、診断は続ける。
+- コンパイラを選べないメンバーがあれば、ビルドと同じ理由を問題として出す。
+- 理由: ワークスペースのビルドは全メンバーを 1 つのコンパイラでビルドする。ルートの設定だけで選ぶと、ビルドが使わないコンパイラを診断して「問題なし」と答えてしまう。
+
 設定ファイル（`Cuno.toml`、`.cuno/config.toml`、ユーザー単位の config）に誤りがあっても、知らないコンパイラの名前が選ばれていても、`doctor` は止まらずに問題として報告し（終了コード `1`）、ほかの項目の診断を続ける。
 
 - 理由: `doctor` は環境や設定がおかしいときに実行するものなので、設定の誤りで止まると役に立たない。
@@ -680,6 +686,7 @@ error: --target is not supported yet
 | 問題あり | clang-format / clang-tidy が見つからない | `1` |
 | 問題あり | 選ばれた Clang / clang-tidy が、使用する MSVC 標準ライブラリに受け付けられない、またはその判定ができない（C++ のプロジェクトとプロジェクトの外。[ツールチェーンの仕様](toolchain.md#コンパイラの最低バージョン)） | `1` |
 | 問題あり | 設定ファイルの誤り、知らないコンパイラの選択 | `1` |
+| 問題あり | ワークスペースのメンバーが違うコンパイラを選ぶ、またはコンパイラを選べないメンバーがある | `1` |
 | 問題あり | `[toolchain.paths]` に書いたツールが使えない（選ばれていないコンパイラでも。[ツールチェーンの仕様](toolchain.md#llvmclang--clang-cl--clang-format--clang-tidy)） | `1` |
 | 情報 | 使用しないコンパイラが見つからない（例: MSVC を使う環境で Clang がない） | 影響しない |
 
@@ -738,6 +745,8 @@ cuno が検出したコンパイラと、clang-format / clang-tidy を一覧に�
 種類ごとに 1 行（`msvc`、`clang`、`clang-cl`、`gcc`、`apple-clang`、`clang-format`、`clang-tidy` の順）。その種類を選んだときに使われるもの（`[toolchain.paths]` に書いたものがあればそれ、なければ使える中で最新のもの）のバージョンと場所を出す。
 
 - 選ばれるコンパイラの行は、選択と同じ判定（cuno の最低バージョンと `[toolchain.version]`）で選んだものを出し、末尾に `(selected: <理由>)` を付ける。理由は `cuno doctor` の `Selected` の行と同じ（`CUNO_COMPILER`、設定ファイルのどれか、または `automatic selection`。このコマンドに `--compiler` はない）。
+- ワークスペースの中では、`cuno doctor` と同じく、メンバーごとにそのメンバーが選ぶコンパイラを選ぶ。全メンバーが同じコンパイラを選べば、その行に付ける。違うコンパイラを選ぶメンバーがあれば、どの行にも付けず、ビルドのエラーと同じ文を警告する（一覧は出し、終了コードは `0`）。
+  - 理由: その場所のビルドは失敗するので、選ばれるコンパイラはない。`cuno metadata` が `compiler` を `null` にして同じ文を警告するのと揃える。
 - ほかの行の判定は `cuno doctor` の `Info` の行と同じで、`[toolchain.version]` は当てない。
   - 理由: 実際に使うコンパイラにだけ当てるため。
 - 見つからなければ `not found`、見つかったが使えなければ `not usable: <理由>`。`[toolchain.paths]` に書いたものが使えない場合も `not usable: <理由>` とする（問題として報告するのは `cuno doctor`）。
@@ -781,7 +790,7 @@ clang-tidy    22.1.8       C:\Program Files\LLVM\bin\clang-tidy.exe
 
 次の場合は、書いたうえで警告する（終了コード `0`）。
 
-- 実行した場所では、より優先される層（`--compiler`、`CUNO_COMPILER`、プロジェクトの `.cuno/config.toml`・`Cuno.toml`）が別のコンパイラを選んでいる。
+- 実行した場所では、より優先される層（`--compiler`、`CUNO_COMPILER`、プロジェクトの `.cuno/config.toml`・`Cuno.toml`）が別のコンパイラを選んでいる。ワークスペースの中では、メンバーごとに確かめ、最初に当てはまるメンバーについて警告する。
 
   ```text
   warning: gcc is the default, but here [toolchain] compiler in Cuno.toml selects clang
