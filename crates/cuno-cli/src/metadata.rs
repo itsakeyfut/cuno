@@ -194,7 +194,9 @@ fn dependencies_of(
 /// the library of a dependency, even one that is a member of the workspace
 /// (`commands.md`, "`cuno metadata`"). A `member` whose sources the
 /// build would refuse (`cuno_build::sources::accepted`), counting what its
-/// rules make, has no targets, and the reason goes to `warnings`.
+/// rules make, has no targets, and the reason goes to `warnings`. With
+/// `member` false, `resolved` is a dependency: only its library is
+/// described, and its rules are neither planned nor counted.
 fn package(
     settings: &Settings,
     resolved: &ResolvedPackage,

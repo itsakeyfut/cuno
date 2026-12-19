@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use cuno_core::{Env, NameCase, paths};
+use cuno_core::{NameCase, paths};
 use cuno_manifest::{
     ConfigError, Glob, Placeholder, Profile, ResolvedPackage, Rule, Template, joined,
 };
@@ -28,17 +28,17 @@ const DEPFILE_SUFFIX: &str = ".cuno-deps";
 pub(crate) enum Programs<'e> {
     /// Looked for in the rules' environment, for steps that run.
     Found(&'e crate::toolchain::RuleEnv<'e>),
-    /// Kept as written and not checked, for steps an editor describes and
-    /// nothing runs. What a rule makes does not depend on where its
-    /// program is, and the editor commands do not prepare the environment
-    /// the build looks in (`docs/en/specs/commands.md`, "`cuno
-    /// metadata`").
+    /// Kept as written and not checked, for steps the editor commands
+    /// describe and nothing runs. What a rule makes does not depend on
+    /// where its program is, and those commands do not prepare the
+    /// environment the build looks in (`docs/en/specs/commands.md`, "`cuno
+    /// metadata`" and "`cuno ide vs`").
     Written,
 }
 
-/// The steps of `package`'s `rules`, run in `root`, their programs found as
-/// `programs` says, writing
-/// into `gen_dir`. A file in `target_dir` is never an input. The errors the
+/// The steps of `package`'s `rules`, run in `root`, writing into `gen_dir`;
+/// `programs` says how each rule's program is found. A file in
+/// `target_dir` is never an input. The errors the
 /// spec lists for planning are reported before anything runs (`build.md`,
 /// "Custom rules", "Errors").
 pub fn plan(
@@ -58,13 +58,8 @@ pub fn plan(
     let mut made: HashMap<OsString, (String, &Rule)> = HashMap::new();
     let mut every_output: Vec<(PathBuf, String, &Rule)> = Vec::new();
     for &rule in rules {
-        let programs = (rule.commands.iter())
-            .map(|command| match programs {
-                // Built here, for a rule, so a build with none never builds
-                // it.
-                Programs::Found(env) => program(rule, command, root, env.get(), host),
-                Programs::Written => Ok(written_program(command, root)),
-            })
+        let resolved = (rule.commands.iter())
+            .map(|command| program(rule, command, root, programs, host))
             .collect::<Result<Vec<_>, _>>()?;
         for input in inputs(rule, root, target_dir, case)? {
             let input_path = root.join(&input);
@@ -143,7 +138,7 @@ pub fn plan(
             let args = args_of(&rule.commands[0]);
             // The rest, run in order after the first (build.md, "Custom
             // rules", "Several commands").
-            let then = (programs.iter().zip(&rule.commands))
+            let then = (resolved.iter().zip(&rule.commands))
                 .skip(1)
                 .map(|(program, command)| (program.clone(), args_of(command)))
                 .collect();
@@ -160,7 +155,7 @@ pub fn plan(
                     beside: rule.beside_executables,
                     dir: root.to_path_buf(),
                 },
-                program: programs[0].clone(),
+                program: resolved[0].clone(),
                 args,
                 output,
                 after: Vec::new(),
@@ -276,34 +271,26 @@ pub fn remove_orphans(gen_dir: &Path, steps: &[Step], case: NameCase) -> Result<
     Ok(())
 }
 
-/// The program of `command` as written: a path from `root` where it has a
-/// `/` or `\`, the bare name otherwise.
-fn written_program(command: &[Template], root: &Path) -> PathBuf {
-    let written = command[0].expand(|_| String::new());
-    if written.contains(['/', '\\']) {
-        paths::lexical(&root.join(&written))
-    } else {
-        PathBuf::from(written)
-    }
-}
-
-/// The program of `command`, one of `rule`'s: a name with no `/` or `\`
-/// looked for in the absolute directories of `PATH` ([`Env::search_dirs`]),
-/// never in the project, which Windows would search first; anything else a
-/// path from `root`.
+/// The program of `command`, one of `rule`'s: a name with a `/` or `\` is
+/// a path from `root`, lexically normalised; any other name is looked for
+/// in the absolute directories of `PATH` ([`cuno_core::Env::search_dirs`]), never in
+/// the project, which Windows would search first. With
+/// [`Programs::Written`] nothing is checked and a bare name stays as it is.
 fn program(
     rule: &Rule,
     command: &[Template],
     root: &Path,
-    env: &Env,
+    programs: Programs<'_>,
     host: HostOs,
 ) -> Result<PathBuf, BuildError> {
+    // The manifest refuses a placeholder in a program's name, so none is
+    // expanded.
     let written = command[0].expand(|_| String::new());
     if written.contains(['/', '\\']) {
         let path = paths::lexical(&root.join(&written));
         // Not checked for an execute permission: a path the user wrote is
         // used, and fails loudly if it cannot run, rather than skipped.
-        if path.is_file() {
+        if matches!(programs, Programs::Written) || path.is_file() {
             return Ok(path);
         }
         return Err(rule_error(
@@ -315,13 +302,18 @@ fn program(
             "write its path from the project root",
         ));
     }
+    let Programs::Found(env) = programs else {
+        return Ok(PathBuf::from(written));
+    };
     // Searched for as every program on PATH is: on Windows with `.exe`
     // added first unless it has it already, so `python3.12` finds
     // `python3.12.exe`; off Windows a file that cannot run is skipped
     // (`toolchain.md`, "Detection"). `PATHEXT` is not
     // read: a `.bat` or `.cmd` cannot be started without a shell, which a
     // rule does not use.
-    let found = env.find_program(&host.program_names(&written), host);
+    // The rules' environment is built here, by its first rule, so a build
+    // with no rule never builds it.
+    let found = env.get().find_program(&host.program_names(&written), host);
     match found {
         Some(path) => Ok(path),
         None => Err(rule_error(
@@ -756,7 +748,7 @@ mod tests {
         let target_dir = cuno_manifest::OutputDir::for_tests(dir.path().join("target"));
         let host = HostOs::current();
         let target = Target::native(host).unwrap();
-        let env = Env::from_pairs([], NameCase::host());
+        let env = cuno_core::Env::from_pairs([], NameCase::host());
         let rules = |members: &[PathBuf]| {
             dependency_rules(
                 &game,

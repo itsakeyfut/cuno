@@ -175,7 +175,9 @@ fn refuse_sanitizers(
 /// those of the dependencies allowed to run theirs: planned, not run.
 pub struct EditorRules<'p>(DevRules<'p>);
 
-/// `package`'s [`EditorRules`]. A rule that cannot be planned, or a
+/// `package`'s [`EditorRules`]. The rules' programs are not looked for
+/// (`docs/en/specs/commands.md`, "`cuno ide vs`"); any other reason a rule
+/// cannot be planned, such as an input that matches no file or a
 /// dependency's rules that are not allowed, is an error, as for a build.
 /// `members` are the workspace's members, by root.
 pub fn editor_rules<'p>(
@@ -226,9 +228,10 @@ pub fn editor_compile(
 
 /// The C or C++ sources that the dev build's rules make for `package`,
 /// part of its body (`docs/en/specs/build.md`, "Custom rules"), as
-/// compile_commands.json counts it; planned, not run. A rule that cannot be
-/// planned, or a dependency's rules that are not allowed, is an error, as
-/// for a build. `members` are the workspace's members, by root.
+/// compile_commands.json counts it; planned, not run. The rules' programs
+/// are not looked for (`docs/en/specs/commands.md`, "`cuno metadata`");
+/// any other reason a rule cannot be planned is an error, as for a build.
+/// `members` are the workspace's members, by root.
 pub fn dev_generated_sources(
     package: &ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
