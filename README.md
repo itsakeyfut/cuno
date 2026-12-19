@@ -12,7 +12,7 @@
 
 No CMake to write. No `.clang-format` or `.clang-tidy` to babysit. And the same settings mean the same thing everywhere: MSVC, Clang or GCC.
 
-![cuno new, build, test and run in a terminal](assets/demo.gif)
+![cuno new and cuno run in a terminal](assets/demo-new-and-run.gif)
 
 ## Install
 
@@ -97,7 +97,7 @@ If you've felt the pain of C/C++ tooling, you're exactly who we're looking for.
 The specifications in [`docs/en/specs/`](docs/en/specs/README.md) and the [website](https://itsakeyfut.github.io/cuno/) describe how cuno behaves.
 Want a feel for it first? [`examples/`](examples/) has one small project per feature.
 
-The terminal recording above is made on Linux with [VHS](https://github.com/charmbracelet/vhs): `vhs assets/demo.tape`.
+The terminal recording above is made with [VHS](https://github.com/charmbracelet/vhs) from WSL, running cuno on Windows: `vhs assets/demo-new-and-run.tape`.
 
 ## License
 

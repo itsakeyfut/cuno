@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The recording of cuno new, build, test and run (assets/demo.tape), on the
+// The recording of cuno new and cuno run (assets/demo-new-and-run.tape), on the
 // right of the hero's text. Muted, so that browsers let it play on its own;
 // a reader who asks the system for less motion gets it paused, with
 // controls to play it.
@@ -9,8 +9,8 @@ import { useData, withBase } from 'vitepress'
 const { lang } = useData()
 const label = () =>
   lang.value === 'ja'
-    ? 'cuno new、cuno build、cuno test、cuno run を実行する端末'
-    : 'A terminal running cuno new, cuno build, cuno test and cuno run'
+    ? 'cuno new と cuno run を実行する端末'
+    : 'A terminal running cuno new and cuno run'
 
 // The page is rendered ahead of time with autoplay on, so the video may
 // already be playing when the reader's preference is known: stop it then.
@@ -26,7 +26,7 @@ onMounted(() => {
   <video
     ref="video"
     class="hero-demo"
-    :src="withBase('/demo.webm')"
+    :src="withBase('/demo-new-and-run.webm')"
     :autoplay="!reduceMotion"
     :controls="reduceMotion"
     loop
