@@ -83,7 +83,7 @@ A step that fails is not recorded. The next build always runs it.
 
 Nor is a step recorded when one of its inputs was modified while it ran (whether the compiler read it before or after the change cannot be told). The next build runs it.
 
-**The time a step started** is measured on the file system's clock. Just before a step starts, cuno writes a small file beside the step's output and takes that file's modification time as the time the step started. An input modified at or after this time is treated as modified while the step ran.
+**The time a step started** is measured on the file system's clock. Just before a step starts, cuno creates a new empty file (`<output>.cuno-start`) beside the step's output and takes that file's modification time as the time the step started. An input modified at or after this time is treated as modified while the step ran. When this file cannot be created, the start is measured on the clock of cuno's process, and an input modified at or after 2 seconds before it is treated as modified while the step ran, whatever the sub-second part of its modification time.
 
 - Reason: an input's modification time is stamped by the file system's clock, which ticks differently from the clock cuno's process reads. A file saved just after the start can carry a time earlier than the start as the process's clock measures it (by a few milliseconds to a dozen or so on Windows). Comparing two times stamped by the same file system's clock does not confuse the two ticks. With the process's clock and a 2-second margin, any input saved less than 2 seconds before the start kept the step from being recorded, so a step compiled by the build right after an edit was compiled again by the next build (#871).
 
@@ -771,7 +771,7 @@ As with the other `target-dir` checks, the value of a layer that loses on preced
 
 - Reason: fixing it silently would put the output in a directory other than the one the user pointed at, and `cuno clean` would delete that directory.
 
-When the host is Windows, the build commands (`build` / `run` / `check` / `test`) check the absolute path length of every planned step's output (up-to-date steps that will not run included) and of the records kept beside it (`<output>.cuno-state`, `<output>.cuno-output`). If any of these paths is longer than 259 characters, it is an error (exit code 3) before anything is compiled.
+When the host is Windows, the build commands (`build` / `run` / `check` / `test`) check the absolute path length of every planned step's output (up-to-date steps that will not run included) and of the files kept beside it (the records `<output>.cuno-state` and `<output>.cuno-output`, and `<output>.cuno-start`, which measures when the step started). If any of these paths is longer than 259 characters, it is an error (exit code 3) before anything is compiled.
 
 The length a directory can be created at (247 characters) is not checked separately. A record's name is its output's with 12 characters (`.cuno-output`) added, so when the record's path is within 259 characters its directory is always within 247.
 
