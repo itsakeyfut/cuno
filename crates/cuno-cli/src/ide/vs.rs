@@ -177,7 +177,15 @@ pub(crate) fn projects(
             .iter()
             .find(|m| m.manifest.package.name == package.name)
             .expect("a member described is a member");
-        let rules = match editor_rules(resolved, &settings.target_dir, host, target, env, &roots) {
+        let rule_env = cuno_build::toolchain::RuleEnv::new(env, None);
+        let rules = match editor_rules(
+            resolved,
+            &settings.target_dir,
+            host,
+            target,
+            &rule_env,
+            &roots,
+        ) {
             Ok(rules) => Some(rules),
             Err(error) => {
                 warnings.push(format!(

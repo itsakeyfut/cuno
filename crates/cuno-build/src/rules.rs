@@ -23,7 +23,7 @@ use crate::sources::{Source, language};
 /// command names with `{depfile}`.
 const DEPFILE_SUFFIX: &str = ".cuno-deps";
 
-/// The steps of `package`'s `rules`, run in `root` with the build's `env`, writing
+/// The steps of `package`'s `rules`, run in `root` with the rules' `env`, writing
 /// into `gen_dir`. A file in `target_dir` is never an input. The errors the
 /// spec lists for planning are reported before anything runs (`build.md`,
 /// "Custom rules", "Errors").
@@ -33,7 +33,7 @@ pub fn plan(
     root: &Path,
     gen_dir: &Path,
     target_dir: &Path,
-    env: &Env,
+    env: &crate::toolchain::RuleEnv<'_>,
     host: HostOs,
 ) -> Result<Vec<Step>, BuildError> {
     let case = host.name_case();
@@ -45,7 +45,8 @@ pub fn plan(
     let mut every_output: Vec<(PathBuf, String, &Rule)> = Vec::new();
     for &rule in rules {
         let programs = (rule.commands.iter())
-            .map(|command| program(rule, command, root, env, host))
+            // Built here, for a rule, so a build with none never builds it.
+            .map(|command| program(rule, command, root, env.get(), host))
             .collect::<Result<Vec<_>, _>>()?;
         for input in inputs(rule, root, target_dir, case)? {
             let input_path = root.join(&input);
@@ -404,7 +405,7 @@ pub(crate) fn dev_rules<'p>(
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     target: Target,
-    env: &Env,
+    env: &crate::toolchain::RuleEnv<'_>,
     members: &[PathBuf],
 ) -> Result<DevRules<'p>, BuildError> {
     let (root, manifest) = (package.root(), &package.manifest);
@@ -464,7 +465,7 @@ pub(crate) fn dependency_rules<'p>(
     profile: Profile,
     host: HostOs,
     target: Target,
-    env: &Env,
+    env: &crate::toolchain::RuleEnv<'_>,
     members: &[PathBuf],
 ) -> Result<Vec<DependencyRules<'p>>, BuildError> {
     let layout = Layout::new(target_dir, profile, package.root(), host, target);
@@ -734,7 +735,7 @@ mod tests {
                 Profile::DEV,
                 host,
                 target,
-                &env,
+                &crate::toolchain::RuleEnv::new(&env, None),
                 members,
             )
             .map(|planned| planned.len())

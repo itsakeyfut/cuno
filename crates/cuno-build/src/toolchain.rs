@@ -862,6 +862,42 @@ fn unsupported_standards(
         .collect()
 }
 
+/// The environment a custom rule's program is found and run in: `env`,
+/// with `user_path`, the `PATH` cuno was started with, before the
+/// directories `env` added (`docs/en/specs/build.md`, "Custom rules"). It is
+/// built on first use: building it resolves every `PATH` entry, which took
+/// most of a no-op build under WSL, and a build with no rule never needs it
+/// (#934).
+pub struct RuleEnv<'a> {
+    env: &'a Env,
+    user_path: Option<&'a std::ffi::OsStr>,
+    built: std::sync::OnceLock<Env>,
+}
+
+impl<'a> RuleEnv<'a> {
+    /// The rules' environment for `env` and `user_path`, not yet built.
+    /// With no `user_path`, it is `env` as it is.
+    pub fn new(env: &'a Env, user_path: Option<&'a std::ffi::OsStr>) -> RuleEnv<'a> {
+        RuleEnv {
+            env,
+            user_path,
+            built: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The environment, built the first time it is asked for.
+    pub fn get(&self) -> &Env {
+        self.built
+            .get_or_init(|| self.env.with_path_first(self.user_path))
+    }
+
+    /// Whether it has been built, for the tests to tell.
+    #[cfg(test)]
+    pub(crate) fn is_built(&self) -> bool {
+        self.built.get().is_some()
+    }
+}
+
 /// The compiler a build runs, once the toolchain is ready.
 pub struct Toolchain<'a> {
     /// The compiler: which, its driver, its version and the MSVC toolset
@@ -869,10 +905,8 @@ pub struct Toolchain<'a> {
     pub selected: &'a Selected,
     /// The environment it runs in.
     pub env: &'a Env,
-    /// The environment a custom rule's program is found and run in: `env`,
-    /// with the `PATH` cuno was started with before the directories `env`
-    /// added (`docs/en/specs/build.md`, "Custom rules").
-    pub rule_env: Env,
+    /// The environment a custom rule's program is found and run in.
+    pub rule_env: RuleEnv<'a>,
     /// The include directories its environment gives
     /// (`cuno_toolchain::prepare::Prepared::include_dirs`), for
     /// compile_commands.json and the build records.
@@ -895,7 +929,7 @@ impl<'a> Toolchain<'a> {
         Toolchain {
             selected,
             env: &prepared.env,
-            rule_env: (prepared.env).with_path_first(prepared.user_path.as_deref()),
+            rule_env: RuleEnv::new(&prepared.env, prepared.user_path.as_deref()),
             include: prepared.include_dirs(),
             identity: prepared.identity(&version),
             sanitizer_runtime: prepared.sanitizer_runtime.as_deref(),

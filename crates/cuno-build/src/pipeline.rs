@@ -184,7 +184,7 @@ pub fn editor_rules<'p>(
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     target: Target,
-    env: &cuno_core::Env,
+    env: &crate::toolchain::RuleEnv<'_>,
     members: &[PathBuf],
 ) -> Result<EditorRules<'p>, BuildError> {
     dev_rules(package, target_dir, host, target, env, members).map(EditorRules)
@@ -235,7 +235,7 @@ pub fn dev_generated_sources(
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     target: Target,
-    env: &cuno_core::Env,
+    env: &crate::toolchain::RuleEnv<'_>,
     members: &[PathBuf],
 ) -> Result<Vec<sources::Source>, BuildError> {
     let rules = dev_rules(package, target_dir, host, target, env, members)?;
@@ -544,9 +544,17 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
     let _recipes = hold_recipe_homes(run.packages, tool, run.profile, run.target, shell)?;
     let mut lines = PackageLines::new(run);
     let mut progress = cuno_core::progress::Progress::default();
+    // The rules' environment only for a graph with a rule, which alone runs
+    // in it: building it resolves every `PATH` entry (#934).
+    let has_rule = (graph.steps.iter()).any(|step| matches!(step.kind, StepKind::Rule { .. }));
+    let rule_env = if has_rule {
+        tool.rule_env.get()
+    } else {
+        tool.env
+    };
     let result = exec::execute(
         graph,
-        (tool.env, &tool.rule_env),
+        (tool.env, rule_env),
         run.runs_in,
         run.jobs,
         run.spawner,
@@ -2379,7 +2387,7 @@ pub(crate) mod tests {
                 sanitizer_runtime: None,
                 selected: gcc,
                 env: &env,
-                rule_env: env.clone(),
+                rule_env: crate::toolchain::RuleEnv::new(&env, None),
                 include: Vec::new(),
                 identity: Vec::new(),
             },
@@ -2577,7 +2585,7 @@ pub(crate) mod tests {
             sanitizer_runtime: None,
             selected: clang(Version::find_in("22.1.8").unwrap()),
             env: &env,
-            rule_env: env.clone(),
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
             identity: vec![OsString::from("22.1.8")],
         };
@@ -2788,7 +2796,7 @@ pub(crate) mod tests {
                 sanitizer_runtime: None,
                 selected: clang(version),
                 env: &env,
-                rule_env: env.clone(),
+                rule_env: crate::toolchain::RuleEnv::new(&env, None),
                 include: Vec::new(),
                 identity: vec![OsString::from("22.1.8")],
             },
@@ -2808,6 +2816,65 @@ pub(crate) mod tests {
         });
         let result = build(&request, &mut shell);
         (result, out.text())
+    }
+
+    /// Builds the package at `root` as `build_with` does, and says whether
+    /// the rules' environment was built on the way.
+    fn builds_the_rule_env(root: &Path, manifest: &Manifest) -> bool {
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let package = ResolvedPackage::new(root, manifest.clone());
+        let fake = Fake::default();
+        let request = Request {
+            package: &package,
+            target_dir: &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            profile: Profile::DEV,
+            goal: Goal::Build,
+            host: HostOs::Windows,
+            target: Target::native(HostOs::Windows).unwrap(),
+            bundled: Path::new(BUNDLED),
+            jobs: 1,
+            started: Instant::now(),
+            toolchain: Toolchain {
+                sanitizer_runtime: None,
+                selected: clang(Version::find_in("22.1.8").unwrap()),
+                env: &env,
+                rule_env: crate::toolchain::RuleEnv::new(&env, None),
+                include: Vec::new(),
+                identity: vec![OsString::from("22.1.8")],
+            },
+            spawner: &fake,
+            sources: &std::collections::BTreeMap::new(),
+            runs_in: package.root(),
+            members: &[],
+        };
+        let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
+        build(&request, &mut shell).unwrap();
+        request.toolchain.rule_env.is_built()
+    }
+
+    /// The rules' environment is built only for a build with a rule: a
+    /// build without one never resolves the `PATH` it is made of (#934).
+    ///
+    /// Mutations:
+    /// - build it in `Toolchain::new` or in `RuleEnv::new`
+    /// - never build it, giving a rule the toolchain's environment
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn the_rule_environment_is_built_only_for_a_rule() {
+        let (root, manifest) = package();
+        assert!(!builds_the_rule_env(root.path(), &manifest));
+        let (root, manifest) = package_with(
+            "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"tools/tool.exe\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+            &[],
+        );
+        for (file, text) in [("tools/tool.exe", ""), ("data/x.txt", "x")] {
+            let path = root.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        assert!(builds_the_rule_env(root.path(), &manifest));
     }
 
     fn run(
@@ -3031,7 +3098,7 @@ pub(crate) mod tests {
                 sanitizer_runtime: None,
                 selected,
                 env: &env,
-                rule_env: env.clone(),
+                rule_env: crate::toolchain::RuleEnv::new(&env, None),
                 include: Vec::new(),
                 identity: Vec::new(),
             },
@@ -3419,7 +3486,7 @@ pub(crate) mod tests {
             sanitizer_runtime: None,
             selected: clang(Version::find_in("18.1.3").unwrap()),
             env: &env,
-            rule_env: env.clone(),
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: vec![
                 PathBuf::from("/usr/include/c++/13"),
                 PathBuf::from("/usr/include"),
@@ -3857,7 +3924,7 @@ defines = [\"X=1\"]
             sanitizer_runtime: None,
             selected: clang(version),
             env: &env,
-            rule_env: env.clone(),
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
             identity: vec![OsString::from("22.1.8")],
         };
@@ -3898,7 +3965,7 @@ defines = [\"X=1\"]
             sanitizer_runtime: None,
             selected: clang(version),
             env: &env,
-            rule_env: env.clone(),
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
             identity: vec![OsString::from("22.1.8")],
         };
@@ -3939,7 +4006,7 @@ defines = [\"X=1\"]
             sanitizer_runtime: None,
             selected: clang(version),
             env: &env,
-            rule_env: env.clone(),
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
             identity: vec![OsString::from("22.1.8")],
         };
