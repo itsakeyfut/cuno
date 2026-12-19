@@ -195,17 +195,27 @@ pub fn list(
     // and none when they differ (commands.md, "`cuno toolchain list`").
     let members = ready::place_members(settings);
     let own = ready::own_member(settings, &members);
-    let differ = (members.len() > 1)
+    // A single member's failure is its own line's: `rows` marks it "would
+    // be selected". With more, a member that selects none, or members
+    // that differ, make the build fail, so nothing is marked; the failure
+    // is reported first, as the build reports it.
+    let refused: Option<Box<dyn CunoError>> = (members.len() > 1)
         .then(|| ready::select_members(&members, settings, env, host, &runner))
-        .and_then(|selections| ready::differing_compilers(&selections.selected));
-    let chosen = match (own, &differ) {
+        .and_then(|selections| match selections.failed {
+            Some(error) => Some(Box::new(error) as Box<dyn CunoError>),
+            None => ready::differing_compilers(&selections.selected).map(|members| {
+                Box::new(crate::build::CommandError::DifferentCompilers { members })
+                    as Box<dyn CunoError>
+            }),
+        });
+    let chosen = match (own, &refused) {
         (_, Some(_)) => None,
         (Some(own), None) => Some((&own.choices, own.constraints)),
         (None, None) => Some((&settings.compiler, &settings.constraints)),
     };
     let (rows, unknown) = rows(chosen, &detected, settings.msvc_path(), host);
-    if let Some(members) = differ {
-        shell.warning(crate::build::CommandError::DifferentCompilers { members }.to_string());
+    if let Some(error) = refused {
+        shell.report_warning(&*error);
     }
     if let Some(error) = unknown {
         shell.warning(&error);

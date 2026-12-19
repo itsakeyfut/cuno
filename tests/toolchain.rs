@@ -402,6 +402,24 @@ fn list_marks_the_compiler_the_members_select() {
     );
 }
 
+/// A member that selects no compiler, which the build refuses, leaves
+/// every line unmarked, with the build's error as a warning
+/// (`docs/en/specs/commands.md`, "`cuno toolchain list`").
+///
+/// Mutation: mark the other members' compiler and leave the failure out;
+/// this test fails.
+#[test]
+fn list_marks_no_compiler_where_a_member_selects_none() {
+    let p = support::workspace_of(
+        &[("a", ""), ("b", "[toolchain]\ncompiler = \"nonesuch\"\n")],
+        "",
+    );
+    let run = toolchain(&p, &["toolchain", "list"], &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!run.stdout.contains("selected"), "{}", run.stdout);
+    assert!(run.stderr.contains("`nonesuch`"), "{}", run.stderr);
+}
+
 /// A default that a member's own `[toolchain]` overrides is warned about
 /// at the workspace's root (`docs/en/specs/commands.md`, "`cuno toolchain
 /// default <compiler>`").
