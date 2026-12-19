@@ -150,6 +150,46 @@ impl Project {
     }
 }
 
+/// The compilers cuno can select on this machine, in the order `cuno
+/// toolchain list` gives them. A test that needs two places to select
+/// different compilers takes two of them, and returns early where there
+/// are fewer.
+pub fn selectable_compilers() -> Vec<String> {
+    let outside = Project::new();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["toolchain", "list"]);
+    let run = outside.run_command(cmd);
+    (run.stdout.lines())
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (name, version) = (words.next()?, words.next()?);
+            let compiler = !name.starts_with("clang-format") && !name.starts_with("clang-tidy");
+            let found = version.starts_with(|c: char| c.is_ascii_digit());
+            (compiler && found).then(|| name.to_owned())
+        })
+        .collect()
+}
+
+/// A workspace whose members are each a C++ program, `members` giving each
+/// one's name and the text after its `[package]` table, under a root whose
+/// `Cuno.toml` ends with `root`.
+pub fn workspace_of(members: &[(&str, &str)], root: &str) -> Project {
+    let names: Vec<String> = members.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+    let mut p = Project::new().file(
+        "Cuno.toml",
+        &format!("[workspace]\nmembers = [{}]\n\n{root}", names.join(", ")),
+    );
+    for (name, rest) in members {
+        p = p
+            .file(
+                &format!("{name}/Cuno.toml"),
+                &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{rest}"),
+            )
+            .file(&format!("{name}/src/main.cpp"), "int main() {}\n");
+    }
+    p
+}
+
 /// Removes from `cmd` every variable that could change cuno's output: the
 /// colour variables clap reads (`CLICOLOR_FORCE`, `CLICOLOR`, `NO_COLOR`), and
 /// every variable among `inherited` whose name starts with `CUNO_` (in any

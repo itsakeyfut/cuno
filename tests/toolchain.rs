@@ -365,3 +365,64 @@ fn msvc_can_be_named_on_linux() {
         "{manifest}"
     );
 }
+
+/// At a workspace's root, the list marks the compiler the members select,
+/// and none, with the build's message as a warning, where they select
+/// different ones (`docs/en/specs/commands.md`, "`cuno toolchain list`").
+///
+/// Mutations:
+/// - mark the compiler the root's own settings select
+/// - mark the first member's compiler where the members differ
+/// - leave out the warning
+///
+/// Each makes this test fail.
+#[test]
+fn list_marks_the_compiler_the_members_select() {
+    let [root, member, ..] = &support::selectable_compilers()[..] else {
+        return;
+    };
+    let uses = |name: &str| format!("[toolchain]\ncompiler = \"{name}\"\n");
+    let agree = support::workspace_of(
+        &[("engine", &uses(member))],
+        &format!("[workspace.toolchain]\ncompiler = \"{root}\"\n"),
+    );
+    let run = toolchain(&agree, &["toolchain", "list"], &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(line(&run, member).contains("(selected:"), "{}", run.stdout);
+    assert!(!line(&run, root).contains("selected"), "{}", run.stdout);
+
+    let differ = support::workspace_of(&[("a", &uses(root)), ("b", &uses(member))], "");
+    let run = toolchain(&differ, &["toolchain", "list"], &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!run.stdout.contains("selected"), "{}", run.stdout);
+    assert!(
+        run.stderr.contains("select different compilers"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A default that a member's own `[toolchain]` overrides is warned about
+/// at the workspace's root (`docs/en/specs/commands.md`, "`cuno toolchain
+/// default <compiler>`").
+///
+/// Mutation: check only the root's own settings; this test fails.
+#[test]
+fn default_warns_when_a_member_selects_another() {
+    let [default, member, ..] = &support::selectable_compilers()[..] else {
+        return;
+    };
+    let p = support::workspace_of(
+        &[("engine", &format!("[toolchain]\ncompiler = \"{member}\"\n"))],
+        "",
+    );
+    let run = toolchain(&p, &["toolchain", "default", default], &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(&format!(
+            "warning: {default} is the default, but here [toolchain] compiler in Cuno.toml selects {member}"
+        )),
+        "{}",
+        run.stderr
+    );
+}

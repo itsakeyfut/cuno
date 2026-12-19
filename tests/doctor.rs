@@ -1688,3 +1688,71 @@ fn doctor_reports_msvc_as_not_available() {
         run.stderr
     );
 }
+
+/// cuno doctor in `dir` of `p`.
+fn doctor_in(p: &Project, dir: &str) -> Run {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.arg("doctor").current_dir(p.path().join(dir));
+    p.run_command(cmd)
+}
+
+/// At a workspace's root, doctor diagnoses the compiler the members
+/// select, not the one the root's own settings name
+/// (`docs/en/specs/commands.md`, "`cuno doctor`").
+///
+/// Mutation: select for the root's settings rather than the first
+/// member's; this test fails.
+#[test]
+fn at_a_workspace_root_the_members_compiler_is_diagnosed() {
+    let [root, member, ..] = &support::selectable_compilers()[..] else {
+        return;
+    };
+    let p = support::workspace_of(
+        &[("engine", &format!("[toolchain]\ncompiler = \"{member}\"\n"))],
+        &format!("[workspace.toolchain]\ncompiler = \"{root}\"\n"),
+    );
+    let run = doctor_in(&p, ".");
+    assert!(
+        run.stderr.contains(&format!("Selected {member} ")),
+        "{}",
+        run.stderr
+    );
+}
+
+/// Members that select different compilers are a problem wherever doctor
+/// runs in the workspace, and so is a member that selects none, as the
+/// build refuses both (`docs/en/specs/commands.md`, "`cuno doctor`").
+///
+/// Mutations:
+/// - leave out the comparison of the members' compilers
+/// - leave out the error of a member that selects none
+/// - select only for the member diagnosed
+///
+/// Each makes this test fail.
+#[test]
+fn members_that_select_different_compilers_are_a_problem() {
+    let [first, second, ..] = &support::selectable_compilers()[..] else {
+        return;
+    };
+    let uses = |name: &str| format!("[toolchain]\ncompiler = \"{name}\"\n");
+    let p = support::workspace_of(&[("a", &uses(first)), ("b", &uses(second))], "");
+    for dir in [".", "a", "b"] {
+        let run = doctor_in(&p, dir);
+        assert_eq!(run.code, Some(1), "{dir}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("select different compilers"),
+            "{dir}: {}",
+            run.stderr
+        );
+    }
+    // No version of any compiler meets this.
+    let none = format!(
+        "{}\n[toolchain.version]\nmsvc = \">=999\"\nclang = \">=999\"\n\
+         clang-cl = \">=999\"\ngcc = \">=999\"\napple-clang = \">=999\"\n",
+        uses(first)
+    );
+    let p = support::workspace_of(&[("a", &uses(first)), ("b", &none)], "");
+    let run = doctor_in(&p, "a");
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(run.stderr.contains(">=999"), "{}", run.stderr);
+}
