@@ -25,6 +25,10 @@ Type `cuno() { "$U/.cuno/bin/cuno.exe" --color always "$@"; }`
 Enter
 Type `W=$U/AppData/Local/Temp/cuno-vhs/demo-add-dependency && rm -rf $W && mkdir -p $W && cd $W && export PS1='$ '`
 Enter
+# An empty cuno home, so the recording shows SDL3 fetched and built with
+# CMake rather than taken from this machine's cache.
+Type `rm -rf $W-home && mkdir -p $W-home && export CUNO_HOME=$(wslpath -w $W-home) WSLENV=CUNO_HOME`
+Enter
 
 Type "cuno -q new game && cd game && rm src/calc.* && cp $R/assets/demo-add-dependency-main.cpp src/main.cpp && clear"
 Enter
@@ -37,8 +41,8 @@ Sleep 4s
 Type "tail -2 Cuno.toml"
 Enter
 Sleep 1.5s
-# Building SDL3 takes about half a minute the first time and a second once
-# it is cached: wait for the program's line rather than a fixed time.
+# Fetching CMake and Ninja and building SDL3 takes a while, and how long
+# depends on the machine: wait for the program's line, not a fixed time.
 Type "cuno run"
 Enter
 Wait+Screen@3m /Hello from SDL/
