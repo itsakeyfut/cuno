@@ -255,7 +255,7 @@ pub fn default(
     );
     let found = detected.found(settings.msvc_path());
     if let Err(error) = select::select(&asked, found, &settings.constraints, host) {
-        let error = ready::offering_clang(
+        let error = cuno_toolchain::prepare::offering_clang(
             error,
             &asked,
             &settings.constraints,

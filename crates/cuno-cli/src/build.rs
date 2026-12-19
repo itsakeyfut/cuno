@@ -251,7 +251,7 @@ pub(crate) fn ready_members(
             let constraints = &member.manifest.constraints;
             let selected = cuno_toolchain::select::select(&choices, found, constraints, host)
                 .map_err(|error| {
-                    boxed(toolchain::offering_clang(
+                    boxed(cuno_toolchain::prepare::offering_clang(
                         error,
                         &choices,
                         constraints,

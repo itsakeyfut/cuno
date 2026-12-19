@@ -1345,13 +1345,17 @@ fn the_build_uses_the_configured_toolchain_paths() {
 /// test fails.
 #[test]
 fn a_configured_tool_the_build_does_not_run_does_not_stop_it() {
-    let Some(name) = [("msvc", Compiler::Msvc), ("gcc", Compiler::Gcc)]
-        .into_iter()
-        .find(|&(_, compiler)| here(compiler))
-        .map(|(name, _)| name)
-    else {
-        return;
+    // The host's default compiler, which each CI runner has.
+    let (name, compiler) = if cfg!(windows) {
+        ("msvc", Compiler::Msvc)
+    } else if cfg!(target_os = "macos") {
+        ("apple-clang", Compiler::AppleClang)
+    } else {
+        ("gcc", Compiler::Gcc)
     };
+    if !here(compiler) {
+        return;
+    }
     let project = Project::new()
         .file("Cuno.toml", MANIFEST)
         .file("src/main.cpp", "int main() {}\n");

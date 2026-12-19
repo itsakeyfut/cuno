@@ -60,6 +60,13 @@ impl Needed {
         self.compilers.contains(&kind)
     }
 
+    /// Whether GCC is looked for. Finding it runs each copy, so it is looked
+    /// for only when it is needed (`docs/en/specs/toolchain.md`, "MinGW
+    /// (GCC)").
+    pub fn looks_for_gcc(&self) -> bool {
+        self.includes_compiler(CompilerKind::Gcc)
+    }
+
     /// Whether Visual Studio is looked for: on Windows, for a compiler that
     /// uses one of its toolsets, and for any LLVM tool, since the LLVM each
     /// Visual Studio bundles is one of the places a tool is looked for
@@ -92,6 +99,38 @@ fn as_llvm_tool(kind: CompilerKind) -> Option<Tool> {
         CompilerKind::ClangCl => Some(Tool::ClangCl),
         CompilerKind::AppleClang => Some(Tool::AppleClang),
         CompilerKind::Msvc | CompilerKind::Gcc => None,
+    }
+}
+
+/// `error`, from selecting with `choices` what `detected` found, with the
+/// Clang found offered in its help when GCC was chosen on Linux and none
+/// is usable (`docs/en/specs/toolchain.md`, "Linux"). A command looks for
+/// GCC alone, so Clang is looked for only once GCC is missing, by
+/// `detect_again`; a selection that already looked for Clang is kept.
+pub fn offering_clang(
+    error: ToolchainError,
+    choices: &crate::select::Choices,
+    constraints: &crate::select::Constraints,
+    host: HostOs,
+    detected: &Detected,
+    detect_again: &dyn Fn(&Needed) -> Detected,
+) -> ToolchainError {
+    let gcc_missing = matches!(
+        error,
+        ToolchainError::CompilerNotFound { instead: None, .. }
+            | ToolchainError::NoUsableCompiler { instead: None, .. }
+    );
+    if !gcc_missing
+        || host != HostOs::Linux
+        || detected.needed.includes_compiler(CompilerKind::Clang)
+        || !matches!(choices.kind(host), Ok((CompilerKind::Gcc, _)))
+    {
+        return error;
+    }
+    let both = detect_again(&Needed::compilers([CompilerKind::Gcc, CompilerKind::Clang]));
+    match crate::select::select(choices, both.found(None), constraints, host) {
+        Err(offered) => offered,
+        Ok(_) => error,
     }
 }
 

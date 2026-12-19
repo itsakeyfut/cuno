@@ -82,7 +82,7 @@ pub fn detect(
 ) -> Detected {
     let explicit = settings.map(Settings::llvm_paths).unwrap_or_default();
     let mut detected = prepare::detect(env, host, &explicit, needed, runner);
-    if needed.includes_compiler(CompilerKind::Gcc) {
+    if needed.looks_for_gcc() {
         detected.gcc = Some(match host {
             // GCC is not available on macOS, where `/usr/bin/gcc` is Apple
             // Clang's shim, which opens an install dialog on a machine
@@ -95,38 +95,6 @@ pub fn detect(
         });
     }
     detected
-}
-
-/// `error`, from selecting with `choices` what `detected` found, with the
-/// Clang found offered in its help when GCC was chosen on Linux and none
-/// is usable (`docs/en/specs/toolchain.md`, "Linux"). A command looks for
-/// GCC alone, so Clang is looked for only once GCC is missing, by
-/// `detect_again`; a selection that already looked for Clang is kept.
-pub fn offering_clang(
-    error: ToolchainError,
-    choices: &Choices,
-    constraints: &select::Constraints,
-    host: HostOs,
-    detected: &Detected,
-    detect_again: &dyn Fn(&Needed) -> Detected,
-) -> ToolchainError {
-    let gcc_missing = matches!(
-        error,
-        ToolchainError::CompilerNotFound { instead: None, .. }
-            | ToolchainError::NoUsableCompiler { instead: None, .. }
-    );
-    if !gcc_missing
-        || host != HostOs::Linux
-        || detected.needed.includes_compiler(CompilerKind::Clang)
-        || !matches!(choices.kind(host), Ok((CompilerKind::Gcc, _)))
-    {
-        return error;
-    }
-    let both = detect_again(&Needed::compilers([CompilerKind::Gcc, CompilerKind::Clang]));
-    match select::select(choices, both.found(None), constraints, host) {
-        Err(offered) => offered,
-        Ok(_) => error,
-    }
 }
 
 /// What a command that selects a compiler from each of `choices` looks
@@ -561,7 +529,7 @@ pub fn steps(
     let selected = match select::select(choices, found, &constraints, host) {
         Ok(selected) => selected,
         Err(error) => {
-            let error = offering_clang(
+            let error = prepare::offering_clang(
                 error,
                 choices,
                 &constraints,
