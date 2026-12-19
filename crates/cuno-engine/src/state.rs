@@ -197,7 +197,7 @@ struct Record<P = PathBuf> {
     command: u64,
     inputs: Vec<(P, Stamp)>,
     /// The same-named files its search could also have found that were
-    /// there when it was recorded: see [`Records::found_elsewhere`].
+    /// there when it was recorded: see [`Records::found_of`].
     present: BTreeSet<PathBuf>,
 }
 
@@ -579,13 +579,6 @@ impl Records {
     /// its include directories and beside each file read, except in the
     /// compiler's own directories; a link looks for every library it
     /// links, found or not, in `lib-dirs`.
-    #[cfg(test)]
-    fn found_elsewhere(&self, step: &Step, read: &[PathBuf]) -> BTreeSet<PathBuf> {
-        let ids: Vec<PathId> = read.iter().map(|path| self.id(path)).collect();
-        self.found_of(step, &ids)
-    }
-
-    /// [`Records::found_elsewhere`] for the files numbered `read`.
     fn found_of(&self, step: &Step, read: &[PathId]) -> BTreeSet<PathBuf> {
         let mut found = BTreeSet::new();
         // A match, so adding a kind requires deciding how its search is checked
@@ -677,6 +670,13 @@ impl Records {
             put(by_file, file, candidates);
         }
         found
+    }
+
+    /// [`Records::found_of`] for the files `read`, by path.
+    #[cfg(test)]
+    fn found_elsewhere(&self, step: &Step, read: &[PathBuf]) -> BTreeSet<PathBuf> {
+        let ids: Vec<PathId> = read.iter().map(|path| self.id(path)).collect();
+        self.found_of(step, &ids)
     }
 
     /// The places a compile with search `key` looks in for a same-named
@@ -927,14 +927,14 @@ impl Records {
         )
     }
 
-    /// `path` as it is now. Its content is hashed only when its time or
-    /// size differs from what is known of it.
+    /// [`Records::stamp_of`] of `path`.
     #[cfg(test)]
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
         self.stamp_of(self.id(path), path)
     }
 
-    /// [`Records::stamp`] of `path`, numbered `id`.
+    /// `path`, numbered `id`, as it is now. Its content is hashed only when
+    /// its time or size differs from what is known of it.
     fn stamp_of(&self, id: PathId, path: &Path) -> io::Result<Stamp> {
         let meta = self.meta_of(id, path)?;
         let known = slot(&self.known.lock().unwrap_or_else(|e| e.into_inner()), id);
@@ -957,7 +957,7 @@ impl Records {
     /// file no longer has that time and size once it is read. The hash
     /// must be of the file as `meta` saw it. A file edited since the build
     /// first saw it (or while it was read) has no hash for that time and
-    /// size: for [`Records::stamp`] the check runs the step and a record is
+    /// size: for [`Records::stamp_of`] the check runs the step and a record is
     /// not written, so the edit is never recorded under the old time; for
     /// [`Records::produced`] nothing is kept.
     fn hashed(&self, path: &Path, meta: Meta) -> io::Result<Stamp> {
@@ -975,14 +975,14 @@ impl Records {
         })
     }
 
-    /// `path`'s time and size as the build first saw them, stat'ing it
-    /// only the first time.
+    /// [`Records::meta_of`] of `path`.
     #[cfg(test)]
     fn meta(&self, path: &Path) -> io::Result<Meta> {
         self.meta_of(self.id(path), path)
     }
 
-    /// [`Records::meta`] of `path`, numbered `id`.
+    /// The time and size of `path`, numbered `id`, as the build first saw
+    /// them, stat'ing it only the first time.
     fn meta_of(&self, id: PathId, path: &Path) -> io::Result<Meta> {
         if let Some(meta) = slot(&self.seen.lock().unwrap_or_else(|e| e.into_inner()), id) {
             return Ok(meta);
@@ -1003,6 +1003,12 @@ impl Records {
     #[cfg(test)]
     fn stat_count(&self) -> usize {
         self.stats.load(Ordering::Relaxed)
+    }
+
+    /// How many files' same-named files were worked out so far.
+    #[cfg(test)]
+    fn found_count(&self) -> usize {
+        self.found_shared.load(Ordering::Relaxed)
     }
 
     /// How many times a file was read to hash it so far.
@@ -2035,6 +2041,120 @@ mod tests {
 
     /// A step over `files`, written and dated long ago, that searches
     /// `searched`, recorded by `records`.
+    /// Two compiles with the same search that read one header from
+    /// directories of their own look in different places: a same-named file
+    /// in one compile's directory is found for that compile alone, though
+    /// what each finds is shared with compiles like it (#1017).
+    ///
+    /// Mutation: share what a file finds by search alone, not by the places
+    /// looked in; this test fails.
+    #[test]
+    fn compiles_looking_in_other_places_do_not_share_what_they_find() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let compile = |source: &str| StepKind::Compile {
+            source: root.join(source),
+        };
+        let here = searching(
+            compile("src/a.cpp"),
+            root,
+            &["src/a.cpp", "inc/x.h"],
+            &["inc"],
+        );
+        let there = searching(
+            compile("other/b.cpp"),
+            root,
+            &["other/b.cpp", "inc/x.h"],
+            &["inc"],
+        );
+        fs::write(root.join("src/x.h"), "beside a.cpp").unwrap();
+        let records = fresh();
+        let found = |step: &Step, source: &str| {
+            records.found_elsewhere(step, &[root.join(source), root.join("inc/x.h")])
+        };
+        assert_eq!(
+            found(&here, "src/a.cpp"),
+            BTreeSet::from([root.join("src").join("x.h")])
+        );
+        assert!(found(&there, "other/b.cpp").is_empty());
+    }
+
+    /// What a file read could be found as is worked out once for the
+    /// compiles that share a search and places, not once per compile
+    /// (#1017).
+    ///
+    /// Mutation: work it out for each compile; this test fails.
+    #[test]
+    fn what_a_file_finds_is_worked_out_once_for_compiles_alike() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let compile = |source: &str| StepKind::Compile {
+            source: root.join(source),
+        };
+        let files = ["src/a.cpp", "src/b.cpp", "inc/x.h", "inc/y.h"];
+        let a = searching(compile("src/a.cpp"), root, &files, &["inc"]);
+        let b = searching(compile("src/b.cpp"), root, &files, &["inc"]);
+        let records = fresh();
+        let read = |source: &str| {
+            [
+                root.join(source),
+                root.join("inc/x.h"),
+                root.join("inc/y.h"),
+            ]
+        };
+        records.found_elsewhere(&a, &read("src/a.cpp"));
+        records.found_elsewhere(&b, &read("src/b.cpp"));
+        // a.cpp, b.cpp, x.h and y.h, each once.
+        assert_eq!(records.found_count(), 4);
+    }
+
+    /// A header placed from its directory's listing is where resolving its
+    /// whole path leads. A name its directory holds only under another
+    /// spelling, which cuno's folding may wrongly match (`ς` and `σ` are two
+    /// files on NTFS), is resolved whole (#1017).
+    ///
+    /// Mutation: take a listed name that matches only once folded; this
+    /// test fails.
+    #[cfg(windows)]
+    #[test]
+    fn a_header_placed_from_its_listing_is_where_its_path_leads() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("inc")).unwrap();
+        fs::write(root.join("inc").join("σ.h"), "").unwrap();
+        let records = fresh();
+        for name in ["σ.h", "ς.h"] {
+            let path = root.join("inc").join(name);
+            let placed = records.file_place(&path);
+            assert!(
+                placed.same(&Place::of(&path, NameCase::Insensitive)),
+                "{name}"
+            );
+        }
+    }
+
+    /// A header that is a link is placed where it leads, not from its
+    /// directory's listing (#1017).
+    ///
+    /// Mutation: place a listed link as a file; this test fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_header_is_placed_where_it_leads() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("inc")).unwrap();
+        fs::create_dir_all(root.join("real")).unwrap();
+        fs::write(root.join("real").join("x.h"), "").unwrap();
+        std::os::unix::fs::symlink(root.join("real").join("x.h"), root.join("inc").join("x.h"))
+            .unwrap();
+        let records = fresh();
+        let placed = records.file_place(&root.join("inc").join("x.h"));
+        assert!(placed.same(&Place::of(
+            &root.join("real").join("x.h"),
+            NameCase::Sensitive
+        )));
+    }
+
     fn searching(kind: StepKind, root: &Path, files: &[&str], searched: &[&str]) -> Step {
         for file in files {
             let path = root.join(file);
