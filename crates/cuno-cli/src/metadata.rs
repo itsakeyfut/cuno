@@ -389,54 +389,34 @@ pub(crate) fn selected(
     // Every member is checked, as a workspace uses one compiler whichever
     // member is built (`manifest.md`, "What is shared"); a workspace with
     // no members is checked against its own settings.
-    let packages: Vec<&ResolvedPackage> = if settings.workspace.is_some() {
-        settings.members.iter().collect()
-    } else {
-        settings.project.iter().collect()
-    };
-    // Only the compilers they select are looked for (`toolchain.md`,
-    // "Detection").
-    let choices: Vec<_> = if packages.is_empty() {
-        vec![settings.compiler.clone()]
-    } else {
-        (packages.iter())
-            .map(|package| cuno_build::toolchain::member_choices(settings, package))
-            .collect()
-    };
-    let needed = cuno_build::toolchain::needed_by(&choices, host);
+    let members = cuno_build::toolchain::place_members(settings);
     let runner = cuno_toolchain::SystemRunner::new();
-    let detected = cuno_build::toolchain::detect(Some(settings), env, host, &runner, &needed);
-    let found = detected.found(settings.msvc_path());
-    if packages.is_empty() {
-        return cuno_toolchain::select::select(
+    if members.is_empty() {
+        // Only the compiler it selects is looked for (`toolchain.md`,
+        // "Detection").
+        let needed = cuno_build::toolchain::needed_by([&settings.compiler], host);
+        let detected = cuno_build::toolchain::detect(Some(settings), env, host, &runner, &needed);
+        return cuno_build::toolchain::select_one(
             &settings.compiler,
-            found,
             &settings.constraints,
+            Some(settings),
+            &detected,
+            env,
             host,
+            &runner,
         )
         .ok();
     }
-    let mut selections = Vec::new();
-    let mut failed = false;
-    for package in packages {
-        let choices = cuno_build::toolchain::member_choices(settings, package);
-        match cuno_toolchain::select::select(&choices, found, &package.manifest.constraints, host) {
-            Ok(selected) => selections.push((package.manifest.package.name.clone(), selected)),
-            // Members before it that differ are still reported.
-            Err(_) => {
-                failed = true;
-                break;
-            }
-        }
-    }
-    if let Some(members) = cuno_build::toolchain::differing_compilers(&selections) {
+    let selections = cuno_build::toolchain::select_members(&members, settings, env, host, &runner);
+    // Members before one that cannot select are still compared.
+    if let Some(members) = cuno_build::toolchain::differing_compilers(&selections.selected) {
         warnings.push(crate::build::CommandError::DifferentCompilers { members }.to_string());
         return None;
     }
-    if failed {
+    if selections.failed.is_some() {
         return None;
     }
-    selections.into_iter().next().map(|(_, s)| s)
+    selections.selected.into_iter().next().map(|(_, s)| s)
 }
 
 /// What `cuno metadata` reports when it leaves out the tools the project's

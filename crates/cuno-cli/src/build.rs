@@ -236,32 +236,15 @@ pub(crate) fn ready_members(
     let mut selections: Vec<(String, cuno_toolchain::select::Selected)> = (readied.iter())
         .map(|(name, ready)| (name.clone(), ready.selected.clone()))
         .collect();
-    let others: Vec<&ResolvedPackage> = (settings.members.iter())
-        .filter(|m| !chosen.iter().any(|c| std::ptr::eq(*c, *m)))
+    let others: Vec<toolchain::PlaceMember<'_>> = (toolchain::place_members(settings).into_iter())
+        .filter(|m| !chosen.iter().any(|c| std::ptr::eq(*c, m.package)))
         .collect();
     if !others.is_empty() {
-        let choices: Vec<_> = (others.iter())
-            .map(|member| toolchain::member_choices(settings, member))
-            .collect();
-        let needed = toolchain::needed_by(&choices, host);
-        let detected = toolchain::detect(Some(settings), env, host, runner, &needed);
-        let found = detected.found(settings.msvc_path());
-        for member in others {
-            let choices = toolchain::member_choices(settings, member);
-            let constraints = &member.manifest.constraints;
-            let selected = cuno_toolchain::select::select(&choices, found, constraints, host)
-                .map_err(|error| {
-                    boxed(cuno_toolchain::prepare::offering_clang(
-                        error,
-                        &choices,
-                        constraints,
-                        host,
-                        &detected,
-                        &|needed| toolchain::detect(Some(settings), env, host, runner, needed),
-                    ))
-                })?;
-            selections.push((member.manifest.package.name.clone(), selected));
+        let others = toolchain::select_members(&others, settings, env, host, runner);
+        if let Some((_, error)) = others.failed {
+            return Err(boxed(error));
         }
+        selections.extend(others.selected);
     }
     if let Some(members) = toolchain::differing_compilers(&selections) {
         return Err(Box::new(CommandError::DifferentCompilers { members }));
