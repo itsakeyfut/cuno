@@ -236,15 +236,18 @@ pub(crate) fn ready_members(
     let mut selections: Vec<(String, cuno_toolchain::select::Selected)> = (readied.iter())
         .map(|(name, ready)| (name.clone(), ready.selected.clone()))
         .collect();
+    // The members not readied above are selected too, and their
+    // selections joined to the readied ones', so the comparison below sees
+    // every member.
     let others: Vec<toolchain::PlaceMember<'_>> = (toolchain::place_members(settings).into_iter())
         .filter(|m| !chosen.iter().any(|c| std::ptr::eq(*c, m.package)))
         .collect();
     if !others.is_empty() {
-        let others = toolchain::select_members(&others, settings, env, host, runner);
-        if let Some((_, error)) = others.failed {
+        let unready = toolchain::select_members(&others, settings, env, host, runner);
+        if let Some(error) = unready.failed {
             return Err(boxed(error));
         }
-        selections.extend(others.selected);
+        selections.extend(unready.selected);
     }
     if let Some(members) = toolchain::differing_compilers(&selections) {
         return Err(Box::new(CommandError::DifferentCompilers { members }));

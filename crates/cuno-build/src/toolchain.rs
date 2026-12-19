@@ -70,20 +70,22 @@ pub fn differing_compilers(selections: &[(String, Selected)]) -> Option<[(String
 }
 
 /// One package of the place a command runs in, with the compiler choices
-/// and constraints its build selects with.
+/// and constraints its build selects with. Every command that selects for
+/// a place takes them from [`place_members`], so they select alike.
 pub struct PlaceMember<'a> {
-    /// The package.
+    /// The package whose compiler is selected.
     pub package: &'a ResolvedPackage,
-    /// Its choices, as [`member_choices`] gives them.
+    /// As [`member_choices`] gives them.
     pub choices: Choices,
-    /// Its `[toolchain.version]`.
+    /// The package's own `[toolchain.version]`.
     pub constraints: &'a select::Constraints,
 }
 
 /// The packages whose compiler this place's build selects: every member of
 /// a workspace, from its root or from a member, as a workspace uses one
 /// compiler (`docs/en/specs/manifest.md`, "What is shared"); the project
-/// otherwise; none outside a project.
+/// otherwise. Empty outside a project and for a workspace with no members,
+/// where a caller selects with the settings' own choices.
 pub fn place_members(settings: &Settings) -> Vec<PlaceMember<'_>> {
     let packages: Vec<&ResolvedPackage> = if settings.workspace.is_some() {
         settings.members.iter().collect()
@@ -99,10 +101,11 @@ pub fn place_members(settings: &Settings) -> Vec<PlaceMember<'_>> {
         .collect()
 }
 
-/// Selects from what `detected` found for `choices`. A missing GCC is
-/// reported with the Clang detection finds when it looks again, which
-/// `detected` may not have looked for (`docs/en/specs/toolchain.md`,
-/// "Detection").
+/// Selects a compiler for `choices` from what `detected` found. When GCC
+/// is chosen and cannot be used, the error offers the Clang found on this
+/// machine (`docs/en/specs/toolchain.md`, "Linux"). `detected` need not
+/// have looked for Clang: `env` and `runner` are used only to detect
+/// again in that case. With no `settings`, no `[toolchain.paths]` applies.
 pub fn select_one(
     choices: &Choices,
     constraints: &select::Constraints,
@@ -123,16 +126,17 @@ pub fn select_one(
 /// Each member's selection, in order.
 pub struct Selections {
     /// The members selected before the first that could not be, each with
-    /// its name.
+    /// its name, as [`differing_compilers`] takes them.
     pub selected: Vec<(String, Selected)>,
-    /// The first member that could not select a compiler, and why.
-    pub failed: Option<(String, ToolchainError)>,
+    /// Why the first member that could not select a compiler could not.
+    pub failed: Option<ToolchainError>,
 }
 
-/// Selects for each of `members`, looking once for what all of them need.
-/// Stops at the first member that cannot select a compiler; the members
-/// before it are kept, so a difference among them is still found by
-/// [`differing_compilers`].
+/// Selects for each of `members`, which [`place_members`] made from
+/// `settings`, looking once for what all of them need. Stops at the first
+/// member that cannot select a compiler, as the build reports that one;
+/// the members before it are kept, so a difference among them is still
+/// found by [`differing_compilers`]. No members give no selections.
 pub fn select_members(
     members: &[PlaceMember<'_>],
     settings: &Settings,
@@ -159,7 +163,7 @@ pub fn select_members(
         ) {
             Ok(selected) => selections.selected.push((name, selected)),
             Err(error) => {
-                selections.failed = Some((name, error));
+                selections.failed = Some(error);
                 break;
             }
         }

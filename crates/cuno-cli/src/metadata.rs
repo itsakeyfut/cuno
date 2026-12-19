@@ -387,11 +387,11 @@ pub(crate) fn selected(
     warnings: &mut Vec<String>,
 ) -> Option<cuno_toolchain::select::Selected> {
     // Every member is checked, as a workspace uses one compiler whichever
-    // member is built (`manifest.md`, "What is shared"); a workspace with
-    // no members is checked against its own settings.
+    // member is built (`manifest.md`, "What is shared").
     let members = cuno_build::toolchain::place_members(settings);
     let runner = cuno_toolchain::SystemRunner::new();
     if members.is_empty() {
+        // A workspace with no members is checked against its own settings.
         // Only the compiler it selects is looked for (`toolchain.md`,
         // "Detection").
         let needed = cuno_build::toolchain::needed_by([&settings.compiler], host);
