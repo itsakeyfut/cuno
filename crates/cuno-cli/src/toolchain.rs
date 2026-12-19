@@ -12,7 +12,7 @@ use cuno_core::{CunoError, Env, OutsideText, Shell};
 use cuno_manifest::Settings;
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::llvm::Tool;
-use cuno_toolchain::prepare::{Detected, Wanted};
+use cuno_toolchain::prepare::{Detected, Needed};
 use cuno_toolchain::select::{self, Availability, Choices, Constraints, Source};
 use cuno_toolchain::{HostOs, SystemRunner, ToolchainError, Version};
 
@@ -188,7 +188,7 @@ pub fn list(
 ) -> Result<i32, Box<dyn CunoError>> {
     let runner = SystemRunner::new();
     // Every compiler is searched for, GCC too, since the list shows each.
-    let detected = ready::detect(Some(settings), env, host, &runner, &Wanted::every());
+    let detected = ready::detect(Some(settings), env, host, &runner, &Needed::every());
     let (rows, unknown) = rows(
         &settings.compiler,
         &settings.constraints,
@@ -251,10 +251,18 @@ pub fn default(
         env,
         host,
         &runner,
-        &Wanted::compilers([kind]),
+        &Needed::compilers([kind]),
     );
     let found = detected.found(settings.msvc_path());
     if let Err(error) = select::select(&asked, found, &settings.constraints, host) {
+        let error = ready::offering_clang(
+            error,
+            &asked,
+            &settings.constraints,
+            host,
+            &detected,
+            &|needed| ready::detect(Some(settings), env, host, &runner, needed),
+        );
         shell.report_warning(&error);
     }
     Ok(0)
@@ -310,7 +318,7 @@ mod tests {
                 llvm(Tool::ClangTidy, "C:/llvm/clang-tidy.exe", "20.1.0"),
             ]),
             gcc: gcc.map(Ok),
-            wanted: Wanted::every(),
+            needed: Needed::every(),
         }
     }
 

@@ -243,14 +243,23 @@ pub(crate) fn ready_members(
         let choices: Vec<_> = (others.iter())
             .map(|member| toolchain::member_choices(settings, member))
             .collect();
-        let wanted = toolchain::wanted_by(&choices, host);
-        let detected = toolchain::detect(Some(settings), env, host, runner, &wanted);
+        let needed = toolchain::needed_by(&choices, host);
+        let detected = toolchain::detect(Some(settings), env, host, runner, &needed);
         let found = detected.found(settings.msvc_path());
         for member in others {
             let choices = toolchain::member_choices(settings, member);
-            let selected =
-                cuno_toolchain::select::select(&choices, found, &member.manifest.constraints, host)
-                    .map_err(boxed)?;
+            let constraints = &member.manifest.constraints;
+            let selected = cuno_toolchain::select::select(&choices, found, constraints, host)
+                .map_err(|error| {
+                    boxed(toolchain::offering_clang(
+                        error,
+                        &choices,
+                        constraints,
+                        host,
+                        &detected,
+                        &|needed| toolchain::detect(Some(settings), env, host, runner, needed),
+                    ))
+                })?;
             selections.push((member.manifest.package.name.clone(), selected));
         }
     }

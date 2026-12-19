@@ -21,42 +21,42 @@ use crate::{HostOs, Runner, Target, TargetOs, ToolchainError};
 /// written in `[toolchain.paths]` included (`docs/en/specs/toolchain.md`,
 /// "Detection").
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Wanted {
+pub struct Needed {
     compilers: Vec<CompilerKind>,
     tools: Vec<Tool>,
 }
 
-impl Wanted {
+impl Needed {
     /// Every compiler and tool, for the commands that show them all
     /// (`cuno doctor`, `cuno toolchain list`).
-    pub fn every() -> Wanted {
-        Wanted {
+    pub fn every() -> Needed {
+        Needed {
             compilers: CompilerKind::ALL.to_vec(),
             tools: vec![Tool::ClangFormat, Tool::ClangTidy],
         }
     }
 
     /// The compilers `kinds`, and no other tool.
-    pub fn compilers(kinds: impl IntoIterator<Item = CompilerKind>) -> Wanted {
-        Wanted {
+    pub fn compilers(kinds: impl IntoIterator<Item = CompilerKind>) -> Needed {
+        Needed {
             compilers: kinds.into_iter().collect(),
             tools: Vec::new(),
         }
     }
 
     /// `tool` alone.
-    pub fn tool(tool: Tool) -> Wanted {
-        Wanted::compilers([]).and(tool)
+    pub fn only_tool(tool: Tool) -> Needed {
+        Needed::compilers([]).with_tool(tool)
     }
 
     /// These, and `tool` too.
-    pub fn and(mut self, tool: Tool) -> Wanted {
+    pub fn with_tool(mut self, tool: Tool) -> Needed {
         self.tools.push(tool);
         self
     }
 
     /// Whether the compiler `kind` is looked for.
-    pub fn compiler(&self, kind: CompilerKind) -> bool {
+    pub fn includes_compiler(&self, kind: CompilerKind) -> bool {
         self.compilers.contains(&kind)
     }
 
@@ -65,16 +65,17 @@ impl Wanted {
     /// Visual Studio bundles is one of the places a tool is looked for
     /// (`docs/en/specs/toolchain.md`, "LLVM (clang / clang-cl /
     /// clang-format / clang-tidy)").
-    fn visual_studio(&self, host: HostOs) -> bool {
+    fn looks_for_visual_studio(&self, host: HostOs) -> bool {
         self.compilers
             .iter()
             .any(|kind| kind.uses_msvc_toolset(host))
-            || (host == HostOs::Windows && Tool::ALL.into_iter().any(|tool| self.llvm(tool)))
+            || (host == HostOs::Windows
+                && Tool::ALL.into_iter().any(|tool| self.looks_for_llvm(tool)))
     }
 
     /// Whether the LLVM tool `tool` is looked for: as a compiler, or as a
     /// tool the command runs.
-    fn llvm(&self, tool: Tool) -> bool {
+    fn looks_for_llvm(&self, tool: Tool) -> bool {
         self.tools.contains(&tool)
             || self
                 .compilers
@@ -107,7 +108,7 @@ pub struct Detected {
     /// (GCC)"). [`detect`] leaves it `None`.
     pub gcc: Option<Result<Vec<Gcc>, ToolchainError>>,
     /// What was looked for.
-    pub wanted: Wanted,
+    pub needed: Needed,
 }
 
 impl Detected {
@@ -144,7 +145,7 @@ impl Detected {
     /// reported) look for anything. Visual Studio is searched whenever MSVC
     /// is wanted; whether it was found is for selection to decide.
     pub fn looked_for(&self, kind: CompilerKind) -> bool {
-        if !self.wanted.compiler(kind) {
+        if !self.needed.includes_compiler(kind) {
             return false;
         }
         match kind {
@@ -157,7 +158,7 @@ impl Detected {
     }
 }
 
-/// Finds what `wanted` names of Visual Studio (on Windows) and the LLVM
+/// Finds what `needed` names of Visual Studio (on Windows) and the LLVM
 /// tools, the copies `explicit` names first. LLVM is searched even when
 /// Visual Studio is not found, since its bundled LLVM is only one of the
 /// places looked in.
@@ -165,14 +166,19 @@ pub fn detect(
     env: &Env,
     host: HostOs,
     explicit: &ExplicitPaths,
-    wanted: &Wanted,
+    needed: &Needed,
     run: &dyn Runner,
 ) -> Detected {
     let installs = match host {
-        HostOs::Windows if wanted.visual_studio(host) => msvc::find_installations(env, run),
+        HostOs::Windows if needed.looks_for_visual_studio(host) => {
+            msvc::find_installations(env, run)
+        }
         HostOs::Windows | HostOs::Linux | HostOs::Macos | HostOs::Other(_) => Ok(Vec::new()),
     };
-    let tools: Vec<Tool> = Tool::ALL.into_iter().filter(|&t| wanted.llvm(t)).collect();
+    let tools: Vec<Tool> = Tool::ALL
+        .into_iter()
+        .filter(|&t| needed.looks_for_llvm(t))
+        .collect();
     let found = installs.as_deref().unwrap_or(&[]);
     // Without the variables clang reads options from, which would change
     // what its `--version` and `/?` print (`docs/en/specs/toolchain.md`,
@@ -189,7 +195,7 @@ pub fn detect(
         installs,
         llvm,
         gcc: None,
-        wanted: wanted.clone(),
+        needed: needed.clone(),
     }
 }
 
@@ -1273,7 +1279,7 @@ End of search list.
             &env(),
             HostOs::Linux,
             &ExplicitPaths::default(),
-            &Wanted::every(),
+            &Needed::every(),
             &Nothing,
         );
         assert!(
@@ -1352,7 +1358,7 @@ End of search list.
             &env,
             HostOs::Windows,
             &ExplicitPaths::default(),
-            &Wanted::every(),
+            &Needed::every(),
             &run,
         );
         assert_eq!(detected.installs.unwrap().len(), 1);
@@ -1443,15 +1449,15 @@ End of search list.
     ///
     /// Each makes this test fail.
     #[test]
-    fn detection_runs_only_what_is_wanted() {
+    fn detection_runs_only_what_is_needed() {
         let (_root, env, canned) = every_tool();
-        let ran = |wanted: Wanted| {
+        let ran = |needed: Needed| {
             let run = Noting(&canned, std::sync::Mutex::new(Vec::new()));
             detect(
                 &env,
                 HostOs::Windows,
                 &ExplicitPaths::default(),
-                &wanted,
+                &needed,
                 &run,
             );
             let ran: std::collections::BTreeSet<String> =
@@ -1459,26 +1465,26 @@ End of search list.
             ran.into_iter().collect::<Vec<_>>()
         };
         assert_eq!(
-            ran(Wanted::compilers([CompilerKind::Msvc])),
+            ran(Needed::compilers([CompilerKind::Msvc])),
             ["cl.exe", "vswhere.exe"]
         );
         assert_eq!(
-            ran(Wanted::compilers([CompilerKind::Clang])),
+            ran(Needed::compilers([CompilerKind::Clang])),
             ["cl.exe", "clang.exe", "vswhere.exe"]
         );
         // GCC is found by the build crate; nothing here runs for it.
-        assert!(ran(Wanted::compilers([CompilerKind::Gcc])).is_empty());
+        assert!(ran(Needed::compilers([CompilerKind::Gcc])).is_empty());
         // Visual Studio too, for the clang-format it bundles.
         assert_eq!(
-            ran(Wanted::tool(Tool::ClangFormat)),
+            ran(Needed::only_tool(Tool::ClangFormat)),
             ["cl.exe", "clang-format.exe", "vswhere.exe"]
         );
         assert_eq!(
-            ran(Wanted::compilers([CompilerKind::Msvc]).and(Tool::ClangTidy)),
+            ran(Needed::compilers([CompilerKind::Msvc]).with_tool(Tool::ClangTidy)),
             ["cl.exe", "clang-tidy.exe", "vswhere.exe"]
         );
         assert_eq!(
-            ran(Wanted::every()),
+            ran(Needed::every()),
             [
                 "cl.exe",
                 "clang-format.exe",
@@ -1487,6 +1493,40 @@ End of search list.
                 "vswhere.exe"
             ]
         );
+    }
+
+    /// Each compiler found as an LLVM tool is found as its own, and a
+    /// compiler that is not one asks for no LLVM tool; a kind not needed
+    /// was not looked for, so it is never reported as not found.
+    ///
+    /// Mutations:
+    /// - find clang-cl or Apple Clang as another tool, or as none
+    /// - take a kind not needed as looked for
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_compiler_is_looked_for_as_its_own_tool() {
+        for (kind, tool) in [
+            (CompilerKind::Clang, Some(Tool::Clang)),
+            (CompilerKind::ClangCl, Some(Tool::ClangCl)),
+            (CompilerKind::AppleClang, Some(Tool::AppleClang)),
+            (CompilerKind::Msvc, None),
+            (CompilerKind::Gcc, None),
+        ] {
+            let needed = Needed::compilers([kind]);
+            let looked: Vec<Tool> = (Tool::ALL.into_iter())
+                .filter(|&t| needed.looks_for_llvm(t))
+                .collect();
+            assert_eq!(looked, tool.into_iter().collect::<Vec<_>>(), "{kind:?}");
+        }
+        let detected = detect(
+            &Env::from_pairs([], NameCase::Insensitive),
+            HostOs::Linux,
+            &ExplicitPaths::default(),
+            &Needed::compilers([CompilerKind::Gcc]),
+            &Nothing,
+        );
+        assert!(!detected.looked_for(CompilerKind::Clang));
     }
 
     /// A path written in `[toolchain.paths]` for a tool the command does not
@@ -1503,10 +1543,10 @@ End of search list.
             clang_tidy: Some(root.path().join("missing").join("clang-tidy.exe")),
             ..ExplicitPaths::default()
         };
-        let llvm = |wanted: Wanted| detect(&env, HostOs::Windows, &explicit, &wanted, &canned).llvm;
-        assert!(llvm(Wanted::compilers([CompilerKind::Msvc])).is_ok());
+        let llvm = |needed: Needed| detect(&env, HostOs::Windows, &explicit, &needed, &canned).llvm;
+        assert!(llvm(Needed::compilers([CompilerKind::Msvc])).is_ok());
         assert!(matches!(
-            llvm(Wanted::compilers([CompilerKind::Msvc]).and(Tool::ClangTidy)),
+            llvm(Needed::compilers([CompilerKind::Msvc]).with_tool(Tool::ClangTidy)),
             Err(ToolchainError::ConfiguredToolMissing { .. })
         ));
     }
@@ -1610,7 +1650,7 @@ End of search list.
                 Err(missing())
             },
             gcc: gcc.map(|ok| if ok { Ok(Vec::new()) } else { Err(missing()) }),
-            wanted: Wanted::every(),
+            needed: Needed::every(),
         };
         let looked = |d: &Detected| -> Vec<bool> {
             CompilerKind::ALL.iter().map(|&k| d.looked_for(k)).collect()

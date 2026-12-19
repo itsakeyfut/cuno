@@ -89,7 +89,7 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
         &env,
         host,
         &runner,
-        &cuno_build::toolchain::wanted_by([&settings.compiler], host),
+        &cuno_build::toolchain::needed_by([&settings.compiler], host),
     );
     let found = detected.found(settings.msvc_path());
     let selected =

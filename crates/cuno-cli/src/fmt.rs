@@ -50,8 +50,8 @@ pub fn fmt(
         .map_or_else(|| chosen[0].root().to_owned(), |w| w.root.clone());
 
     let runner = SystemRunner::new();
-    let wanted = cuno_toolchain::prepare::Wanted::tool(Tool::ClangFormat);
-    let llvm = toolchain::detect(Some(&settings), env, host, &runner, &wanted)
+    let needed = cuno_toolchain::prepare::Needed::only_tool(Tool::ClangFormat);
+    let llvm = toolchain::detect(Some(&settings), env, host, &runner, &needed)
         .llvm
         .map_err(boxed)?;
     let clang_format = select::select_tool(Tool::ClangFormat, &llvm, host).map_err(boxed)?;

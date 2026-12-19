@@ -1376,6 +1376,37 @@ fn a_configured_tool_the_build_does_not_run_does_not_stop_it() {
     );
 }
 
+/// A compiler name cuno does not know is the error reported, not a
+/// problem with a configured tool nothing will use, as nothing is looked
+/// for (docs/en/specs/toolchain.md, "Detection").
+///
+/// Mutation: look for every tool when the name is unknown; this test
+/// fails.
+#[test]
+fn an_unknown_compiler_is_reported_before_any_configured_tool() {
+    let project = Project::new()
+        .file("Cuno.toml", MANIFEST)
+        .file("src/main.cpp", "int main() {}\n");
+    let missing = project.path().join("nope").join("clang");
+    std::fs::create_dir_all(project.path().join(".cuno")).unwrap();
+    std::fs::write(
+        project.path().join(".cuno").join("config.toml"),
+        format!(
+            "[toolchain.paths]\nclang = \"{}\"\n",
+            missing.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    let run = project.cuno(&["build", "--compiler", "tcc"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: --compiler names `tcc`, which is not a compiler cuno knows"),
+        "{}",
+        run.stderr
+    );
+}
+
 /// When cuno colors its output, Clang's diagnostics are colored too, and
 /// with color off nothing is (docs/en/specs/commands.md, "Format").
 ///

@@ -403,9 +403,9 @@ pub(crate) fn selected(
             .map(|package| cuno_build::toolchain::member_choices(settings, package))
             .collect()
     };
-    let wanted = cuno_build::toolchain::wanted_by(&choices, host);
+    let needed = cuno_build::toolchain::needed_by(&choices, host);
     let runner = cuno_toolchain::SystemRunner::new();
-    let detected = cuno_build::toolchain::detect(Some(settings), env, host, &runner, &wanted);
+    let detected = cuno_build::toolchain::detect(Some(settings), env, host, &runner, &needed);
     let found = detected.found(settings.msvc_path());
     if packages.is_empty() {
         return cuno_toolchain::select::select(
