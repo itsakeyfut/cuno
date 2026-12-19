@@ -514,7 +514,12 @@ fn perform(
     if let Some(records) = records {
         records.forget(step);
     }
-    let started = SystemTime::now();
+    // The start on cuno's clock first, then the probe on the file system's:
+    // an input modified between the two is taken as during the step.
+    let started = crate::state::Started {
+        process: SystemTime::now(),
+        probe: records.and_then(|_| crate::state::start_probe(&step.output)),
+    };
     // As it is shown, so what is kept is what was shown.
     let output = without_echo(step, run(step, (env, rule_env), cwd, spawner, on_line));
 
@@ -1955,20 +1960,36 @@ mod tests {
         )
     }
 
-    /// A source saved just before its step starts leaves the step
-    /// unrecorded, so the next build compiles it again: only what this
-    /// build's rules wrote is recorded with no margin
-    /// (`docs/en/specs/build.md`, "Deciding what changed").
+    /// A source saved just before its step starts, with a time finer than
+    /// a second, is recorded: the build right after an edit leaves nothing
+    /// to compile on the next one (`docs/en/specs/build.md`, "Deciding what
+    /// changed"). The time is set half a second back rather than left to
+    /// the write, since a clock that ticks coarsely can stamp the source and
+    /// the start probe alike, which counts as during the step.
     ///
-    /// Mutation: record every input with no margin; this test fails.
+    /// Mutation: judge inputs by cuno's clock less two seconds, without the
+    /// start probe; this test fails.
     #[test]
-    fn a_source_saved_just_before_its_step_leaves_it_unrecorded() {
+    fn a_source_saved_just_before_its_step_is_recorded() {
         let (root, graph, spawner) = compile_case(Box::new(|| {}));
         let root = root.path();
-        std::fs::write(root.join("a.cpp"), "int aa;").unwrap();
+        let source = root.join("a.cpp");
+        std::fs::write(&source, "int aa;").unwrap();
+        let mut saved = std::time::SystemTime::now() - Duration::from_millis(500);
+        if saved
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos()
+            == 0
+        {
+            saved -= Duration::from_millis(1);
+        }
+        (std::fs::File::options().write(true).open(&source).unwrap())
+            .set_modified(saved)
+            .unwrap();
         assert_eq!(build(root, &graph, &spawner), Ok(()));
         assert_eq!(build(root, &graph, &spawner), Ok(()));
-        assert_eq!(spawner.runs.load(Ordering::SeqCst), 2);
+        assert_eq!(spawner.runs.load(Ordering::SeqCst), 1);
     }
 
     /// With records, a step that succeeded is skipped until its source or a
@@ -2034,6 +2055,34 @@ mod tests {
         assert_eq!(build(root.path(), &graph, &spawner), Ok(()));
         assert_eq!(build(root.path(), &graph, &spawner), Ok(()));
         assert_eq!(spawner.runs.load(Ordering::SeqCst), 2);
+    }
+
+    /// A source saved at any moment while its compile runs, from the moment
+    /// it starts on, is caught by the start probe: the next build compiles
+    /// it again. The moment is swept, as a race passes or fails by timing
+    /// (`docs/en/specs/build.md`, "Deciding what changed").
+    ///
+    /// Mutation: make the start probe after the step has run; this test
+    /// fails.
+    #[test]
+    fn a_source_saved_at_any_moment_of_its_compile_is_caught() {
+        for delay in [0, 1, 2, 5, 10] {
+            let saved = std::sync::Arc::new(Mutex::new(None::<PathBuf>));
+            let during = {
+                let saved = saved.clone();
+                Box::new(move || {
+                    if let Some(source) = saved.lock().unwrap().take() {
+                        std::thread::sleep(Duration::from_millis(delay));
+                        std::fs::write(source, "int saved;").unwrap();
+                    }
+                })
+            };
+            let (root, graph, spawner) = compile_case(during);
+            *saved.lock().unwrap() = Some(root.path().join("a.cpp"));
+            assert_eq!(build(root.path(), &graph, &spawner), Ok(()));
+            assert_eq!(build(root.path(), &graph, &spawner), Ok(()));
+            assert_eq!(spawner.runs.load(Ordering::SeqCst), 2, "{delay} ms");
+        }
     }
 
     /// A step with no jobs to run on still runs: `jobs` of 0 is taken as 1.
