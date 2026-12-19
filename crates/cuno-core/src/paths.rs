@@ -380,6 +380,8 @@ mod tests {
     /// Mutations:
     /// - fold the listed name as a part that does not exist
     /// - make a child of a directory that does not exist
+    /// - take the directory of a place as existing, or as not existing,
+    ///   whatever the place
     ///
     /// Each makes this test fail.
     #[test]
@@ -396,6 +398,22 @@ mod tests {
         assert!(child.within(&Place::of(&dir, case)));
         let missing = Place::of(&dir.join("missing"), case);
         assert!(missing.listed_child(OsStr::new("File.H")).is_none());
+        // The directory of a place keeps whether it exists.
+        assert!(
+            resolved
+                .parent()
+                .unwrap()
+                .listed_child(OsStr::new("File.H"))
+                .is_some()
+        );
+        let deeper = Place::of(&dir.join("missing").join("deeper"), case);
+        assert!(
+            deeper
+                .parent()
+                .unwrap()
+                .listed_child(OsStr::new("File.H"))
+                .is_none()
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
