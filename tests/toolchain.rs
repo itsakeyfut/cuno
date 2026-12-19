@@ -420,15 +420,16 @@ fn list_marks_no_compiler_where_a_member_selects_none() {
     assert!(run.stderr.contains("`nonesuch`"), "{}", run.stderr);
 }
 
-/// A member whose `Cuno.toml` cannot be read is an error to the list and to
-/// the default, as any configuration that cannot be read is, and the
-/// default is not written (`docs/en/specs/commands.md`, "`cuno toolchain
-/// list`").
+/// A member whose `Cuno.toml` misspells a key is an error to the list and
+/// to the default, as it is to every command that reads the member, and
+/// the default is not written (`docs/en/specs/manifest.md`, "Unknown
+/// keys").
 ///
-/// Mutation: pass over a member that cannot be read; this test fails.
+/// Mutation: warn about the misspelt key rather than refuse it; this test
+/// fails.
 #[test]
-fn a_member_that_cannot_be_read_is_an_error() {
-    let p = support::workspace_of(&[("a", "")], "").file("a/Cuno.toml", "[package\n");
+fn a_member_with_a_misspelt_key_is_an_error() {
+    let p = support::workspace_of(&[("a", "[toolchain]\ncompilr = \"clang\"\n")], "");
     let run = toolchain(&p, &["toolchain", "list"], &[]);
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     let run = toolchain(&p, &["toolchain", "default", "clang"], &[]);

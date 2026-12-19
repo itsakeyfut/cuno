@@ -1795,10 +1795,11 @@ fn members_that_select_different_compilers_are_a_problem() {
          clang-cl = \">=999\"\ngcc = \">=999\"\napple-clang = \">=999\"\n",
         uses(first)
     );
-    // A member that selects none, from another member and from itself: the
-    // error names the version requirement no copy meets.
-    let p = support::workspace_of(&[("a", &uses(first)), ("b", &none)], "");
-    for dir in ["a", "b"] {
+    // A member that selects none, diagnosed at the root, where it is the
+    // first, and from another member: the error names the version
+    // requirement no copy meets.
+    let p = support::workspace_of(&[("a", &none), ("b", &uses(first))], "");
+    for dir in [".", "b"] {
         let run = doctor_in(&p, dir);
         assert_eq!(run.code, Some(1), "{dir}: {}", run.stderr);
         assert!(run.stderr.contains(">=999"), "{dir}: {}", run.stderr);
