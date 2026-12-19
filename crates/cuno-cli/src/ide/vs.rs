@@ -91,13 +91,21 @@ fn windows(path: &Path) -> String {
     path.display().to_string().replace('/', "\\")
 }
 
-/// What IntelliSense reads for `package` on MSVC: the include
-/// directories, including those its rules write into, the definitions, and
-/// the standard switch with the settings' `flags`, from the settings an
-/// editor is given, as in compile_commands.json
-/// (`cuno_build::pipeline::editor_compile`). IntelliSense describes cl's
-/// compile, whichever compiler builds (`docs/en/specs/commands.md`, "`cuno
-/// ide vs`").
+/// `option` as one argument of a Windows command line.
+fn quoted(option: &std::ffi::OsStr) -> String {
+    let units: Vec<u16> = option.to_string_lossy().encode_utf16().collect();
+    let mut out = Vec::new();
+    cuno_core::quoting::windows_quoted(&units, &mut out);
+    String::from_utf16_lossy(&out)
+}
+
+/// What IntelliSense reads for `package`, as cl would compile it: the
+/// include directories, those its rules write into among them, the
+/// definitions, and the standard switch followed by the settings' `flags`.
+/// They come from the settings an editor is given, as in
+/// compile_commands.json (`cuno_build::pipeline::editor_compile`). Each
+/// option is quoted by Windows' command-line rules, which split
+/// `AdditionalOptions` into options, so a flag holding a space stays one.
 fn intellisense(
     package: &ResolvedPackage,
     target: Target,
@@ -107,6 +115,9 @@ fn intellisense(
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
     let settings = editor_compile(
         package,
+        // Always cl's, not the compiler that builds: IntelliSense models
+        // cl (`docs/en/specs/commands.md`, "`cuno ide vs`"). Allowed by
+        // `tests/architecture.rs`.
         CompilerKind::Msvc,
         package.manifest.package.lang,
         target,
@@ -122,7 +133,7 @@ fn intellisense(
             .map(|d| text(d.as_os_str()))
             .collect(),
         view.defines,
-        view.options.iter().map(|o| text(o)).collect(),
+        view.options.iter().map(|o| quoted(o)).collect(),
     )
 }
 

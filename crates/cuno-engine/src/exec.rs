@@ -111,7 +111,7 @@ pub fn response_file<'a>(
         }
         let arg = units(arg);
         match quoting {
-            Quoting::Windows => windows_quoted(&arg, &mut text),
+            Quoting::Windows => cuno_core::quoting::windows_quoted(&arg, &mut text),
             Quoting::Gnu => gnu_quoted(&arg, &mut text),
         }
     }
@@ -124,38 +124,6 @@ pub fn response_file<'a>(
             .collect(),
         Quoting::Gnu => String::from_utf16_lossy(&text).into_bytes(),
     }
-}
-
-/// `arg` quoted so that Windows' command-line rules read it back unchanged:
-/// as it is when it holds no space, tab or quote, else in quotes, with a
-/// quote and the backslashes before it each escaped with a backslash.
-fn windows_quoted(arg: &[u16], out: &mut Vec<u16>) {
-    let [quote, backslash, space, tab] = (*b"\"\\ \t").map(u16::from);
-    if !arg.is_empty() && !arg.iter().any(|&c| c == quote || c == space || c == tab) {
-        out.extend_from_slice(arg);
-        return;
-    }
-    out.push(quote);
-    let mut backslashes = 0;
-    for &c in arg {
-        if c == backslash {
-            backslashes += 1;
-            continue;
-        }
-        // Backslashes are literal unless a quote follows.
-        let doubled = if c == quote {
-            backslashes * 2 + 1
-        } else {
-            backslashes
-        };
-        out.extend(std::iter::repeat_n(backslash, doubled));
-        out.push(c);
-        backslashes = 0;
-    }
-    // Trailing backslashes are doubled before the closing quote, so none
-    // of them escapes it.
-    out.extend(std::iter::repeat_n(backslash, backslashes * 2));
-    out.push(quote);
 }
 
 /// `arg` quoted so that GNU's rules read it back unchanged: in quotes, each

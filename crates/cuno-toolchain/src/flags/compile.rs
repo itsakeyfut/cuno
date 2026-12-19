@@ -248,7 +248,9 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
 }
 
 /// The macros a compile of `input` defines, in the order its command line
-/// defines them: the settings' own, then those cuno adds.
+/// defines them: the settings' own, then those cuno adds. [`compile_flags`]
+/// and [`editor_view`] both read them here, so an editor is told the
+/// macros the compile defines.
 fn defines<'a>(input: &CompileInput<'a>) -> Vec<&'a str> {
     let (build, profile) = (input.build, input.profile);
     let mut defines: Vec<&str> = build.defines.iter().map(String::as_str).collect();
@@ -266,8 +268,10 @@ fn defines<'a>(input: &CompileInput<'a>) -> Vec<&'a str> {
     defines
 }
 
-/// The include directories of a compile of `input` whose warnings are
-/// shown, in order: cuno's own, then the settings'.
+/// The include directories a compile of `input` passes with `/I` or `-I`,
+/// in order: cuno's own, then the settings'. The `system_include_dirs`,
+/// passed with `/external:I` or `-isystem`, come after them. Shared with
+/// [`editor_view`] as [`defines`] is.
 fn include_dirs<'a>(input: &CompileInput<'a>) -> impl Iterator<Item = &'a PathBuf> {
     input.include_dirs.iter().chain(&input.build.include_dirs)
 }
@@ -278,11 +282,15 @@ fn include_dirs<'a>(input: &CompileInput<'a>) -> impl Iterator<Item = &'a PathBu
 /// vs`").
 #[derive(Debug, PartialEq, Eq)]
 pub struct EditorView {
-    /// Every include directory, those whose warnings are hidden last.
+    /// Every include directory: those passed with `/I` or `-I`, then the
+    /// `system_include_dirs`.
     pub include_dirs: Vec<PathBuf>,
     /// The macros defined, as `NAME` or `NAME=value`.
     pub defines: Vec<String>,
-    /// The standard switch, then the settings' `flags` as written.
+    /// The standard switch, then the settings' `flags` as written. A `/D` or
+    /// `/I` in `flags` is left there, not moved into `defines` or
+    /// `include_dirs`: the editor reads it where it is
+    /// (`docs/en/specs/commands.md`, "`cuno ide vs`").
     pub options: Vec<OsString>,
 }
 

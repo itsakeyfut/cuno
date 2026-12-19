@@ -106,8 +106,9 @@ impl CompilerKind {
         }
     }
 
-    /// Whether it reports a diagnostic as cl does (`file(line,col): error
-    /// C1234: ...`), which VS Code's `$msCompile` problem matcher reads.
+    /// Whether it gives a diagnostic's place as cl does, `file(line)` or
+    /// `file(line,col)`, rather than `file:line:col`. Only cl adds a code
+    /// such as `C2065` after the severity.
     pub fn reports_like_msvc(self) -> bool {
         match self {
             CompilerKind::Msvc | CompilerKind::ClangCl => true,
@@ -474,6 +475,23 @@ impl CompilerKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// cl and clang-cl give a diagnostic's place in parentheses; clang, GCC
+    /// and Apple Clang after colons.
+    ///
+    /// Mutation: answer any kind the other way; this test fails.
+    #[test]
+    fn the_kinds_that_give_a_place_as_cl_does() {
+        for (kind, like_cl) in [
+            (CompilerKind::Msvc, true),
+            (CompilerKind::ClangCl, true),
+            (CompilerKind::Clang, false),
+            (CompilerKind::Gcc, false),
+            (CompilerKind::AppleClang, false),
+        ] {
+            assert_eq!(kind.reports_like_msvc(), like_cl, "{kind:?}");
+        }
+    }
 
     /// Each compiler's PCH scheme: cl's for cl and clang-cl, GCC's `.gch`,
     /// and Clang's `.pch` for both Clang and Apple Clang.
