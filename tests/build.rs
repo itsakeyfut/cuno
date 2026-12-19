@@ -1336,6 +1336,81 @@ fn the_build_uses_the_configured_toolchain_paths() {
     }
 }
 
+/// A `[toolchain.paths]` entry for a tool a command does not run is not
+/// checked by it: a missing clang-tidy does not stop a build, and stops
+/// `cuno lint`, which runs it, with the setting named
+/// (docs/en/specs/toolchain.md, "Detection").
+///
+/// Mutation: check every configured path whatever the command runs; this
+/// test fails.
+#[test]
+fn a_configured_tool_the_build_does_not_run_does_not_stop_it() {
+    // The host's default compiler, which each CI runner has.
+    let (name, compiler) = if cfg!(windows) {
+        ("msvc", Compiler::Msvc)
+    } else if cfg!(target_os = "macos") {
+        ("apple-clang", Compiler::AppleClang)
+    } else {
+        ("gcc", Compiler::Gcc)
+    };
+    if !here(compiler) {
+        return;
+    }
+    let project = Project::new()
+        .file("Cuno.toml", MANIFEST)
+        .file("src/main.cpp", "int main() {}\n");
+    let missing = project.path().join("nope").join("clang-tidy");
+    std::fs::create_dir_all(project.path().join(".cuno")).unwrap();
+    std::fs::write(
+        project.path().join(".cuno").join("config.toml"),
+        format!(
+            "[toolchain.paths]\nclang-tidy = \"{}\"\n",
+            missing.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    let build = project.cuno(&["build", "--compiler", name]);
+    assert_eq!(build.code, Some(0), "{}", build.stderr);
+    let lint = project.cuno(&["lint", "--compiler", name]);
+    assert_eq!(lint.code, Some(3), "{}", lint.stderr);
+    assert!(
+        lint.stderr.contains("[toolchain.paths] clang-tidy"),
+        "{}",
+        lint.stderr
+    );
+}
+
+/// A compiler name cuno does not know is the error reported, not a
+/// problem with a configured tool nothing will use, as nothing is looked
+/// for (docs/en/specs/toolchain.md, "Detection").
+///
+/// Mutation: look for every tool when the name is unknown; this test
+/// fails.
+#[test]
+fn an_unknown_compiler_is_reported_before_any_configured_tool() {
+    let project = Project::new()
+        .file("Cuno.toml", MANIFEST)
+        .file("src/main.cpp", "int main() {}\n");
+    let missing = project.path().join("nope").join("clang");
+    std::fs::create_dir_all(project.path().join(".cuno")).unwrap();
+    std::fs::write(
+        project.path().join(".cuno").join("config.toml"),
+        format!(
+            "[toolchain.paths]\nclang = \"{}\"\n",
+            missing.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    let run = project.cuno(&["build", "--compiler", "tcc"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error: --compiler names `tcc`, which is not a compiler cuno knows"),
+        "{}",
+        run.stderr
+    );
+}
+
 /// When cuno colors its output, Clang's diagnostics are colored too, and
 /// with color off nothing is (docs/en/specs/commands.md, "Format").
 ///

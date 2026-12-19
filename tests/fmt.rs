@@ -423,3 +423,28 @@ fn make_file_link(link: &std::path::Path, to: &std::path::Path) -> bool {
     std::os::unix::fs::symlink(to, link).unwrap();
     true
 }
+
+/// A `[toolchain.paths]` entry for a tool `cuno fmt` does not run is not
+/// checked by it: a missing clang-tidy does not stop it
+/// (docs/en/specs/toolchain.md, "Detection").
+///
+/// Mutation: look for every tool in `cuno fmt`; this test fails.
+#[test]
+fn fmt_does_not_check_the_tools_it_does_not_run() {
+    if require_llvm_tool("clang-format").is_none() {
+        return;
+    }
+    let project = package();
+    let missing = project.path().join("nope").join("clang-tidy");
+    std::fs::create_dir_all(project.home()).unwrap();
+    std::fs::write(
+        project.home().join("config.toml"),
+        format!(
+            "[toolchain.paths]\nclang-tidy = \"{}\"\n",
+            missing.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    let run = project.cuno(&["fmt"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}

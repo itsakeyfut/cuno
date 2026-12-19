@@ -19,10 +19,10 @@ use cuno_manifest::{Lang, LibKind, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{Mode, ToolContext, check_standard};
 use cuno_toolchain::gcc::find_gcc;
-use cuno_toolchain::llvm::LlvmTool;
+use cuno_toolchain::llvm::{LlvmTool, Tool};
 
 use cuno_toolchain::msvc::Registry;
-use cuno_toolchain::prepare::{self, Detected, Prepared};
+use cuno_toolchain::prepare::{self, Detected, Needed, Prepared};
 use cuno_toolchain::probe::{self as stl, ProbeInputs};
 use cuno_toolchain::select::{self, Choices, LlvmChoice, Selected};
 use cuno_toolchain::{HostOs, Runner, Target, ToolchainError};
@@ -69,22 +69,20 @@ pub fn differing_compilers(selections: &[(String, Selected)]) -> Option<[(String
     ])
 }
 
-/// Detects Visual Studio and the LLVM tools, and GCC when `gcc` is set,
+/// Detects what `needed` names of Visual Studio, the LLVM tools and GCC,
 /// the copies `[toolchain.paths]` names first; none are named when the
-/// settings could not be read. GCC is searched for only on request,
-/// because finding it runs each copy (`docs/en/specs/toolchain.md`, "MinGW
-/// (GCC)"): a command passes `true` only when GCC is wanted, or when it
-/// shows every compiler.
+/// settings could not be read. A command looks for only what it uses
+/// (`docs/en/specs/toolchain.md`, "Detection").
 pub fn detect(
     settings: Option<&Settings>,
     env: &Env,
     host: HostOs,
     runner: &dyn Runner,
-    gcc: bool,
+    needed: &Needed,
 ) -> Detected {
     let explicit = settings.map(Settings::llvm_paths).unwrap_or_default();
-    let mut detected = prepare::detect(env, host, &explicit, runner);
-    if gcc {
+    let mut detected = prepare::detect(env, host, &explicit, needed, runner);
+    if needed.looks_for_gcc() {
         detected.gcc = Some(match host {
             // GCC is not available on macOS, where `/usr/bin/gcc` is Apple
             // Clang's shim, which opens an install dialog on a machine
@@ -97,6 +95,16 @@ pub fn detect(
         });
     }
     detected
+}
+
+/// What a command that selects a compiler from each of `choices` looks
+/// for: the compilers they name (`docs/en/specs/toolchain.md`,
+/// "Detection"). A name cuno does not know adds nothing: selection reports
+/// it.
+pub fn needed_by<'a>(choices: impl IntoIterator<Item = &'a Choices>, host: HostOs) -> Needed {
+    Needed::compilers(
+        (choices.into_iter()).filter_map(|choices| choices.kind(host).ok().map(|(kind, _)| kind)),
+    )
 }
 
 /// The directory of cuno's bundled headers that a build puts on the
@@ -328,9 +336,9 @@ pub struct Ready {
 }
 
 /// What a toolchain is made ready for: it names the scratch directories
-/// (`cuno-build-…`, `cuno-lint-…`), decides whether GCC is searched for
-/// when it is not wanted, and only a build runs the compiler, which needs
-/// the temporary directory itself.
+/// (`cuno-build-…`, `cuno-lint-…`), decides what detection looks for, and
+/// only a build runs the compiler, which needs the temporary directory
+/// itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadyFor {
     /// `cuno build`, `run` and `test`: the compiler runs, on the
@@ -356,13 +364,17 @@ impl ReadyFor {
         }
     }
 
-    /// Whether every compiler is searched for, not only the one wanted
-    /// (`docs/en/specs/toolchain.md`, "MinGW (GCC)": finding GCC runs it,
-    /// so a build searches for it only when it is wanted).
-    fn looks_for_every_compiler(self) -> bool {
-        match self {
-            ReadyFor::Build | ReadyFor::Check | ReadyFor::Lint => false,
-            ReadyFor::Doctor => true,
+    /// What the command looks for when `chosen` is the compiler it selects
+    /// (`docs/en/specs/toolchain.md`, "Detection"): that compiler, with
+    /// clang-tidy for lint, and everything for doctor. A compiler name cuno
+    /// does not know needs nothing looked for: selection reports the name,
+    /// and no problem with an unrelated tool comes before it.
+    fn needs(self, chosen: Option<CompilerKind>) -> Needed {
+        match (self, chosen) {
+            (ReadyFor::Doctor, _) => Needed::every(),
+            (_, None) => Needed::compilers([]),
+            (ReadyFor::Build | ReadyFor::Check, Some(kind)) => Needed::compilers([kind]),
+            (ReadyFor::Lint, Some(kind)) => Needed::compilers([kind]).with_tool(Tool::ClangTidy),
         }
     }
 
@@ -491,13 +503,7 @@ pub fn steps(
     // it is wanted. A name cuno does not know is reported by selection,
     // below.
     let wanted = choices.kind(host).ok().map(|(kind, _)| kind);
-    let detected = detect(
-        settings,
-        env,
-        host,
-        runner,
-        ready_for.looks_for_every_compiler() || wanted.is_some_and(CompilerKind::found_by_running),
-    );
+    let detected = detect(settings, env, host, runner, &ready_for.needs(wanted));
     if let Err(error) = &detected.installs
         && wanted.is_none_or(|kind| kind.uses_msvc_toolset(host))
     {
@@ -523,6 +529,14 @@ pub fn steps(
     let selected = match select::select(choices, found, &constraints, host) {
         Ok(selected) => selected,
         Err(error) => {
+            let error = prepare::offering_clang(
+                error,
+                choices,
+                &constraints,
+                host,
+                &surveyed.detected,
+                &|needed| detect(settings, env, host, runner, needed),
+            );
             let vs_reported = matches!(error, ToolchainError::VisualStudioNotAt { .. });
             let vs_error = vs_reported || matches!(error, ToolchainError::NoVisualStudio);
             // Already reported: detection fails only when there is no
@@ -1430,6 +1444,63 @@ mod tests {
         }
     }
 
+    /// Answers `clang --version` as a Clang building for Linux, and nothing
+    /// else.
+    struct LinuxClang;
+    impl Runner for LinuxClang {
+        fn run(
+            &self,
+            program: &Path,
+            _: &[&std::ffi::OsStr],
+            _: &Env,
+        ) -> std::io::Result<cuno_toolchain::Output> {
+            match program.file_name().and_then(std::ffi::OsStr::to_str) {
+                Some("clang") => Ok(cuno_toolchain::Output {
+                    success: true,
+                    stdout: b"clang version 18.1.0\nTarget: x86_64-pc-linux-gnu\n".to_vec(),
+                    stderr: Vec::new(),
+                }),
+                _ => Err(std::io::Error::other("not answered")),
+            }
+        }
+    }
+
+    /// On Linux, a build that selects GCC, by default, where none is found
+    /// still offers the Clang it finds, though it looked for GCC alone:
+    /// Clang is looked for once GCC is missing (`docs/en/specs/toolchain.md`,
+    /// "Linux").
+    ///
+    /// Mutation: report the selection's error as it is, without looking for
+    /// Clang; this test fails.
+    #[test]
+    fn a_missing_gcc_on_linux_offers_the_clang_found() {
+        let dir = tempfile::tempdir().unwrap();
+        gcc_stand_in(&dir.path().join("clang"));
+        let env = Env::from_pairs(
+            [("PATH".into(), dir.path().as_os_str().to_owned())],
+            NameCase::host(),
+        );
+        let error = steps(
+            ReadyFor::Build,
+            None,
+            &Choices::default(),
+            None,
+            Profile::DEV,
+            dir.path(),
+            &env,
+            HostOs::Linux,
+            Target::native(HostOs::Linux).unwrap(),
+            dir.path(),
+            &LinuxClang,
+            &cuno_toolchain::msvc::SystemRegistry,
+            &mut Recording::default(),
+        )
+        .err()
+        .expect("no GCC stops the build");
+        let help = error.helps().join("\n");
+        assert!(help.contains("build with the clang found"), "{help}");
+    }
+
     /// After a problem the sink continues past (a standard GCC 10 cannot
     /// build), the steps that do not need the failed one still run, so
     /// doctor also sees the environment fail; a sink that stops (the
@@ -1810,32 +1881,71 @@ mod tests {
         );
     }
 
-    /// What each command makes ready decides whether every GCC is run during
-    /// detection, and whether the temporary directory is checked for the
-    /// compiler: only doctor looks for every compiler, only a build runs
-    /// the compiler afterwards.
+    /// What each command makes ready decides what it looks for and whether
+    /// the temporary directory is checked for the compiler: a build and a
+    /// check look for the compiler they select alone, lint for it and
+    /// clang-tidy, doctor for everything; a command whose compiler is a name
+    /// cuno does not know looks for nothing, as selection reports the name;
+    /// only a build runs the compiler afterwards
+    /// (`docs/en/specs/toolchain.md`, "Detection").
     ///
-    /// Mutation: let lint look for every compiler (or doctor not), or check
-    /// the temporary directory for lint or doctor; this test fails.
+    /// Mutations:
+    /// - look for everything when building or checking
+    /// - leave clang-tidy out for lint
+    /// - look for the selected compiler alone for doctor
+    /// - look for everything when the name is unknown
+    /// - check the temporary directory for lint or doctor
+    ///
+    /// Each makes this test fail.
     #[test]
     fn what_each_command_makes_ready_for() {
-        let answers: Vec<(ReadyFor, bool, bool)> = [
+        let msvc = Some(CompilerKind::Msvc);
+        let answers: Vec<(ReadyFor, Needed, bool)> = [
             ReadyFor::Build,
             ReadyFor::Check,
             ReadyFor::Lint,
             ReadyFor::Doctor,
         ]
         .into_iter()
-        .map(|r| (r, r.looks_for_every_compiler(), r.runs_the_compiler()))
+        .map(|r| (r, r.needs(msvc), r.runs_the_compiler()))
         .collect();
+        let alone = Needed::compilers([CompilerKind::Msvc]);
         assert_eq!(
             answers,
             [
-                (ReadyFor::Build, false, true),
-                (ReadyFor::Check, false, true),
-                (ReadyFor::Lint, false, false),
-                (ReadyFor::Doctor, true, false),
+                (ReadyFor::Build, alone.clone(), true),
+                (ReadyFor::Check, alone.clone(), true),
+                (ReadyFor::Lint, alone.with_tool(Tool::ClangTidy), false),
+                (ReadyFor::Doctor, Needed::every(), false),
             ]
+        );
+        assert_eq!(ReadyFor::Build.needs(None), Needed::compilers([]));
+        assert_eq!(ReadyFor::Doctor.needs(None), Needed::every());
+    }
+
+    /// A command that selects from several choices looks for each compiler
+    /// they select, the automatic default included; a name cuno does not
+    /// know adds nothing, as selection reports it
+    /// (`docs/en/specs/toolchain.md`, "Detection").
+    ///
+    /// Mutations:
+    /// - look for everything whatever is chosen
+    /// - look for everything, or for nothing, when one name is unknown
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn what_is_needed_follows_every_choice() {
+        let named = |name: &str| Choices {
+            cli: Some(name.to_owned()),
+            ..Choices::default()
+        };
+        assert_eq!(
+            needed_by([&named("gcc"), &Choices::default()], HostOs::Windows),
+            Needed::compilers([CompilerKind::Gcc, CompilerKind::Msvc])
+        );
+        assert_eq!(
+            needed_by([&named("gcc"), &named("tcc")], HostOs::Windows),
+            Needed::compilers([CompilerKind::Gcc])
         );
     }
 

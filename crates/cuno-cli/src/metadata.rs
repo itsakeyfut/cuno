@@ -386,9 +386,6 @@ pub(crate) fn selected(
     host: HostOs,
     warnings: &mut Vec<String>,
 ) -> Option<cuno_toolchain::select::Selected> {
-    let runner = cuno_toolchain::SystemRunner::new();
-    let detected = cuno_build::toolchain::detect(Some(settings), env, host, &runner, true);
-    let found = detected.found(settings.msvc_path());
     // Every member is checked, as a workspace uses one compiler whichever
     // member is built (`manifest.md`, "What is shared"); a workspace with
     // no members is checked against its own settings.
@@ -397,6 +394,19 @@ pub(crate) fn selected(
     } else {
         settings.project.iter().collect()
     };
+    // Only the compilers they select are looked for (`toolchain.md`,
+    // "Detection").
+    let choices: Vec<_> = if packages.is_empty() {
+        vec![settings.compiler.clone()]
+    } else {
+        (packages.iter())
+            .map(|package| cuno_build::toolchain::member_choices(settings, package))
+            .collect()
+    };
+    let needed = cuno_build::toolchain::needed_by(&choices, host);
+    let runner = cuno_toolchain::SystemRunner::new();
+    let detected = cuno_build::toolchain::detect(Some(settings), env, host, &runner, &needed);
+    let found = detected.found(settings.msvc_path());
     if packages.is_empty() {
         return cuno_toolchain::select::select(
             &settings.compiler,

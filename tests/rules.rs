@@ -116,20 +116,23 @@ const OUTPUT_DIRECTORY: &[(&str, Row)] = &[
     ("ide", Runs(&["ide", "vs"])),
 ];
 
-/// A configured tool copy that cannot be used is reported, even when
-/// another compiler is selected.
+/// A configured tool copy that cannot be used is reported by every command
+/// that looks for that tool (`docs/en/specs/toolchain.md`, "Detection").
 const CONFIGURED_COPY: &[(&str, Row)] = &[
     ("new", DoesNotApply("it runs no tool")),
     ("init", DoesNotApply("it runs no tool")),
-    ("build", Runs(&["build", "--compiler", "msvc"])),
-    ("check", Runs(&["check", "--compiler", "msvc"])),
-    ("run", Runs(&["run", "--compiler", "msvc"])),
-    ("test", Runs(&["test", "--compiler", "msvc"])),
-    ("bench", Runs(&["bench", "--compiler", "msvc"])),
-    ("fmt", Runs(&["fmt"])),
-    ("lint", Runs(&["lint", "--compiler", "msvc"])),
+    ("build", Runs(&["build", "--compiler", "clang"])),
+    ("check", Runs(&["check", "--compiler", "clang"])),
+    ("run", Runs(&["run", "--compiler", "clang"])),
+    ("test", Runs(&["test", "--compiler", "clang"])),
+    ("bench", Runs(&["bench", "--compiler", "clang"])),
+    (
+        "fmt",
+        DoesNotApply("it looks for clang-format alone, not the clang configured here"),
+    ),
+    ("lint", Runs(&["lint", "--compiler", "clang"])),
     ("clean", DoesNotApply("it runs no tool")),
-    ("doctor", Runs(&["doctor", "--compiler", "msvc"])),
+    ("doctor", Runs(&["doctor", "--compiler", "clang"])),
     (
         "add",
         DoesNotApply("it runs git, curl and tar, never a compiler tool"),
@@ -410,11 +413,9 @@ fn the_output_directory_is_judged_as_the_file_system_names_it() {
 }
 
 /// A `[toolchain.paths]` copy with no file there is reported by every command
-/// that runs a tool, even when another compiler is selected
-/// (`docs/en/specs/toolchain.md`, "LLVM (clang / clang-cl / clang-format /
-/// clang-tidy)"). It is written in the user-level config, which every one
-/// of them uses; `cuno fmt` does not use a project's (`manifest.md`, "A
-/// project's settings and trust").
+/// that looks for that tool: here clang, which each of them looks for as
+/// the compiler it selects (`docs/en/specs/toolchain.md`, "Detection"). It
+/// is written in the user-level config, which every one of them uses.
 ///
 /// Mutation: skip the check that a configured copy is a file
 /// (`ConfiguredToolMissing` in `llvm::detect`); this test fails, naming

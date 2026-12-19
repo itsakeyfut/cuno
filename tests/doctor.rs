@@ -42,6 +42,7 @@ fn detected() -> (Vec<msvc::VsInstallation>, Vec<LlvmTool>) {
         &env,
         HostOs::Windows,
         &ExplicitPaths::default(),
+        &cuno_toolchain::llvm::Tool::ALL,
         &installs,
         &runner,
     )
@@ -267,6 +268,7 @@ fn a_missing_visual_studio_is_reported_not_fatal() {
         &env(),
         HostOs::Windows,
         &ExplicitPaths::default(),
+        &cuno_toolchain::llvm::Tool::ALL,
         &[],
         &SystemRunner::new(),
     )

@@ -12,7 +12,7 @@ use cuno_core::{CunoError, Env, OutsideText, Shell};
 use cuno_manifest::Settings;
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::llvm::Tool;
-use cuno_toolchain::prepare::Detected;
+use cuno_toolchain::prepare::{Detected, Needed};
 use cuno_toolchain::select::{self, Availability, Choices, Constraints, Source};
 use cuno_toolchain::{HostOs, SystemRunner, ToolchainError, Version};
 
@@ -188,7 +188,7 @@ pub fn list(
 ) -> Result<i32, Box<dyn CunoError>> {
     let runner = SystemRunner::new();
     // Every compiler is searched for, GCC too, since the list shows each.
-    let detected = ready::detect(Some(settings), env, host, &runner, true);
+    let detected = ready::detect(Some(settings), env, host, &runner, &Needed::every());
     let (rows, unknown) = rows(
         &settings.compiler,
         &settings.constraints,
@@ -243,13 +243,26 @@ pub fn default(
         Err(error) => shell.warning(format!("{name} is the default, but here {error}")),
     }
 
-    // Whether this machine can build with it, as a build would check. GCC
-    // has to be run to be found, so it is checked only when it is the
-    // default.
+    // Whether this machine can build with it, as a build would check: it
+    // alone is looked for.
     let runner = SystemRunner::new();
-    let detected = ready::detect(Some(settings), env, host, &runner, kind.found_by_running());
+    let detected = ready::detect(
+        Some(settings),
+        env,
+        host,
+        &runner,
+        &Needed::compilers([kind]),
+    );
     let found = detected.found(settings.msvc_path());
     if let Err(error) = select::select(&asked, found, &settings.constraints, host) {
+        let error = cuno_toolchain::prepare::offering_clang(
+            error,
+            &asked,
+            &settings.constraints,
+            host,
+            &detected,
+            &|needed| ready::detect(Some(settings), env, host, &runner, needed),
+        );
         shell.report_warning(&error);
     }
     Ok(0)
@@ -305,6 +318,7 @@ mod tests {
                 llvm(Tool::ClangTidy, "C:/llvm/clang-tidy.exe", "20.1.0"),
             ]),
             gcc: gcc.map(Ok),
+            needed: Needed::every(),
         }
     }
 

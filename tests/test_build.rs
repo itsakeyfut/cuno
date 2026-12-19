@@ -84,8 +84,13 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
     .value;
     let package = settings.project.as_ref().expect("a project");
     let runner = SystemRunner::new();
-    let detected =
-        cuno_build::toolchain::detect(Some(&settings), &env, host, &runner, compiler == "gcc");
+    let detected = cuno_build::toolchain::detect(
+        Some(&settings),
+        &env,
+        host,
+        &runner,
+        &cuno_build::toolchain::needed_by([&settings.compiler], host),
+    );
     let found = detected.found(settings.msvc_path());
     let selected =
         select::select(&settings.compiler, found, &settings.constraints, host).expect("a compiler");
