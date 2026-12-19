@@ -1830,6 +1830,62 @@ mod tests {
         assert!(fresh().record(&step, &read, &[], started).is_err());
     }
 
+    /// A same-named file is judged against the start probe as an input is:
+    /// one with a whole-second time within two seconds before the probe may
+    /// have appeared after the start under a coarse clock, so the step is
+    /// left unrecorded; the same file two seconds earlier is recorded
+    /// (`docs/en/specs/build.md`, "Deciding what changed").
+    ///
+    /// Mutation: judge a same-named file by cuno's clock with no margin, as
+    /// the outputs of earlier steps are; this test fails.
+    #[test]
+    fn a_same_named_file_is_judged_against_the_start_probe() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let step = searching(
+            StepKind::Compile {
+                source: root.join("src/a.cpp"),
+            },
+            root,
+            &["src/a.cpp", "second/x.h"],
+            &["first", "second"],
+        );
+        let read = [root.join("src/a.cpp"), root.join("second/x.h")];
+        let probe = UNIX_EPOCH + Duration::from_millis(10_000_500);
+        let started = Started {
+            process: probe - Duration::from_millis(1),
+            probe: Some(probe.duration_since(UNIX_EPOCH).unwrap().as_nanos()),
+        };
+        let date = |path: &Path, time: SystemTime| {
+            (fs::File::options().write(true).open(path).unwrap())
+                .set_modified(time)
+                .unwrap();
+        };
+        for path in &read {
+            date(path, UNIX_EPOCH + Duration::from_millis(5_000_250));
+        }
+        let appeared = root.join("first/x.h");
+        fs::write(&appeared, "new").unwrap();
+        date(&appeared, UNIX_EPOCH + Duration::from_secs(9_999));
+        assert!(fresh().record(&step, &read, &[], started).is_err());
+        date(&appeared, UNIX_EPOCH + Duration::from_secs(9_998));
+        assert!(fresh().record(&step, &read, &[], started).is_ok());
+    }
+
+    /// The start probe is made new each time its step runs, so the second
+    /// run of a step is judged by its own start, not by cuno's clock.
+    ///
+    /// Mutation: make the probe without removing the last one first; this
+    /// test fails.
+    #[test]
+    fn a_start_probe_is_made_each_time_its_step_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().join("obj").join("a.obj");
+        let first = start_probe(&output).expect("the first probe");
+        let second = start_probe(&output).expect("the second probe");
+        assert!(second >= first);
+    }
+
     /// A header found in the compiler's own directory is looked for by its
     /// path from that directory (`sys/types.h`), not its file name alone.
     ///
