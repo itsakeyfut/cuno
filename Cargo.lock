@@ -171,6 +171,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "tempfile",
+ "toml",
  "windows-sys",
 ]
 
