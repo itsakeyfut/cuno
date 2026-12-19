@@ -1,7 +1,8 @@
 //! The guides are held to cuno as it is: the testing guide's examples
-//! compile and pass under `cuno test`, and no guide's "Planned" item names a
-//! milestone whose release is out. Both hold the page template in
-//! docs/en/guides/README.md.
+//! compile and pass under `cuno test`, no guide's "Planned" item names a
+//! milestone whose release is out, and the recipe list names every recipe
+//! in the bundled index as the recipe file has it. The first two hold the
+//! page template in docs/en/guides/README.md.
 
 mod support;
 
@@ -194,4 +195,159 @@ fn no_guide_plans_a_released_milestone() {
         "planned in a released milestone:\n{}",
         wrong.join("\n")
     );
+}
+
+/// One recipe in the bundled index, as the recipe list shows it.
+#[derive(Debug, PartialEq)]
+struct ListedRecipe {
+    name: String,
+    /// `verified`, the versions a `[[version]]` recipe lists, or `None` for
+    /// a `[system]` recipe, which uses the installed SDK.
+    version: Option<String>,
+    license: String,
+    features: Vec<String>,
+}
+
+/// Every recipe in `crates/cuno-deps/index/`, read from its file.
+fn index_recipes() -> Vec<ListedRecipe> {
+    let mut recipes = Vec::new();
+    let index = root().join("crates/cuno-deps/index");
+    for dir in std::fs::read_dir(&index).unwrap() {
+        for file in std::fs::read_dir(dir.unwrap().path()).unwrap() {
+            let path = file.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let recipe: toml::Table =
+                toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let text_of = |value: &toml::Value| value.as_str().unwrap().to_string();
+            let version = if recipe.contains_key("system") {
+                None
+            } else if let Some(verified) = recipe
+                .get("upstream")
+                .and_then(|upstream| upstream.get("verified"))
+            {
+                Some(text_of(verified))
+            } else {
+                let listed: Vec<String> = recipe["version"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|version| text_of(&version["version"]))
+                    .collect();
+                Some(listed.join(", "))
+            };
+            let mut features: Vec<String> = recipe
+                .get("features")
+                .and_then(toml::Value::as_table)
+                .map(|features| features.keys().cloned().collect())
+                .unwrap_or_default();
+            features.sort();
+            recipes.push(ListedRecipe {
+                name: text_of(&recipe["name"]),
+                version,
+                license: text_of(&recipe["license"]),
+                features,
+            });
+        }
+    }
+    recipes.sort_by(|a, b| a.name.cmp(&b.name));
+    recipes
+}
+
+/// The rows of a recipe list page: each recipe as the row shows it, and the
+/// `examples/` directory its example link names.
+fn listed_recipes(text: &str, installed: &str) -> Vec<(ListedRecipe, String)> {
+    const EXAMPLES: &str = "https://github.com/itsakeyfut/cuno/tree/main/";
+    let mut rows = Vec::new();
+    for line in text.lines().filter(|line| line.starts_with("| `")) {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        let unquote = |cell: &str| cell.trim_matches('`').to_string();
+        let version = cells[3];
+        let mut features: Vec<String> = match cells[5] {
+            "—" => Vec::new(),
+            list => list
+                .split(['、', ','])
+                .map(|feature| unquote(feature.trim()))
+                .collect(),
+        };
+        features.sort();
+        let example = cells[6]
+            .split_once(EXAMPLES)
+            .and_then(|(_, rest)| rest.split_once(')'))
+            .map_or_else(|| cells[6].to_string(), |(path, _)| path.to_string());
+        rows.push((
+            ListedRecipe {
+                name: unquote(cells[1]),
+                version: (version != installed).then(|| version.to_string()),
+                license: cells[4].to_string(),
+                features,
+            },
+            example,
+        ));
+    }
+    rows
+}
+
+/// Whether the package at `dir` uses the recipe `name`, in
+/// `[dependencies]` or as its `[test] framework`.
+fn example_uses(dir: &str, name: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(root().join(dir).join("Cuno.toml")) else {
+        return false;
+    };
+    let manifest: toml::Table = toml::from_str(&text).unwrap();
+    let in_dependencies = manifest
+        .get("dependencies")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|dependencies| dependencies.contains_key(name));
+    let as_framework = manifest
+        .get("test")
+        .and_then(|test| test.get("framework"))
+        .and_then(toml::Value::as_str)
+        == Some(name);
+    in_dependencies || as_framework
+}
+
+/// The recipe list (`guides/recipes.md`) names every recipe in the bundled
+/// index and no other, with the version cuno verified, the license and the
+/// features the recipe file has, and an example that uses the recipe; in
+/// both languages. A recipe added without a row fails here, so the list
+/// does not go stale the way a hand-kept list of names did.
+///
+/// Mutations, each run and each failing this test with the recipe named:
+/// - delete the `doctest` row from `docs/ja/guides/recipes.md`;
+/// - add a `nosuchlib` row to `docs/en/guides/recipes.md`;
+/// - change `sdl3`'s verified version to `3.4.21` on the English page;
+/// - drop `vulkan` from `imgui`'s features on the Japanese page;
+/// - point `glm`'s example at `examples/cpp/sdl3`.
+#[test]
+fn the_recipe_list_matches_the_index() {
+    let index = index_recipes();
+    assert!(index.len() >= 14, "{index:?}");
+    let mut wrong = Vec::new();
+    for (lang, installed) in [("ja", "インストール済みの SDK"), ("en", "installed SDK")] {
+        let page = format!("docs/{lang}/guides/recipes.md");
+        let rows = listed_recipes(&read(&page), installed);
+        for recipe in &index {
+            match rows.iter().find(|(row, _)| row.name == recipe.name) {
+                None => wrong.push(format!("{page}: no row for `{}`", recipe.name)),
+                Some((row, _)) if row != recipe => wrong.push(format!(
+                    "{page}: `{}` is listed as {row:?}, but its recipe has {recipe:?}",
+                    recipe.name
+                )),
+                Some((_, example)) if !example_uses(example, &recipe.name) => wrong.push(format!(
+                    "{page}: `{}` links `{example}`, which does not use the recipe",
+                    recipe.name
+                )),
+                Some(_) => {}
+            }
+        }
+        for (row, _) in &rows {
+            if !index.iter().any(|recipe| recipe.name == row.name) {
+                wrong.push(format!(
+                    "{page}: `{}` is not a recipe in the index",
+                    row.name
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -46,7 +46,7 @@ Only a name and a version are written in `Cuno.toml`. As in Cargo, the version m
 glm = "1.0.3"
 ```
 
-- Recipes ship today for box2d, Catch2, Dear ImGui, EnTT, GLFW, GLM, GoogleTest, nlohmann/json, SDL3, spdlog, stb, tinygltf and Vulkan. They come bundled with cuno, so nothing is fetched to read them, and new libraries arrive with cuno updates ([Dependencies specification](../specs/dependencies.md#the-index-and-recipes)).
+- The available recipes are listed in [Recipes](recipes.md). Recipes come bundled with cuno and are not fetched. New libraries arrive with cuno updates ([Dependencies specification](../specs/dependencies.md#the-index-and-recipes)).
 - To add a specific version, write `cuno add sdl3@3.4`, for example.
 - Some recipes have features. For Dear ImGui, choose the backends to use with features (`glfw`, `sdl3`, `vulkan`). The libraries the chosen backends use are added as dependencies automatically. `vulkan` uses the installed Vulkan SDK ([Dependencies specification](../specs/dependencies.md#features-conditional-features)).
 
