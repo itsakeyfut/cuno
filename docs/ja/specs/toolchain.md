@@ -281,7 +281,7 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
 2. **検出**（`cuno-toolchain`）。そのコンパイラの検出のモジュール（GCC は `gcc.rs`）を作る。
    - 探す順: `[toolchain.paths]` の設定、`PATH`、配布物の標準の場所。同じファイルは 1 つにまとめる。
    - バージョン、プレリリースか、ターゲット、ランタイムなど、選ぶ条件に要るものを、言語の設定によらない出力から読む（GCC は `-dumpfullversion`、`-dumpmachine`）。ビルドと同じ環境（GCC は自分のディレクトリを `PATH` に加え、コンパイラに渡さない環境変数を取り除く。[内部構成の仕様](architecture.md) の「子プログラムの環境」）と、プロジェクトのファイルを読まない作業ディレクトリで起動する。
-   - 使うときだけ探す。そのコンパイラを選んだとき（`cuno-build` の `toolchain::ready`）と `cuno doctor` で呼び、ほかのコンパイラのビルドや `fmt`・`lint` では起動しない。
+   - 使うときだけ探す。そのコンパイラを選んだとき（`cuno-build` の `toolchain::ready`）と、`cuno doctor`・`cuno toolchain list` で呼び、ほかのコンパイラのビルドや `fmt`・`lint` では起動しない。
    - `[toolchain.paths]` の設定は、`cuno-manifest` の `Settings` の読み出し（GCC は `Settings::gcc_path`）で読む。`config.rs` の `Tool` にそのツールがあることを確かめ、設定の表のテストに足す。
 3. **種類**（`cuno-toolchain` の `compiler.rs`）。`CompilerKind` に種類を、`CompilerKind::ALL` に同じ種類を足し、コンパイルエラーになった `match` の結果をすべて書く。新しい系統（`Family`）、書き方（`Syntax`）、ヘッダ依存の取り方（`Dependencies`）が要るなら足す。主な決め方:
    - 名前、最低バージョン、MSVC のツールセットと標準ライブラリを使うか、`check` をコンパイルで行うか、リンクに使うドライバ（GCC の C++ は `g++`）。
@@ -472,6 +472,19 @@ C++ の x64 ツールを含むインストールが 1 つもない、または v
 
 ツールが見つからないこと自体は、検出ではエラーにしない。使うときに必要かどうかを決めるのは各コマンド（`cuno doctor`、`cuno fmt` / `cuno lint`、ビルド系コマンド）。
 
+**各コマンドは、使うコンパイラとツールだけを探して実行する。**
+
+| コマンド | 探して実行するもの |
+|---|---|
+| ビルド系コマンド（`build` / `run` / `check` / `test` / `bench`）、`cuno metadata` | 選ばれたコンパイラ（Windows の clang / clang-cl は、それに加えてツールセットを借りる Visual Studio） |
+| `cuno fmt` | clang-format |
+| `cuno lint` | 選ばれたコンパイラと clang-tidy |
+| `cuno doctor`、`cuno toolchain list` | その OS で探すものすべて（macOS の GCC のように、その OS では探さないものは除く） |
+
+`[toolchain.paths]` に書いたパスも、そのツールを探すコマンドでだけ確かめる。たとえば MSVC でビルドするとき、書いた clang-tidy のパスにファイルがなくてもビルドはエラーにしない（`cuno lint` と `cuno doctor` でエラーになる）。
+
+- 理由: 使わないツールまで `--version` で実行すると、すべて最新でコンパイルするものがないビルドでも、Windows で 200 ms ほどかかる（#893）。使わないツールの設定の誤りで、そのツールを使わないコマンドを止めないため。
+
 ### MinGW（GCC）
 
 GCC（`gcc` と `g++`）を、次の順に探し、見つかったものをすべて記録する。
@@ -519,7 +532,7 @@ C ランタイムが MSVCRT の GCC（MSYS2 の mingw64、古い配布物など�
 
 - 理由: UCRT は Windows 10 以降の標準の C ランタイムで、MSVC も使う。MSVCRT の GCC と UCRT の GCC は同じターゲットを名乗るため、区別せずに新しいものを選ぶと、どちらのランタイムの実行ファイルができるかが、その時に入っている GCC 次第になる。
 
-GCC を探すのは、GCC を使うとき（GCC を選ぶとき、`cuno doctor`）だけ。MSVC や Clang でのビルド、`cuno fmt`、`cuno lint` では GCC を起動しない。
+GCC を探すのは、GCC を使うとき（GCC を選ぶとき）と、すべてを示すとき（`cuno doctor`、`cuno toolchain list`）だけ。MSVC や Clang でのビルド、`cuno fmt`、`cuno lint` では GCC を起動しない。
 
 `g++` は、使う `gcc` と同じディレクトリのものを使う。`g++` の場所を別に書く設定はない。
 

@@ -281,7 +281,7 @@ What adding GCC (MinGW-w64) needed, in order. The pull requests were three (and 
 2. **Detection** (`cuno-toolchain`). Make a detection module for the compiler (GCC's is `gcc.rs`).
    - The search order: the `[toolchain.paths]` setting, `PATH`, then the distribution's standard places. The same file is listed once.
    - Read what choosing it needs, such as its version, whether it is a pre-release, its target and its runtime, from output that no language setting changes (GCC's `-dumpfullversion`, `-dumpmachine`). Run it in the environment the build gives it (GCC with its own directory added to `PATH`, and the variables a compiler is not given removed; [Internal structure specification](architecture.md), "Environment of a child program"), and in a working directory where it reads none of the project's files.
-   - Look for it only when it is used: when it is chosen (`toolchain::ready` in `cuno-build`) and in `cuno doctor`. Builds with other compilers, `fmt` and `lint` do not start it.
+   - Look for it only when it is used: when it is chosen (`toolchain::ready` in `cuno-build`), and in `cuno doctor` and `cuno toolchain list`. Builds with other compilers, `fmt` and `lint` do not start it.
    - The `[toolchain.paths]` setting is read through an accessor on `Settings` in `cuno-manifest` (GCC's is `Settings::gcc_path`). Check that `Tool` in `config.rs` has the tool, and add it to the settings table's test.
 3. **The kind** (`compiler.rs` in `cuno-toolchain`). Add the kind to `CompilerKind` and to `CompilerKind::ALL`, and write the result of every `match` that no longer compiles. Add a family (`Family`), a syntax (`Syntax`) or a way of reporting header dependencies (`Dependencies`) if it needs a new one. The main decisions:
    - Its name, its minimum version, whether it uses the MSVC toolset and the MSVC standard library, whether `check` compiles, and the driver it links with (`g++` for GCC's C++).
@@ -472,6 +472,19 @@ Reason: using clang-cl in place of clang (or the reverse) passes flags in the ot
 
 A tool not being found is not itself an error in detection. Whether it is needed is decided by each command that uses it (`cuno doctor`, `cuno fmt` / `cuno lint`, the build commands).
 
+**Each command looks for and runs only the compilers and tools it uses.**
+
+| Command | What it looks for and runs |
+|---|---|
+| The build commands (`build` / `run` / `check` / `test` / `bench`), `cuno metadata` | The selected compiler (for clang / clang-cl on Windows, also the Visual Studio whose toolset it borrows) |
+| `cuno fmt` | clang-format |
+| `cuno lint` | The selected compiler and clang-tidy |
+| `cuno doctor`, `cuno toolchain list` | Everything looked for on that OS (except what that OS does not look for, such as GCC on macOS) |
+
+A path written in `[toolchain.paths]` is likewise checked only by the commands that look for that tool. For example, when building with MSVC, a clang-tidy path that was written but has no file there does not make the build an error (it is an error in `cuno lint` and `cuno doctor`).
+
+- Reason: running tools that are not used with `--version` as well takes about 200 ms on Windows even for a build in which everything is up to date and nothing is compiled (#893). And a mistake in the setting of a tool should not stop a command that does not use that tool.
+
 ### MinGW (GCC)
 
 GCC (`gcc` and `g++`) is looked for in the following order, and every one found is recorded.
@@ -519,7 +532,7 @@ A GCC whose C runtime is MSVCRT (MSYS2's mingw64, older distributions, etc.) is 
 
 - Reason: UCRT is the standard C runtime since Windows 10, and MSVC uses it too. An MSVCRT GCC and a UCRT GCC report the same target, so choosing the newest without telling them apart would make which runtime the executable is built against depend on whichever GCCs happen to be installed.
 
-GCC is looked for only when GCC is used (when choosing GCC, and `cuno doctor`). Building with MSVC or Clang, `cuno fmt` and `cuno lint` do not start GCC.
+GCC is looked for only when GCC is used (when choosing GCC) and when everything is shown (`cuno doctor`, `cuno toolchain list`). Building with MSVC or Clang, `cuno fmt` and `cuno lint` do not start GCC.
 
 `g++` is the one in the same directory as the `gcc` used. There is no separate setting for where `g++` is.
 
