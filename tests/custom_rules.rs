@@ -757,6 +757,52 @@ fn a_library_body_counts_what_rules_make() {
     );
 }
 
+/// A rule's program is looked for wherever rules run: `cuno lint` and a
+/// dependency's allowed rules stop at a program not on `PATH`, as the
+/// package's own rules stop the build; only the editor commands leave it
+/// unchecked (`docs/en/specs/build.md`, "Custom rules").
+///
+/// Mutations:
+/// - plan the rules `cuno lint` runs without looking for their programs
+/// - plan a dependency's rules for a build without looking for their
+///   programs
+///
+/// Each makes this test fail.
+#[test]
+fn a_program_not_found_stops_lint_and_a_dependency_s_rules() {
+    let Some(name) = compiler() else { return };
+    let missing = "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+                   command = [\"no-such-tool-cuno\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n";
+    if require_llvm_tool("clang-tidy").is_some() {
+        let own = project(missing, MAIN).file("data/x.txt", "x");
+        let run = own.cuno(&["lint", "--compiler", name]);
+        assert_eq!(run.code, Some(3), "{}", run.stderr);
+        assert!(
+            run.stderr.contains("is not found on PATH"),
+            "{}",
+            run.stderr
+        );
+    }
+    let dependency = project(
+        "[dependencies]\nlib = { path = \"lib\", allow-build = true }\n",
+        MAIN,
+    )
+    .file(
+        "lib/Cuno.toml",
+        &format!(
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"header-only\"\n\n{missing}"
+        ),
+    )
+    .file("lib/data/x.txt", "x");
+    let run = build(&dependency);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("is not found on PATH"),
+        "{}",
+        run.stderr
+    );
+}
+
 /// `cuno lint` runs the rules first, on a project never built, so a source
 /// that includes what they make is analysed; compile_commands.json
 /// describes the generated source, and the generated-files directory right

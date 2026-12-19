@@ -627,10 +627,17 @@ fn ide_vscode_refuses_what_it_cannot_write() {
 
 /// IntelliSense is given the directory the package's rules write into, as
 /// compile_commands.json is, so a header a rule makes is found; the rules
-/// are planned, never run (`docs/en/specs/commands.md`, "`cuno ide vs`").
+/// are planned, never run, and their program is not looked for: here it is
+/// on no `PATH`, as a program only the compiler's environment provides is
+/// on none an editor command sees (`docs/en/specs/commands.md`, "`cuno ide
+/// vs`"). No warning is printed: looking for the program would warn that
+/// it is not found.
 ///
-/// Mutation: leave the rules' directories out of the editor's compile
-/// input; this test fails.
+/// Mutations:
+/// - leave the rules' directories out of the editor's compile input
+/// - look for the rule's program when planning for an editor
+///
+/// Each makes this test fail.
 #[test]
 #[cfg(windows)]
 fn ide_vs_includes_what_rules_generate() {
@@ -638,10 +645,9 @@ fn ide_vs_includes_what_rules_generate() {
         .file(
             "app/Cuno.toml",
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
-             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"tools/gen\", \"{in}\", \"{out}\"]\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"cuno-no-such-tool\", \"{in}\", \"{out}\"]\n\
              outputs = [\"{stem}.h\"]\n",
         )
-        .file("app/tools/gen", "never run\n")
         .file("app/data/value.txt", "#define VALUE 4\n")
         .file(
             "app/src/main.cpp",
@@ -649,6 +655,7 @@ fn ide_vs_includes_what_rules_generate() {
         );
     let run = cuno_in(&p, "app", &["ide", "vs"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!run.stderr.contains("warning"), "{}", run.stderr);
     let app = p.path().join("app");
     let vcxproj = std::fs::read_to_string(app.join("target/ide/vs/app.vcxproj")).unwrap();
     let includes = property(&vcxproj, "Debug", "NMakeIncludeSearchPath");
@@ -694,10 +701,10 @@ fn ide_vs_lists_the_package_s_code_files() {
     }
 }
 
-/// A member whose rules cannot be planned (here, a program that is not
-/// there) does not cost the solution: it is written, from a member that is
-/// fine, with a warning naming the member and why IntelliSense lacks what
-/// its rules make (`docs/en/specs/commands.md`, "`cuno ide vs`").
+/// A member whose rules cannot be planned (here, an input pattern that
+/// matches no file) does not cost the solution: it is written, from a
+/// member that is fine, with a warning naming the member and why
+/// IntelliSense lacks what its rules make (`docs/en/specs/commands.md`, "`cuno ide vs`").
 ///
 /// Mutation: refuse the command when a member's rules cannot be planned,
 /// or leave out the warning; this test fails.
@@ -714,7 +721,7 @@ fn ide_vs_goes_on_without_what_a_member_s_rules_cannot_make() {
         .file(
             "w/bad/Cuno.toml",
             "[package]\nname = \"bad\"\nversion = \"0.1.0\"\n\n\
-             [[build.rule]]\ninputs = [\"data/*.txt\"]\ncommand = [\"tools/nope\", \"{in}\", \"{out}\"]\n\
+             [[build.rule]]\ninputs = [\"data/*.none\"]\ncommand = [\"tools/gen\", \"{in}\", \"{out}\"]\n\
              outputs = [\"{stem}.h\"]\n",
         )
         .file("w/bad/data/v.txt", "x\n")
@@ -723,7 +730,7 @@ fn ide_vs_goes_on_without_what_a_member_s_rules_cannot_make() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
         run.stderr.contains(
-            "warning: `bad` is given IntelliSense without what its rules make: the rule's program tools/nope"
+            "warning: `bad` is given IntelliSense without what its rules make: `data/*.none`"
         ),
         "{}",
         run.stderr

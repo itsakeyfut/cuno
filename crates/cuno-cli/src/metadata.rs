@@ -97,7 +97,7 @@ pub(crate) fn describe(
     settings: &Settings,
     packages: &[String],
     compiler: Option<(CompilerKind, String)>,
-    (env, host, target): (&Env, HostOs, Target),
+    (host, target): (HostOs, Target),
     warnings: &mut Vec<String>,
 ) -> Result<Metadata, Box<dyn CunoError>> {
     let members = crate::build::chosen(settings, packages)?;
@@ -107,7 +107,7 @@ pub(crate) fn describe(
         let package = package(
             settings,
             member,
-            Some(env),
+            true,
             compiler.as_ref().map(|c| c.0),
             host,
             target,
@@ -184,7 +184,7 @@ fn dependencies_of(
             warnings,
         )?;
         out.push(self::package(
-            settings, dependency, None, kind, host, target, warnings,
+            settings, dependency, false, kind, host, target, warnings,
         )?);
     }
     Ok(())
@@ -192,14 +192,15 @@ fn dependencies_of(
 
 /// `resolved` described: a member's programs, library and tests, and only
 /// the library of a dependency, even one that is a member of the workspace
-/// (`commands.md`, "`cuno metadata`"). A member whose sources the build
-/// would refuse (`cuno_build::sources::accepted`), checked with the `env`
-/// its rules are planned in, has no targets, and the reason goes to
-/// `warnings`.
+/// (`commands.md`, "`cuno metadata`"). A `member` whose sources the
+/// build would refuse (`cuno_build::sources::accepted`), counting what its
+/// rules make, has no targets, and the reason goes to `warnings`. With
+/// `member` false, `resolved` is a dependency: only its library is
+/// described, and its rules are neither planned nor counted.
 fn package(
     settings: &Settings,
     resolved: &ResolvedPackage,
-    member: Option<&Env>,
+    member: bool,
     kind: Option<CompilerKind>,
     host: HostOs,
     target: Target,
@@ -211,22 +212,21 @@ fn package(
     let layout =
         |profile| Layout::new(&settings.target_dir, profile, resolved.root(), host, target);
     let mut targets = Vec::new();
-    let sources = if let Some(env) = member {
+    let sources = if member {
         // An editor needs the package's shape most while the package is
         // half written.
         let members: Vec<_> = (settings.members.iter())
             .map(|m| m.root().to_owned())
             .collect();
-        // Rules that cannot be planned here (a program not on an editor's
-        // PATH, a dependency's rules not allowed) leave their outputs out
-        // of the count; the package's shape is still reported. The build
-        // refuses such rules (`commands.md`, "`cuno metadata`").
+        // Rules that cannot be planned (a dependency's rules not allowed, an
+        // input not found) leave their outputs out of the count; the
+        // package's shape is still reported. The build refuses such rules
+        // (`commands.md`, "`cuno metadata`").
         let generated = cuno_build::pipeline::dev_generated_sources(
             resolved,
             &settings.target_dir,
             host,
             target,
-            &cuno_build::toolchain::RuleEnv::new(env, None),
             &members,
         )
         .unwrap_or_default();
@@ -297,9 +297,7 @@ fn package(
                     .collect(),
             });
         }
-    } else if member.is_none()
-        && let Some(lib) = &manifest.lib
-    {
+    } else if !member && let Some(lib) = &manifest.lib {
         targets.push(library(
             &name,
             lib.kind,
@@ -475,13 +473,7 @@ pub(crate) fn metadata(
     let mut warnings = Vec::new();
     let compiler =
         selected(&settings, env, host, &mut warnings).map(|s| (s.kind, s.version.to_string()));
-    let metadata = describe(
-        &settings,
-        packages,
-        compiler,
-        (env, host, target),
-        &mut warnings,
-    );
+    let metadata = describe(&settings, packages, compiler, (host, target), &mut warnings);
     for warning in warnings {
         shell.warning(warning);
     }

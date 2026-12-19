@@ -94,8 +94,7 @@ fn compile_commands(
         // Described with the dev profile (build.md, "Output"), its
         // sanitizers refused as a build with it would refuse them.
         refuse_sanitizers(tool.selected.kind, target, package, Profile::DEV).map_err(named)?;
-        let generated = editor_rules(package, target_dir, host, target, &tool.rule_env, members)
-            .map_err(named)?;
+        let generated = editor_rules(package, target_dir, host, target, members).map_err(named)?;
         let sources = sources::accepted(
             package.root(),
             &package.manifest,
@@ -176,7 +175,9 @@ fn refuse_sanitizers(
 /// those of the dependencies allowed to run theirs: planned, not run.
 pub struct EditorRules<'p>(DevRules<'p>);
 
-/// `package`'s [`EditorRules`]. A rule that cannot be planned, or a
+/// `package`'s [`EditorRules`]. The rules' programs are not looked for
+/// (`docs/en/specs/commands.md`, "`cuno ide vs`"); any other reason a rule
+/// cannot be planned, such as an input that matches no file or a
 /// dependency's rules that are not allowed, is an error, as for a build.
 /// `members` are the workspace's members, by root.
 pub fn editor_rules<'p>(
@@ -184,10 +185,10 @@ pub fn editor_rules<'p>(
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     target: Target,
-    env: &crate::toolchain::RuleEnv<'_>,
     members: &[PathBuf],
 ) -> Result<EditorRules<'p>, BuildError> {
-    dev_rules(package, target_dir, host, target, env, members).map(EditorRules)
+    let programs = crate::rules::Programs::Written;
+    dev_rules(package, target_dir, host, target, programs, members).map(EditorRules)
 }
 
 /// The settings an editor is told `package` compiles `lang` with for `kind`: the
@@ -227,18 +228,19 @@ pub fn editor_compile(
 
 /// The C or C++ sources that the dev build's rules make for `package`,
 /// part of its body (`docs/en/specs/build.md`, "Custom rules"), as
-/// compile_commands.json counts it; planned, not run. A rule that cannot be
-/// planned, or a dependency's rules that are not allowed, is an error, as
-/// for a build. `members` are the workspace's members, by root.
+/// compile_commands.json counts it; planned, not run. The rules' programs
+/// are not looked for (`docs/en/specs/commands.md`, "`cuno metadata`");
+/// any other reason a rule cannot be planned is an error, as for a build.
+/// `members` are the workspace's members, by root.
 pub fn dev_generated_sources(
     package: &ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     target: Target,
-    env: &crate::toolchain::RuleEnv<'_>,
     members: &[PathBuf],
 ) -> Result<Vec<sources::Source>, BuildError> {
-    let rules = dev_rules(package, target_dir, host, target, env, members)?;
+    let programs = crate::rules::Programs::Written;
+    let rules = dev_rules(package, target_dir, host, target, programs, members)?;
     Ok(crate::rules::generated_sources(&rules.steps))
 }
 
@@ -266,7 +268,8 @@ pub fn run_rules(
     members: &[PathBuf],
     shell: &mut Shell,
 ) -> Result<(), BuildError> {
-    let rules = dev_rules(package, target_dir, host, target, &tool.rule_env, members)?;
+    let programs = crate::rules::Programs::Found(&tool.rule_env);
+    let rules = dev_rules(package, target_dir, host, target, programs, members)?;
     let case = host.name_case();
     let mut steps = Vec::new();
     for theirs in &rules.dependencies {
@@ -853,7 +856,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         profile,
         host,
         target,
-        &tool.rule_env,
+        crate::rules::Programs::Found(&tool.rule_env),
         request.members,
     )?;
     // Planned before any compile's settings, whose include path has their
@@ -865,7 +868,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         root,
         &gen_dir,
         target_dir.as_path(),
-        &tool.rule_env,
+        crate::rules::Programs::Found(&tool.rule_env),
         host,
     )?;
     let compile = |lang: Lang, purpose: Purpose| {
