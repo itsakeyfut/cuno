@@ -102,7 +102,9 @@ pub fn place_members(settings: &Settings) -> Vec<PlaceMember<'_>> {
 }
 
 /// The member a place's own commands describe: the project, when it is one
-/// of `members`, and otherwise the first, as at a workspace's root.
+/// of `members`, and otherwise the first in the workspace's order, as at
+/// its root. `None` only when there are no members, where a caller uses
+/// the settings' own choices.
 pub fn own_member<'m, 'a>(
     settings: &Settings,
     members: &'m [PlaceMember<'a>],

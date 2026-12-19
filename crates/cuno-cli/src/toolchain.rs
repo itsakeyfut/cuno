@@ -92,8 +92,8 @@ fn render(rows: &[Row], terminal: bool) -> String {
 
 /// The list's lines for what `detected` found, with the compiler `chosen`
 /// selects marked, and the error when no layer names a compiler cuno can
-/// select (the list is made all the same). With no `chosen`, no line is
-/// marked.
+/// select (the list is made all the same). With no `chosen`, where the
+/// build would fail, no line is marked and no name is checked.
 fn rows(
     chosen: Option<(&Choices, &Constraints)>,
     detected: &Detected,
@@ -253,8 +253,8 @@ pub fn default(
 
     // The compiler selected here with the new default in the user's layer:
     // only the layers above it can choose another. In a workspace each
-    // member is checked, and the first that selects another is the one
-    // warned about (commands.md, "`cuno toolchain default <compiler>`").
+    // member is checked in the workspace's order, and the first that
+    // selects another is the one warned about (commands.md, "`cuno toolchain default <compiler>`").
     let members = ready::place_members(settings);
     let places: Vec<&Choices> = if members.is_empty() {
         vec![&settings.compiler]

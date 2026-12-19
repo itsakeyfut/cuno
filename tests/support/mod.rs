@@ -164,6 +164,8 @@ pub fn selectable_compilers() -> Vec<String> {
             let mut words = line.split_whitespace();
             let (name, version) = (words.next()?, words.next()?);
             let compiler = !name.starts_with("clang-format") && !name.starts_with("clang-tidy");
+            // A line whose second word is not a version says `not found`
+            // or `not usable`.
             let found = version.starts_with(|c: char| c.is_ascii_digit());
             (compiler && found).then(|| name.to_owned())
         })
@@ -172,7 +174,8 @@ pub fn selectable_compilers() -> Vec<String> {
 
 /// A workspace whose members are each a C++ program, `members` giving each
 /// one's name and the text after its `[package]` table, under a root whose
-/// `Cuno.toml` ends with `root`.
+/// `Cuno.toml` ends with `root`. The root has no `[package]`, so it is not
+/// a project itself.
 pub fn workspace_of(members: &[(&str, &str)], root: &str) -> Project {
     let names: Vec<String> = members.iter().map(|(n, _)| format!("\"{n}\"")).collect();
     let mut p = Project::new().file(

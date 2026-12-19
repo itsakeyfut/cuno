@@ -995,11 +995,14 @@ fn resolve_settings(
     Ok(loaded.value)
 }
 
-/// `settings` with the members of the workspace they were read in, each
-/// read from its `Cuno.toml` alone. The compiler a member selects depends
-/// on its own settings and not on its dependencies, so `cuno toolchain`
-/// reads no dependency and works where none is fetched yet
-/// (`docs/en/specs/commands.md`, "`cuno toolchain list`").
+/// Fills `settings.members` with the members of the workspace they were
+/// read in, each read from its `Cuno.toml` alone, with no Git access shown
+/// or written; settings read outside a workspace are returned as they are.
+/// The compiler a member selects depends on its own settings and not on
+/// its dependencies, so `cuno toolchain` reads no dependency and works
+/// where none is fetched yet (`docs/en/specs/commands.md`, "`cuno
+/// toolchain list`"). doctor reads the members through dependency
+/// resolution instead, as it diagnoses the dependencies too.
 fn with_members_read(
     mut settings: Settings,
     env: &cuno_core::Env,

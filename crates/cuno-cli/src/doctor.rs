@@ -79,6 +79,9 @@ pub fn doctor(
         s.constraints = own.constraints.clone();
         s
     });
+    // From here `settings` holds the diagnosed member's choices and
+    // constraints, for the steps and for what they found; `whole` keeps the
+    // workspace's own, which the other members are selected from.
     let whole = settings.as_ref();
     let settings = own_settings.as_ref().or(whole);
     let choices = choices(settings, compiler, env);
@@ -177,8 +180,11 @@ pub fn doctor(
 
 /// Selects for the members other than `own`, as the build does: one that
 /// selects no compiler, and members that select different ones, are each
-/// a problem (commands.md, "`cuno doctor`").
-// Each argument is a separate input.
+/// a problem (commands.md, "`cuno doctor`"). `own` is not selected again:
+/// `surveyed` holds its selection, and the steps reported its failure.
+/// `settings` are the workspace's own, from which each member's choices
+/// were made.
+// Bundling these in a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 fn other_members(
     settings: &Settings,
@@ -210,7 +216,12 @@ fn other_members(
         })
         .collect();
     let rest = toolchain::select_members(&others, settings, env, host, runner);
-    if let Some(error) = &rest.failed {
+    // The build reports the first member that selects no compiler. When the
+    // diagnosed member is that one, the steps reported it, and a second
+    // member's failure, often the same error, is not reported again.
+    if let Some(error) = &rest.failed
+        && surveyed.ready.is_some()
+    {
         problems.report(error);
     }
     selections.extend(rest.selected);
