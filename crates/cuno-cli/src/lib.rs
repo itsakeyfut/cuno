@@ -995,6 +995,44 @@ fn resolve_settings(
     Ok(loaded.value)
 }
 
+/// `settings` with the members of the workspace they were read in, each
+/// read from its `Cuno.toml` alone. The compiler a member selects depends
+/// on its own settings and not on its dependencies, so `cuno toolchain`
+/// reads no dependency and works where none is fetched yet
+/// (`docs/en/specs/commands.md`, "`cuno toolchain list`").
+fn with_members_read(
+    mut settings: Settings,
+    env: &cuno_core::Env,
+    host: cuno_toolchain::HostOs,
+    cwd: &Path,
+    shell: &mut Shell,
+) -> Result<Settings, ConfigError> {
+    let Some(workspace) = settings.workspace.clone() else {
+        return Ok(settings);
+    };
+    let bases = quiet_bases(&settings.home, cuno_deps::Network::Online, env, host, cwd);
+    for member in &workspace.members {
+        let loaded = cuno_manifest::load_package(
+            &cuno_manifest::Project {
+                root: member.root.clone(),
+            },
+            Some(&workspace),
+            host.name_case(),
+            cwd,
+            &bases,
+        )?;
+        cuno_manifest::refuse_misspelt(&loaded.warnings)?;
+        for warning in &loaded.warnings {
+            shell.warning_lines(&warning.message, warning.detail());
+        }
+        settings.members.push(cuno_manifest::ResolvedPackage::new(
+            member.root.clone(),
+            loaded.value,
+        ));
+    }
+    Ok(settings)
+}
+
 /// What resolving dependencies may do: use the network, and write
 /// `Cuno.lock`.
 #[derive(Clone, Copy, Debug)]
@@ -1695,6 +1733,8 @@ fn dispatch(
                 shell,
             )
             .map_err(build::boxed)?;
+            let settings =
+                with_members_read(settings, env, given.host, &cwd, shell).map_err(build::boxed)?;
             return match command {
                 ToolchainCommand::List => toolchain::list(
                     &settings,

@@ -747,6 +747,8 @@ One line per kind, in this order: `msvc`, `clang`, `clang-cl`, `gcc`, `apple-cla
 - The line of the compiler that is selected shows the copy chosen by the same judgement selection makes (cuno's minimum and `[toolchain.version]`). It ends with `(selected: <reason>)`. The reason is the one on `cuno doctor`'s `Selected` line (`CUNO_COMPILER`, one of the configuration files, or `automatic selection`; this command takes no `--compiler`).
 - Inside a workspace, the compiler is selected for each member as that member selects it, as in `cuno doctor`. When every member selects the same compiler, that compiler's line is marked as selected. When a member selects a different compiler, no line is marked, and the same text as the build's error is printed as a warning (the list is still printed, and the exit code is `0`).
   - Reason: a build there fails, so no compiler is selected. This matches `cuno metadata`, which sets `compiler` to `null` and prints the same text as a warning.
+  - Only each member's `Cuno.toml` is read, and dependencies are not resolved. `cuno toolchain default` does the same.
+    - Reason: the compiler a member selects depends only on that member's settings. This lets the list be printed for a project whose dependencies are not fetched yet.
 - The other lines are judged as `cuno doctor`'s `Info` lines are, without `[toolchain.version]`.
   - Reason: it applies only to the compiler actually used.
 - When nothing is found the line says `not found`. When copies are found but cannot be used it says `not usable: <reason>`. A copy written in `[toolchain.paths]` that cannot be used is also `not usable: <reason>` (reporting it as a problem is `cuno doctor`'s job).

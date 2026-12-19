@@ -90,19 +90,20 @@ fn render(rows: &[Row], terminal: bool) -> String {
     out
 }
 
-/// The list's lines for what `detected` found, with the compiler `choices`
+/// The list's lines for what `detected` found, with the compiler `chosen`
 /// selects marked, and the error when no layer names a compiler cuno can
-/// select (the list is made all the same).
+/// select (the list is made all the same). With no `chosen`, no line is
+/// marked.
 fn rows(
-    choices: &Choices,
-    constraints: &Constraints,
+    chosen: Option<(&Choices, &Constraints)>,
     detected: &Detected,
     msvc_path: Option<&Path>,
     host: HostOs,
 ) -> (Vec<Row>, Option<ToolchainError>) {
-    let (wanted, unknown) = match choices.kind(host) {
-        Ok(wanted) => (Some(wanted), None),
-        Err(error) => (None, Some(error)),
+    let (wanted, unknown) = match chosen.map(|(choices, _)| choices.kind(host)) {
+        Some(Ok(wanted)) => (Some(wanted), None),
+        Some(Err(error)) => (None, Some(error)),
+        None => (None, None),
     };
     let found = detected.found(msvc_path);
     // Every kind, with no exception; a Visual Studio in `[toolchain.paths]
@@ -126,6 +127,7 @@ fn rows(
         let mut note = None;
         if let Some((wanted, source)) = wanted
             && wanted == kind
+            && let Some((choices, constraints)) = chosen
         {
             // The survey checks only cuno's minimum version; the compiler
             // in use is also checked against `[toolchain.version]`, so its
@@ -189,13 +191,22 @@ pub fn list(
     let runner = SystemRunner::new();
     // Every compiler is searched for, GCC too, since the list shows each.
     let detected = ready::detect(Some(settings), env, host, &runner, &Needed::every());
-    let (rows, unknown) = rows(
-        &settings.compiler,
-        &settings.constraints,
-        &detected,
-        settings.msvc_path(),
-        host,
-    );
+    // In a workspace, the compiler marked is the one every member selects,
+    // and none when they differ (commands.md, "`cuno toolchain list`").
+    let members = ready::place_members(settings);
+    let own = ready::own_member(settings, &members);
+    let differ = (members.len() > 1)
+        .then(|| ready::select_members(&members, settings, env, host, &runner))
+        .and_then(|selections| ready::differing_compilers(&selections.selected));
+    let chosen = match (own, &differ) {
+        (_, Some(_)) => None,
+        (Some(own), None) => Some((&own.choices, own.constraints)),
+        (None, None) => Some((&settings.compiler, &settings.constraints)),
+    };
+    let (rows, unknown) = rows(chosen, &detected, settings.msvc_path(), host);
+    if let Some(members) = differ {
+        shell.warning(crate::build::CommandError::DifferentCompilers { members }.to_string());
+    }
     if let Some(error) = unknown {
         shell.warning(&error);
     }
@@ -231,16 +242,28 @@ pub fn default(
     );
 
     // The compiler selected here with the new default in the user's layer:
-    // only the layers above it can choose another.
-    let mut here = settings.compiler.clone();
-    here.user = Some(name.to_owned());
-    match here.kind(host) {
-        Ok((selected, Source::UserConfig)) if selected == kind => {}
-        Ok((selected, source)) => shell.warning(format!(
-            "{name} is the default, but here {source} selects {}",
-            selected.name()
-        )),
-        Err(error) => shell.warning(format!("{name} is the default, but here {error}")),
+    // only the layers above it can choose another. In a workspace each
+    // member is checked, and the first that selects another is the one
+    // warned about (commands.md, "`cuno toolchain default <compiler>`").
+    let members = ready::place_members(settings);
+    let places: Vec<&Choices> = if members.is_empty() {
+        vec![&settings.compiler]
+    } else {
+        members.iter().map(|m| &m.choices).collect()
+    };
+    for choices in places {
+        let mut here = choices.clone();
+        here.user = Some(name.to_owned());
+        let warning = match here.kind(host) {
+            Ok((selected, Source::UserConfig)) if selected == kind => continue,
+            Ok((selected, source)) => format!(
+                "{name} is the default, but here {source} selects {}",
+                selected.name()
+            ),
+            Err(error) => format!("{name} is the default, but here {error}"),
+        };
+        shell.warning(warning);
+        break;
     }
 
     // Whether this machine can build with it, as a build would check: it
@@ -330,8 +353,7 @@ mod tests {
 
     fn listed(choices: &Choices, detected: &Detected) -> (String, Option<ToolchainError>) {
         let (rows, unknown) = rows(
-            choices,
-            &Constraints::default(),
+            Some((choices, &Constraints::default())),
             detected,
             None,
             HostOs::Windows,

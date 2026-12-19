@@ -747,6 +747,8 @@ cuno が検出したコンパイラと、clang-format / clang-tidy を一覧に�
 - 選ばれるコンパイラの行は、選択と同じ判定（cuno の最低バージョンと `[toolchain.version]`）で選んだものを出し、末尾に `(selected: <理由>)` を付ける。理由は `cuno doctor` の `Selected` の行と同じ（`CUNO_COMPILER`、設定ファイルのどれか、または `automatic selection`。このコマンドに `--compiler` はない）。
 - ワークスペースの中では、`cuno doctor` と同じく、メンバーごとにそのメンバーが選ぶコンパイラを選ぶ。全メンバーが同じコンパイラを選べば、その行に付ける。違うコンパイラを選ぶメンバーがあれば、どの行にも付けず、ビルドのエラーと同じ文を警告する（一覧は出し、終了コードは `0`）。
   - 理由: その場所のビルドは失敗するので、選ばれるコンパイラはない。`cuno metadata` が `compiler` を `null` にして同じ文を警告するのと揃える。
+  - メンバーは `Cuno.toml` だけを読み、依存は解決しない。`cuno toolchain default` も同じ。
+    - 理由: メンバーが選ぶコンパイラは、そのメンバーの設定だけで決まる。依存をまだ取得していないプロジェクトでも一覧を出せるように。
 - ほかの行の判定は `cuno doctor` の `Info` の行と同じで、`[toolchain.version]` は当てない。
   - 理由: 実際に使うコンパイラにだけ当てるため。
 - 見つからなければ `not found`、見つかったが使えなければ `not usable: <理由>`。`[toolchain.paths]` に書いたものが使えない場合も `not usable: <理由>` とする（問題として報告するのは `cuno doctor`）。
