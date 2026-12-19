@@ -420,21 +420,45 @@ fn list_marks_no_compiler_where_a_member_selects_none() {
     assert!(run.stderr.contains("`nonesuch`"), "{}", run.stderr);
 }
 
-/// A default that a member's own `[toolchain]` overrides is warned about
-/// at the workspace's root (`docs/en/specs/commands.md`, "`cuno toolchain
-/// default <compiler>`").
+/// A member whose `Cuno.toml` cannot be read is an error to the list and to
+/// the default, as any configuration that cannot be read is, and the
+/// default is not written (`docs/en/specs/commands.md`, "`cuno toolchain
+/// list`").
 ///
-/// Mutation: check only the root's own settings; this test fails.
+/// Mutation: pass over a member that cannot be read; this test fails.
+#[test]
+fn a_member_that_cannot_be_read_is_an_error() {
+    let p = support::workspace_of(&[("a", "")], "").file("a/Cuno.toml", "[package\n");
+    let run = toolchain(&p, &["toolchain", "list"], &[]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    let run = toolchain(&p, &["toolchain", "default", "clang"], &[]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(!run.stderr.contains("Updated"), "{}", run.stderr);
+}
+
+/// A default that a member's own `[toolchain]` overrides is warned about
+/// at the workspace's root, once though two members override it
+/// (`docs/en/specs/commands.md`, "`cuno toolchain default <compiler>`").
+///
+/// Mutations:
+/// - check only the root's own settings
+/// - warn about every member that overrides it
+///
+/// Each makes this test fail.
 #[test]
 fn default_warns_when_a_member_selects_another() {
     let [default, member, ..] = &support::selectable_compilers()[..] else {
         return;
     };
-    let p = support::workspace_of(
-        &[("engine", &format!("[toolchain]\ncompiler = \"{member}\"\n"))],
-        "",
-    );
+    let uses = format!("[toolchain]\ncompiler = \"{member}\"\n");
+    let p = support::workspace_of(&[("engine", &uses), ("game", &uses)], "");
     let run = toolchain(&p, &["toolchain", "default", default], &[]);
+    assert_eq!(
+        run.stderr.matches("is the default").count(),
+        1,
+        "{}",
+        run.stderr
+    );
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
         run.stderr.contains(&format!(

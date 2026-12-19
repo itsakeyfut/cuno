@@ -1719,6 +1719,49 @@ fn at_a_workspace_root_the_members_compiler_is_diagnosed() {
     );
 }
 
+/// Inside a member, doctor diagnoses that member's compiler; at the root,
+/// the first member's (`docs/en/specs/commands.md`, "`cuno doctor`").
+///
+/// Mutations:
+/// - diagnose the first member inside every member
+/// - diagnose the last member at the root
+///
+/// Each makes this test fail.
+#[test]
+fn inside_a_member_that_member_is_diagnosed() {
+    let [first, second, ..] = &support::selectable_compilers()[..] else {
+        return;
+    };
+    let uses = |name: &str| format!("[toolchain]\ncompiler = \"{name}\"\n");
+    let p = support::workspace_of(&[("a", &uses(first)), ("b", &uses(second))], "");
+    for (dir, selected) in [(".", first), ("a", first), ("b", second)] {
+        let run = doctor_in(&p, dir);
+        assert!(
+            run.stderr.contains(&format!("Selected {selected} ")),
+            "{dir}: {}",
+            run.stderr
+        );
+    }
+}
+
+/// A member that selects no compiler is reported once, as the build
+/// reports it, though another member fails the same way.
+///
+/// Mutation: report every member's failure; this test fails.
+#[test]
+fn a_failure_two_members_share_is_reported_once() {
+    let unknown = "[toolchain]\ncompiler = \"nonesuch\"\n";
+    let p = support::workspace_of(&[("a", unknown), ("b", unknown)], "");
+    let run = doctor_in(&p, ".");
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert_eq!(
+        run.stderr.matches("`nonesuch`").count(),
+        1,
+        "{}",
+        run.stderr
+    );
+}
+
 /// Members that select different compilers are a problem wherever doctor
 /// runs in the workspace, and so is a member that selects none, as the
 /// build refuses both (`docs/en/specs/commands.md`, "`cuno doctor`").
@@ -1727,6 +1770,7 @@ fn at_a_workspace_root_the_members_compiler_is_diagnosed() {
 /// - leave out the comparison of the members' compilers
 /// - leave out the error of a member that selects none
 /// - select only for the member diagnosed
+/// - select for the member diagnosed without its own `[toolchain.version]`
 ///
 /// Each makes this test fail.
 #[test]
@@ -1751,8 +1795,12 @@ fn members_that_select_different_compilers_are_a_problem() {
          clang-cl = \">=999\"\ngcc = \">=999\"\napple-clang = \">=999\"\n",
         uses(first)
     );
+    // A member that selects none, from another member and from itself: the
+    // error names the version requirement no copy meets.
     let p = support::workspace_of(&[("a", &uses(first)), ("b", &none)], "");
-    let run = doctor_in(&p, "a");
-    assert_eq!(run.code, Some(1), "{}", run.stderr);
-    assert!(run.stderr.contains(">=999"), "{}", run.stderr);
+    for dir in ["a", "b"] {
+        let run = doctor_in(&p, dir);
+        assert_eq!(run.code, Some(1), "{dir}: {}", run.stderr);
+        assert!(run.stderr.contains(">=999"), "{dir}: {}", run.stderr);
+    }
 }
