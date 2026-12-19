@@ -1854,6 +1854,32 @@ mod tests {
         assert_eq!(ReadyFor::Build.wanted(None), Wanted::every());
     }
 
+    /// A command that selects from several choices looks for each compiler
+    /// they select, the automatic default included, and for everything when
+    /// one names a compiler cuno does not know, which selection then
+    /// reports (`docs/en/specs/toolchain.md`, "Detection").
+    ///
+    /// Mutations:
+    /// - look for everything whatever is chosen
+    /// - leave out the compilers when one name is unknown
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn what_is_wanted_follows_every_choice() {
+        let named = |name: &str| Choices {
+            cli: Some(name.to_owned()),
+            ..Choices::default()
+        };
+        assert_eq!(
+            wanted_by([&named("gcc"), &Choices::default()], HostOs::Windows),
+            Wanted::compilers([CompilerKind::Gcc, CompilerKind::Msvc])
+        );
+        assert_eq!(
+            wanted_by([&named("gcc"), &named("tcc")], HostOs::Windows),
+            Wanted::every()
+        );
+    }
+
     /// A check and lint build the recipes a package uses, so they check the
     /// standard library with the compiled ones as a build does, in build
     /// order, and with no other dependency and no headers-only recipe
