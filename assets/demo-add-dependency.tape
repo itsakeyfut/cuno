@@ -37,6 +37,9 @@ Sleep 4s
 Type "tail -2 Cuno.toml"
 Enter
 Sleep 1.5s
+# Building SDL3 takes about half a minute the first time and a second once
+# it is cached: wait for the program's line rather than a fixed time.
 Type "cuno run"
 Enter
-Sleep 30s
+Wait+Screen@3m /Hello from SDL/
+Sleep 3s
