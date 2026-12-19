@@ -480,6 +480,8 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     // step.
     let pch_step: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
     let making_pch = std::cell::Cell::new(false);
+    let mut objects = layout.object_names(p.package);
+    let named_from_root = layout.from_root_names();
     let mut compile = |source: &Source, object: Option<PathBuf>| -> usize {
         let settings = (p.compile)(source.lang, purpose);
         let (kind, output) = match purpose.mode {
@@ -487,13 +489,13 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 StepKind::Compile {
                     source: source.path.clone(),
                 },
-                object.unwrap_or_else(|| layout.object(p.package, &source.path)),
+                object.unwrap_or_else(|| objects.object(&source.path)),
             ),
             Mode::Check => (
                 StepKind::Check {
                     source: source.path.clone(),
                 },
-                layout.check_stamp(p.package, &source.path),
+                objects.check_stamp(&source.path),
             ),
         };
         let echo = p
@@ -511,7 +513,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         // the object is named from the root, where the step runs
         // (toolchain.md, "MinGW (GCC)", "Linker").
         let named = if p.kind.names_outputs_from_root(layout.target()) {
-            layout.from_root(&output)
+            named_from_root.of(&output)
         } else {
             output.clone()
         };
@@ -827,7 +829,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     let relative = p.kind.names_outputs_from_root(layout.target());
     let from_root = |path: &Path| {
         if relative {
-            layout.from_root(path)
+            named_from_root.of(path)
         } else {
             path.to_owned()
         }
