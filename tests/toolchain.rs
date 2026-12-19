@@ -365,3 +365,107 @@ fn msvc_can_be_named_on_linux() {
         "{manifest}"
     );
 }
+
+/// At a workspace's root, the list marks the compiler the members select,
+/// and none, with the build's message as a warning, where they select
+/// different ones (`docs/en/specs/commands.md`, "`cuno toolchain list`").
+///
+/// Mutations:
+/// - mark the compiler the root's own settings select
+/// - mark the first member's compiler where the members differ
+/// - leave out the warning
+///
+/// Each makes this test fail.
+#[test]
+fn list_marks_the_compiler_the_members_select() {
+    let [root, member, ..] = &support::selectable_compilers()[..] else {
+        return;
+    };
+    let uses = |name: &str| format!("[toolchain]\ncompiler = \"{name}\"\n");
+    let agree = support::workspace_of(
+        &[("engine", &uses(member))],
+        &format!("[workspace.toolchain]\ncompiler = \"{root}\"\n"),
+    );
+    let run = toolchain(&agree, &["toolchain", "list"], &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(line(&run, member).contains("(selected:"), "{}", run.stdout);
+    assert!(!line(&run, root).contains("selected"), "{}", run.stdout);
+
+    let differ = support::workspace_of(&[("a", &uses(root)), ("b", &uses(member))], "");
+    let run = toolchain(&differ, &["toolchain", "list"], &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!run.stdout.contains("selected"), "{}", run.stdout);
+    assert!(
+        run.stderr.contains("select different compilers"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A member that selects no compiler, which the build refuses, leaves
+/// every line unmarked, with the build's error as a warning
+/// (`docs/en/specs/commands.md`, "`cuno toolchain list`").
+///
+/// Mutation: mark the other members' compiler and leave the failure out;
+/// this test fails.
+#[test]
+fn list_marks_no_compiler_where_a_member_selects_none() {
+    let p = support::workspace_of(
+        &[("a", ""), ("b", "[toolchain]\ncompiler = \"nonesuch\"\n")],
+        "",
+    );
+    let run = toolchain(&p, &["toolchain", "list"], &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!run.stdout.contains("selected"), "{}", run.stdout);
+    assert!(run.stderr.contains("`nonesuch`"), "{}", run.stderr);
+}
+
+/// A member whose `Cuno.toml` misspells a key is an error to the list and
+/// to the default, as it is to every command that reads the member, and
+/// the default is not written (`docs/en/specs/manifest.md`, "Unknown
+/// keys").
+///
+/// Mutation: warn about the misspelt key rather than refuse it; this test
+/// fails.
+#[test]
+fn a_member_with_a_misspelt_key_is_an_error() {
+    let p = support::workspace_of(&[("a", "[toolchain]\ncompilr = \"clang\"\n")], "");
+    let run = toolchain(&p, &["toolchain", "list"], &[]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    let run = toolchain(&p, &["toolchain", "default", "clang"], &[]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(!run.stderr.contains("Updated"), "{}", run.stderr);
+}
+
+/// A default that a member's own `[toolchain]` overrides is warned about
+/// at the workspace's root, once though two members override it
+/// (`docs/en/specs/commands.md`, "`cuno toolchain default <compiler>`").
+///
+/// Mutations:
+/// - check only the root's own settings
+/// - warn about every member that overrides it
+///
+/// Each makes this test fail.
+#[test]
+fn default_warns_when_a_member_selects_another() {
+    let [default, member, ..] = &support::selectable_compilers()[..] else {
+        return;
+    };
+    let uses = format!("[toolchain]\ncompiler = \"{member}\"\n");
+    let p = support::workspace_of(&[("engine", &uses), ("game", &uses)], "");
+    let run = toolchain(&p, &["toolchain", "default", default], &[]);
+    assert_eq!(
+        run.stderr.matches("is the default").count(),
+        1,
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(&format!(
+            "warning: {default} is the default, but here [toolchain] compiler in Cuno.toml selects {member}"
+        )),
+        "{}",
+        run.stderr
+    );
+}

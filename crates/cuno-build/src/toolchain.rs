@@ -101,6 +101,20 @@ pub fn place_members(settings: &Settings) -> Vec<PlaceMember<'_>> {
         .collect()
 }
 
+/// The member a place's own commands describe: the project, when it is one
+/// of `members`, and otherwise the first in the workspace's order, as at
+/// its root. `None` only when there are no members, where a caller uses
+/// the settings' own choices.
+pub fn own_member<'m, 'a>(
+    settings: &Settings,
+    members: &'m [PlaceMember<'a>],
+) -> Option<&'m PlaceMember<'a>> {
+    let project = settings.project.as_ref().map(ResolvedPackage::root);
+    (members.iter())
+        .find(|m| Some(m.package.root()) == project)
+        .or(members.first())
+}
+
 /// Selects a compiler for `choices` from what `detected` found. When GCC
 /// is chosen and cannot be used, the error offers the Clang found on this
 /// machine (`docs/en/specs/toolchain.md`, "Linux"). `detected` need not

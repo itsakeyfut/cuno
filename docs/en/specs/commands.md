@@ -668,6 +668,12 @@ Diagnoses the environment and shows a fix for each problem.
 
 Can be run outside a project (where no `Cuno.toml` is found). In that case, the compiler is chosen by the precedence without the project layers ([Toolchain specification](toolchain.md#selection)).
 
+Inside a workspace (at the root or in a member), the compiler is selected for each member as that member selects it, as for the build commands ([Configuration files specification](manifest.md#what-is-shared)). Inside a member, the compiler diagnosed is the one that member selects; at the root, the one the first member selects. The reason on the `Selected` line names that member's layer.
+
+- When a member selects a different compiler, the same text as the build's error is reported as a problem, and diagnosis continues.
+- When a member cannot select a compiler, the same reason the build gives is reported as a problem.
+- Reason: a workspace build builds every member with one compiler. Selecting from the root's settings alone would diagnose a compiler the build does not use and answer "no problems".
+
 Even if a configuration file (`Cuno.toml`, `.cuno/config.toml`, the user-level config) has an error, or a compiler name cuno does not know is selected, `doctor` does not stop: it reports it as a problem (exit code `1`) and continues diagnosing the other items.
 
 - Reason: `doctor` is what users run when the environment or settings are wrong, so stopping at a configuration error would make it useless.
@@ -680,6 +686,7 @@ When a configuration file cannot be read, the compiler is chosen from `--compile
 | Problem | clang-format / clang-tidy not found | `1` |
 | Problem | The selected Clang / clang-tidy is not accepted by the MSVC standard library in use, or this cannot be decided (in C++ projects and outside a project; [Toolchain specification](toolchain.md#minimum-compiler-versions)) | `1` |
 | Problem | An error in a configuration file, or a compiler cuno does not know selected | `1` |
+| Problem | Workspace members select different compilers, or a member cannot select a compiler | `1` |
 | Problem | A tool written in `[toolchain.paths]` cannot be used (even a compiler that is not selected; [Toolchain specification](toolchain.md#llvm-clang--clang-cl--clang-format--clang-tidy)) | `1` |
 | Info | A compiler that is not used is not found (e.g. no Clang in an environment that uses MSVC) | No effect |
 
@@ -738,6 +745,10 @@ It can run outside a project. Which compiler is selected follows the same select
 One line per kind, in this order: `msvc`, `clang`, `clang-cl`, `gcc`, `apple-clang`, `clang-format`, `clang-tidy`. Each line gives the version and location of the copy that selecting that kind would use (the one in `[toolchain.paths]` if one is written there, otherwise the newest usable one).
 
 - The line of the compiler that is selected shows the copy chosen by the same judgement selection makes (cuno's minimum and `[toolchain.version]`). It ends with `(selected: <reason>)`. The reason is the one on `cuno doctor`'s `Selected` line (`CUNO_COMPILER`, one of the configuration files, or `automatic selection`; this command takes no `--compiler`).
+- Inside a workspace, the compiler is selected for each member as that member selects it, as in `cuno doctor`. When every member selects the same compiler, that compiler's line is marked as selected. When a member selects a different compiler, or a member cannot select a compiler, no line is marked, and the same text as the build's error is printed as a warning (the list is still printed, and the exit code is `0`).
+  - Reason: a build there fails, so no compiler is selected. This matches `cuno metadata`, which sets `compiler` to `null` and prints the same text as a warning.
+  - Only each member's `Cuno.toml` is read, and dependencies are not resolved. `cuno toolchain default` does the same.
+    - Reason: the compiler a member selects depends only on that member's settings. This lets the list be printed for a project whose dependencies are not fetched yet.
 - The other lines are judged as `cuno doctor`'s `Info` lines are, without `[toolchain.version]`.
   - Reason: it applies only to the compiler actually used.
 - When nothing is found the line says `not found`. When copies are found but cannot be used it says `not usable: <reason>`. A copy written in `[toolchain.paths]` that cannot be used is also `not usable: <reason>` (reporting it as a problem is `cuno doctor`'s job).
@@ -781,7 +792,7 @@ Once written, an `Updated` status line names the key written and the file (on st
 
 In these cases the default is written and a warning follows (exit code `0`).
 
-- Where the command runs, a layer with higher precedence (`--compiler`, `CUNO_COMPILER`, the project's `.cuno/config.toml` or `Cuno.toml`) selects another compiler.
+- Where the command runs, a layer with higher precedence (`--compiler`, `CUNO_COMPILER`, the project's `.cuno/config.toml` or `Cuno.toml`) selects another compiler. Inside a workspace, each member is checked, and the warning is about the first member this applies to.
 
   ```text
   warning: gcc is the default, but here [toolchain] compiler in Cuno.toml selects clang
