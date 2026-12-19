@@ -103,6 +103,11 @@ struct Stamp {
 /// A file read, where it leads and the names it is looked for by.
 type Named = (Arc<Place>, Vec<PathBuf>);
 
+/// A directory's names, folded as the host compares them, each with its
+/// spelling in the directory and whether it is a link (a junction
+/// included).
+type Listing = HashMap<OsString, (OsString, bool)>;
+
 /// The places looked in, by search and by the directories of the files read.
 type LookedInBy = HashMap<(u64, Vec<PathId>), Arc<LookedIn>>;
 
@@ -242,7 +247,7 @@ pub struct Records {
     found_shared: AtomicUsize,
     /// The names in each directory looked in, folded as `case` compares
     /// them, read once for the build.
-    listings: Mutex<HashMap<PathBuf, HashSet<OsString>>>,
+    listings: Mutex<HashMap<PathBuf, Listing>>,
     /// For each folded name, the directories listed so far that hold it.
     holders: Mutex<HashMap<OsString, Vec<PathBuf>>>,
 }
@@ -726,7 +731,7 @@ impl Records {
             .get(&(key, id))
             .cloned();
         let entry = known.unwrap_or_else(|| {
-            let file_place = self.place(&file);
+            let file_place = self.file_place(&file);
             // Named relative to the directories searched by name: a
             // header found beside its includer was found in the first
             // place searched, so nothing comes before it there.
@@ -780,6 +785,53 @@ impl Records {
                 && self.place(a).same(&self.place(b))
     }
 
+    /// Where the file `path` leads, worked out once for the build. A file
+    /// its directory's listing holds under the same spelling, and does not
+    /// mark as a link, is placed from its directory and its name, which is where resolving
+    /// the whole path leads, without resolving it again for each of the
+    /// thousands of headers a build reads (#1017). A link is resolved whole,
+    /// as it may lead anywhere.
+    fn file_place(&self, path: &Path) -> Arc<Place> {
+        if let Some(place) = self
+            .places
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(path)
+        {
+            return Arc::clone(place);
+        }
+        let lexical = cuno_core::paths::lexical(path);
+        let listed = lexical
+            .parent()
+            .zip(lexical.file_name())
+            .and_then(|(dir, name)| {
+                self.load(dir);
+                let listings = self.listings.lock().unwrap_or_else(|e| e.into_inner());
+                // Spelled in the listing exactly as in the path: a name that
+                // matches only once folded may be another file, as cuno's folding
+                // is not the file system's.
+                match listings.get(dir)?.get(&self.case.fold(name))? {
+                    (spelled, false) if spelled == name => Some(spelled.clone()),
+                    _ => None,
+                }
+            });
+        let Some(spelled) = listed else {
+            return self.place(path);
+        };
+        let Some(dir) = lexical.parent() else {
+            return self.place(path);
+        };
+        match self.place(dir).listed_child(&spelled) {
+            Some(place) => {
+                let place = Arc::new(place);
+                (self.places.lock().unwrap_or_else(|e| e.into_inner()))
+                    .insert(path.to_owned(), Arc::clone(&place));
+                place
+            }
+            None => self.place(path),
+        }
+    }
+
     /// Where `path` leads, worked out once for the build.
     fn place(&self, path: &Path) -> Arc<Place> {
         let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
@@ -804,7 +856,7 @@ impl Records {
             let listings = self.listings.lock().unwrap_or_else(|e| e.into_inner());
             if !listings
                 .get(&here)
-                .is_some_and(|names| names.contains(&part))
+                .is_some_and(|names| names.contains_key(&part))
             {
                 return false;
             }
@@ -820,16 +872,20 @@ impl Records {
         if listings.contains_key(dir) {
             return;
         }
-        let listing: HashSet<OsString> = fs::read_dir(dir)
+        let listing: Listing = fs::read_dir(dir)
             .map(|entries| {
                 entries
                     .filter_map(Result::ok)
-                    .map(|entry| self.case.fold(&entry.file_name()))
+                    .map(|entry| {
+                        let name = entry.file_name();
+                        let link = entry.file_type().map_or(true, |t| t.is_symlink());
+                        (self.case.fold(&name), (name, link))
+                    })
                     .collect()
             })
             .unwrap_or_default();
         let mut holders = self.holders.lock().unwrap_or_else(|e| e.into_inner());
-        for name in &listing {
+        for name in listing.keys() {
             holders
                 .entry(name.clone())
                 .or_default()
