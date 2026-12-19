@@ -97,7 +97,9 @@ pub struct Records {
     /// what changed", "Deciding by the state at the start of the build").
     /// A file a step of this build writes is first looked at after it is
     /// written: a step is checked only once the steps it waits for are
-    /// done, so what it reads of theirs is already written.
+    /// done, so what it reads of theirs is already written. Should the
+    /// build have stat'ed such a file earlier, [`Records::produced`]
+    /// replaces that stat with one taken after the write.
     seen: Mutex<HashMap<PathBuf, Meta>>,
     /// How many times a file was stat'ed, for the tests to count.
     stats: AtomicUsize,
@@ -340,13 +342,12 @@ impl Records {
         Ok(())
     }
 
-    /// Takes the stamp of `output`, which a step of this build has just
-    /// written, on that step's thread. The steps that read it then find
-    /// its hash known, so a link does not read every object again one
-    /// after another on its own thread (#869). The stat replaces any the
-    /// build took before the step wrote the file. Nothing is kept when the
-    /// file cannot be read or changes while it is read: a step that reads
-    /// it then hashes it itself.
+    /// Takes the stamp of `output`, once the step of this build that wrote
+    /// it has succeeded, so the steps that read it find its hash known
+    /// instead of reading the file again (#869). The stat replaces any the
+    /// build took before the step wrote the file. A failure is not an
+    /// error: when the file cannot be read or changes while it is read,
+    /// nothing is kept, and a step that reads it hashes it itself.
     pub fn produced(&self, output: &Path) {
         let Ok(meta) = read_meta(output) else {
             return;
@@ -636,11 +637,13 @@ impl Records {
         Ok(stamp)
     }
 
-    /// `path`'s stamp at `meta`, read from the file. The hash must be of
-    /// the file as `meta` saw it. A file edited since the build first saw
-    /// it (or while it was read) has no hash for that time and size: the
-    /// check runs the step, and a record is not written, so the edit is
-    /// never recorded under the old time.
+    /// `path`'s stamp at `meta`, read from the file; an error when the
+    /// file no longer has that time and size once it is read. The hash
+    /// must be of the file as `meta` saw it. A file edited since the build
+    /// first saw it (or while it was read) has no hash for that time and
+    /// size: for [`Records::stamp`] the check runs the step and a record is
+    /// not written, so the edit is never recorded under the old time; for
+    /// [`Records::produced`] nothing is kept.
     fn hashed(&self, path: &Path, meta: Meta) -> io::Result<Stamp> {
         self.reads.fetch_add(1, Ordering::Relaxed);
         let bytes = fs::read(path)?;
@@ -1753,8 +1756,8 @@ mod tests {
     /// Each object is read once, by the step that wrote it: the link's
     /// record finds every hash known and reads none of them (#869).
     ///
-    /// Mutation: leave the stamp out of what is known in `produced`; the
-    /// link reads both objects and this test fails.
+    /// Mutation: skip the insert into `known` in `produced`; the link
+    /// reads both objects and this test fails.
     #[test]
     fn a_link_reads_no_object_the_build_wrote() {
         let root = tempfile::tempdir().unwrap();
@@ -1806,5 +1809,38 @@ mod tests {
         fs::write(&objects[0], "a longer object").unwrap();
         records.produced(&objects[0]);
         records.record(&step, &[], &objects, later()).unwrap();
+    }
+
+    /// An output that cannot be read leaves nothing known: a step that
+    /// reads it later hashes it itself, rather than being judged on a
+    /// stamp nobody took.
+    ///
+    /// Mutation: keep a stamp of zeroes in `produced` when `hashed` fails;
+    /// this test fails.
+    #[test]
+    fn an_output_that_cannot_be_read_leaves_nothing_known() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("out");
+        fs::create_dir(&dir).unwrap();
+        let records = fresh();
+        records.produced(&dir);
+        records.produced(&root.path().join("missing.obj"));
+        assert!(!records.knows(&dir));
+        assert!(!records.knows(&root.path().join("missing.obj")));
+    }
+
+    /// The content of a recorded input is hashed with XXH3, fixed here by a
+    /// known answer: `fnv` is kept for names on disk, and the record hash
+    /// is the one that reads a link's objects fast (#869).
+    ///
+    /// Mutation: hash with `fnv` in `hashed`; this test fails.
+    #[test]
+    fn a_recorded_input_is_hashed_with_xxh3() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("a.obj");
+        fs::write(&file, "").unwrap();
+        let stamp = fresh().hashed(&file, read_meta(&file).unwrap()).unwrap();
+        // XXH3-64 of no bytes, as its reference implementation gives it.
+        assert_eq!(stamp.hash, 0x2d06_8005_38d3_94c2);
     }
 }
