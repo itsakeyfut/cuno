@@ -2057,9 +2057,9 @@ fn too_long<'a>(
     outputs
         .into_iter()
         .flat_map(|output| {
-            let [state, printed] = crate::state::kept_beside(output);
+            let [state, printed, started] = crate::state::kept_beside(output);
             let partial = crate::state::longest_partial(output);
-            [output.to_owned(), state, printed, partial]
+            [output.to_owned(), state, printed, started, partial]
         })
         .chain(scratch)
         .map(|path| (path.to_string_lossy().encode_utf16().count(), path))
