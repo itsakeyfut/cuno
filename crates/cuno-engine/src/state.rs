@@ -101,7 +101,25 @@ struct Stamp {
 }
 
 /// A file read, where it leads and the names it is looked for by.
-type Named = (Place, Vec<PathBuf>);
+type Named = (Arc<Place>, Vec<PathBuf>);
+
+/// The places looked in, by search and by the directories of the files read.
+type LookedInBy = HashMap<(u64, Vec<PathBuf>), Arc<LookedIn>>;
+
+/// The same-named files each file read could be found as, by search and
+/// places looked in, then by file.
+type FoundBy = HashMap<(u64, usize), HashMap<PathBuf, Arc<[PathBuf]>>>;
+
+/// The places a compile looks in for a same-named file
+/// ([`Records::looked_in`]).
+struct LookedIn {
+    /// Which set of places this is, unique in the build.
+    id: usize,
+    /// The directories the compile searches by name, as places.
+    searched: Vec<Arc<Place>>,
+    /// The directories looked in, as written.
+    dirs: HashSet<PathBuf>,
+}
 
 /// When a file was modified and its size, as one stat saw them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,7 +167,17 @@ pub struct Records {
     /// How the host compares names.
     case: NameCase,
     /// Where each path leads, worked out once for the build.
-    places: Mutex<HashMap<PathBuf, Place>>,
+    places: Mutex<HashMap<PathBuf, Arc<Place>>>,
+    /// The places compiles look in for a same-named file, by search and by
+    /// the directories of the files read: see [`Records::looked_in`].
+    looked_in: Mutex<LookedInBy>,
+    /// The same-named files each file read could be found as, by search
+    /// and places looked in (the [`LookedIn`]'s id), then by file: the same
+    /// for every compile that shares them (#1017).
+    found: Mutex<FoundBy>,
+    /// How many files' same-named files were worked out, for the tests to
+    /// count.
+    found_shared: AtomicUsize,
     /// The names in each directory looked in, folded as `case` compares
     /// them, read once for the build.
     listings: Mutex<HashMap<PathBuf, HashSet<OsString>>>,
@@ -182,6 +210,9 @@ impl Records {
             system: system.iter().map(|dir| Place::of(dir, case)).collect(),
             case,
             places: Mutex::new(HashMap::new()),
+            looked_in: Mutex::new(HashMap::new()),
+            found: Mutex::new(HashMap::new()),
+            found_shared: AtomicUsize::new(0),
             listings: Mutex::new(HashMap::new()),
             holders: Mutex::new(HashMap::new()),
         }
@@ -199,7 +230,9 @@ impl Records {
             // What was recorded is what is known until it is seen to differ.
             let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
             for (path, stamp) in &record.inputs {
-                known.entry(path.clone()).or_insert(*stamp);
+                if !known.contains_key(path) {
+                    known.insert(path.clone(), *stamp);
+                }
             }
         }
         // A DLL's import library too (`docs/en/specs/build.md`, "Building a
@@ -211,7 +244,28 @@ impl Records {
             return false;
         }
         let mut moved = false;
-        for (path, recorded) in &record.inputs {
+        // Most inputs were seen by an earlier check of this build and are
+        // known at that time and size: those are judged under one hold of
+        // the locks, and only the rest are stat'ed or hashed (#1017).
+        let mut rest = Vec::new();
+        {
+            let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            let known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+            for (path, recorded) in &record.inputs {
+                match (seen.get(path), known.get(path)) {
+                    (Some(meta), Some(now))
+                        if now.modified == meta.modified && now.size == meta.size =>
+                    {
+                        if now.hash != recorded.hash {
+                            return false;
+                        }
+                        moved |= now != recorded;
+                    }
+                    _ => rest.push((path, recorded)),
+                }
+            }
+        }
+        for (path, recorded) in rest {
             let Ok(now) = self.stamp(path) else {
                 return false;
             };
@@ -481,26 +535,6 @@ impl Records {
             self.system.iter().any(|s| place.within(s))
                 || installed.as_ref().is_some_and(|i| place.within(i))
         };
-        let mut places: Vec<(PathBuf, Place)> = Vec::new();
-        // The read files lie in few directories: each is worked out once.
-        let mut parents: Vec<&Path> = Vec::new();
-        let mut seen_parent: HashSet<&Path> = HashSet::new();
-        for parent in read.iter().filter_map(|file| file.parent()) {
-            if seen_parent.insert(parent) {
-                parents.push(parent);
-            }
-        }
-        for dir in step.searched.iter().map(PathBuf::as_path).chain(parents) {
-            let place = self.place(dir);
-            if !own(&place) && !places.iter().any(|(_, p)| p.same(&place)) {
-                places.push((dir.to_owned(), place));
-            }
-        }
-        let searched: Vec<Place> = step.searched.iter().map(|dir| self.place(dir)).collect();
-        let in_step: HashSet<PathBuf> = places.iter().map(|(dir, _)| dir.clone()).collect();
-        for dir in &in_step {
-            self.load(dir);
-        }
         // What the names of a file depend on besides the file: the
         // directories searched by name and the compiler's directory.
         let key = {
@@ -511,55 +545,137 @@ impl Records {
             framed(&mut bytes, step.program.as_os_str().as_encoded_bytes());
             fnv(&bytes)
         };
-        for file in read {
-            let known = self
-                .names
+        // The read files lie in few directories: each is worked out once.
+        let mut parents: Vec<PathBuf> = Vec::new();
+        let mut seen_parent: HashSet<&Path> = HashSet::new();
+        for parent in read.iter().filter_map(|file| file.parent()) {
+            if seen_parent.insert(parent) {
+                parents.push(parent.to_owned());
+            }
+        }
+        // Sorted, so compiles that read files in the same directories share
+        // one set of places whatever order they read them in.
+        parents.sort();
+        let looked_in = self.looked_in(step, key, parents, &own);
+        // What each file finds is the same for every step with this search
+        // and these places, so it is worked out once for the build (#1017).
+        let mut missing = Vec::new();
+        {
+            let shared = self.found.lock().unwrap_or_else(|e| e.into_inner());
+            let shared = shared.get(&(key, looked_in.id));
+            for file in read {
+                match shared.and_then(|by_file| by_file.get(file)) {
+                    Some(candidates) => found.extend(candidates.iter().cloned()),
+                    None => missing.push(file),
+                }
+            }
+        }
+        if missing.is_empty() {
+            return found;
+        }
+        for dir in &looked_in.dirs {
+            self.load(dir);
+        }
+        let mut worked_out = Vec::new();
+        for file in missing {
+            let candidates = self.found_for(key, &looked_in, &own, file);
+            found.extend(candidates.iter().cloned());
+            worked_out.push((file.clone(), candidates));
+        }
+        self.found_shared.fetch_add(worked_out.len(), Ordering::Relaxed);
+        (self.found.lock().unwrap_or_else(|e| e.into_inner()))
+            .entry((key, looked_in.id))
+            .or_default()
+            .extend(worked_out);
+        found
+    }
+
+    /// The places a compile with search `key` looks in for a same-named
+    /// file: the directories it searches and those of the files it read,
+    /// less the compiler's own. Worked out once per search and set of
+    /// directories, which the compiles of a package share.
+    fn looked_in(
+        &self,
+        step: &Step,
+        key: u64,
+        parents: Vec<PathBuf>,
+        own: &dyn Fn(&Place) -> bool,
+    ) -> Arc<LookedIn> {
+        let mut known = self.looked_in.lock().unwrap_or_else(|e| e.into_inner());
+        let id = known.len();
+        let entry = known.entry((key, parents)).or_insert_with_key(|(_, parents)| {
+            let mut places: Vec<(PathBuf, Arc<Place>)> = Vec::new();
+            for dir in step.searched.iter().chain(parents) {
+                let place = self.place(dir);
+                if !own(&place) && !places.iter().any(|(_, p)| p.same(&place)) {
+                    places.push((dir.to_owned(), place));
+                }
+            }
+            Arc::new(LookedIn {
+                id,
+                searched: step.searched.iter().map(|dir| self.place(dir)).collect(),
+                dirs: places.into_iter().map(|(dir, _)| dir).collect(),
+            })
+        });
+        Arc::clone(entry)
+    }
+
+    /// The same-named files that a compile looking in `looked_in`, with
+    /// search `key`, could find before `file`, which it read.
+    fn found_for(
+        &self,
+        key: u64,
+        looked_in: &LookedIn,
+        own: &dyn Fn(&Place) -> bool,
+        file: &Path,
+    ) -> Arc<[PathBuf]> {
+        let known = self
+            .names
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(key, file.to_owned()))
+            .cloned();
+        let entry = known.unwrap_or_else(|| {
+            let file_place = self.place(file);
+            // Named relative to the directories searched by name: a
+            // header found beside its includer was found in the first
+            // place searched, so nothing comes before it there.
+            let mut names: BTreeSet<PathBuf> = (looked_in.searched.iter().map(|p| &**p))
+                .chain(&self.system)
+                .filter_map(|base| file_place.relative(base))
+                .filter(|rel| rel.file_name().is_some())
+                .collect();
+            // One of the compiler's own outside `INCLUDE`, such as a
+            // header that ships with Clang, is searched for by its
+            // file name.
+            if names.is_empty() && own(&file_place) {
+                names.extend(file.file_name().map(PathBuf::from));
+            }
+            let entry = Arc::new((file_place, names.into_iter().collect::<Vec<_>>()));
+            self.names
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .get(&(key, file.clone()))
-                .cloned();
-            let entry = known.unwrap_or_else(|| {
-                let file_place = self.place(file);
-                // Named relative to the directories searched by name: a
-                // header found beside its includer was found in the first
-                // place searched, so nothing comes before it there.
-                let mut names: BTreeSet<PathBuf> = searched
-                    .iter()
-                    .chain(&self.system)
-                    .filter_map(|base| file_place.relative(base))
-                    .filter(|rel| rel.file_name().is_some())
-                    .collect();
-                // One of the compiler's own outside `INCLUDE`, such as a
-                // header that ships with Clang, is searched for by its
-                // file name.
-                if names.is_empty() && own(&file_place) {
-                    names.extend(file.file_name().map(PathBuf::from));
-                }
-                let entry = Arc::new((file_place, names.into_iter().collect::<Vec<_>>()));
-                self.names
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert((key, file.clone()), Arc::clone(&entry));
-                entry
-            });
-            let (file_place, names) = &*entry;
-            for name in names {
-                // Only the places whose listing holds the name's first
-                // part can hold it, so the rest are never checked.
-                let Some(first) = name.components().next() else {
-                    continue;
-                };
-                for dir in self.holding(first.as_os_str(), &in_step) {
-                    if self.listed(&dir, name) {
-                        let candidate = dir.join(name);
-                        if !self.place(&candidate).same(file_place) {
-                            found.insert(candidate);
-                        }
+                .insert((key, file.to_owned()), Arc::clone(&entry));
+            entry
+        });
+        let (file_place, names) = &*entry;
+        let mut found = Vec::new();
+        for name in names {
+            // Only the places whose listing holds the name's first
+            // part can hold it, so the rest are never checked.
+            let Some(first) = name.components().next() else {
+                continue;
+            };
+            for dir in self.holding(first.as_os_str(), &looked_in.dirs) {
+                if self.listed(&dir, name) {
+                    let candidate = dir.join(name);
+                    if !self.place(&candidate).same(file_place) {
+                        found.push(candidate);
                     }
                 }
             }
         }
-        found
+        found.into()
     }
 
     /// Whether `a` and `b` are one file, as the host names files. A path
@@ -575,12 +691,14 @@ impl Records {
     }
 
     /// Where `path` leads, worked out once for the build.
-    fn place(&self, path: &Path) -> Place {
+    fn place(&self, path: &Path) -> Arc<Place> {
         let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
-        places
-            .entry(path.to_owned())
-            .or_insert_with(|| Place::of(path, self.case))
-            .clone()
+        if let Some(place) = places.get(path) {
+            return Arc::clone(place);
+        }
+        let place = Arc::new(Place::of(path, self.case));
+        places.insert(path.to_owned(), Arc::clone(&place));
+        place
     }
 
     /// Whether `dir` holds `name`, which may name a file in a directory
