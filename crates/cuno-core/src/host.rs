@@ -108,7 +108,9 @@ impl HostOs {
     /// directory of `PATH` on a Windows drive takes about 2 ms to look in,
     /// and a lookup goes through about a hundred of them (#934).
     pub fn runnable(self, paths: &[std::path::PathBuf]) -> Vec<bool> {
-        // A short list is cheaper on one thread than starting more.
+        // No thread gets fewer than `PER_THREAD` paths, as starting one costs
+        // more than looking at a few, and no more than `THREADS` start. The
+        // values are judged for WSL's slow directories, not tuned further.
         const PER_THREAD: usize = 8;
         const THREADS: usize = 16;
         if paths.len() <= PER_THREAD {
@@ -151,6 +153,7 @@ fn has_execute_permission(_: &std::fs::Metadata) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     /// A long list of candidates, looked at on several threads, is answered
     /// in the list's order, as one thread would answer it: the first copy
@@ -167,6 +170,7 @@ mod tests {
         let host = HostOs::current();
         let paths: Vec<std::path::PathBuf> =
             (0..50).map(|n| dir.path().join(format!("p{n}"))).collect();
+        // 7 and 8 sit either side of the first thread's last path.
         for n in [0, 7, 8, 23, 49] {
             std::fs::write(&paths[n], "").unwrap();
             #[cfg(unix)]
@@ -180,8 +184,6 @@ mod tests {
         assert_eq!(host.runnable(&paths), one_by_one);
         assert_eq!(one_by_one.iter().filter(|&&can| can).count(), 5);
     }
-
-    use super::*;
 
     /// Mutation: drop or misplace the `.exe` suffix; this test fails.
     #[test]

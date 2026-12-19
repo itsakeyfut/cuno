@@ -865,9 +865,9 @@ fn unsupported_standards(
 /// The environment a custom rule's program is found and run in: `env`,
 /// with `user_path`, the `PATH` cuno was started with, before the
 /// directories `env` added (`docs/en/specs/build.md`, "Custom rules"). It is
-/// built on first use: building it resolves every `PATH` entry, which took
-/// most of a no-op build under WSL, and a build with no rule never needs it
-/// (#934).
+/// built on first use: with a `user_path`, building it resolves every
+/// `PATH` entry, which took most of a no-op build under WSL, and a build
+/// with no rule never needs it (#934).
 pub struct RuleEnv<'a> {
     env: &'a Env,
     user_path: Option<&'a std::ffi::OsStr>,
@@ -885,7 +885,8 @@ impl<'a> RuleEnv<'a> {
         }
     }
 
-    /// The environment, built the first time it is asked for.
+    /// The environment, built the first time it is asked for: the one place
+    /// it is built, which a reader calls only to plan or run a rule.
     pub fn get(&self) -> &Env {
         self.built
             .get_or_init(|| self.env.with_path_first(self.user_path))

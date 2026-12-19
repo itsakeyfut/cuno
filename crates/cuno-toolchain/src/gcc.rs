@@ -837,8 +837,8 @@ mod tests {
     /// after it on `PATH` is found, as a shell would run it
     /// (`docs/en/specs/toolchain.md`, "Detection").
     ///
-    /// Mutation: filter the candidates with `is_file` rather than
-    /// `HostOs::can_run`; this test fails.
+    /// Mutation: keep every candidate that is a file instead of filtering
+    /// with `HostOs::runnable`; this test fails.
     #[cfg(unix)]
     #[test]
     fn a_gcc_that_cannot_run_is_passed_over() {

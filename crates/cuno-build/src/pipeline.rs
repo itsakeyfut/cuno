@@ -545,7 +545,8 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
     let mut lines = PackageLines::new(run);
     let mut progress = cuno_core::progress::Progress::default();
     // The rules' environment only for a graph with a rule, which alone runs
-    // in it: building it resolves every `PATH` entry (#934).
+    // in it: building it resolves every `PATH` entry (#934). With no rule,
+    // no step runs in it, so the toolchain's environment stands in.
     let has_rule = (graph.steps.iter()).any(|step| matches!(step.kind, StepKind::Rule { .. }));
     let rule_env = if has_rule {
         tool.rule_env.get()
@@ -2850,6 +2851,83 @@ pub(crate) mod tests {
         let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
         build(&request, &mut shell).unwrap();
         request.toolchain.rule_env.is_built()
+    }
+
+    /// A rule step runs in the rules' environment, with the user's `PATH`
+    /// before the toolchain's, while a compile runs in the toolchain's
+    /// (`docs/en/specs/build.md`, "Custom rules").
+    ///
+    /// Mutation: give the graph's rule steps the toolchain's environment;
+    /// this test fails.
+    #[test]
+    fn a_rule_step_runs_with_the_user_s_path_first() {
+        struct Paths(Mutex<Vec<(bool, Option<std::ffi::OsString>)>>);
+        impl Spawner for Paths {
+            fn run(&self, step: &Step, env: &Env, _cwd: &Path) -> io::Result<Output> {
+                let rule = matches!(step.kind, StepKind::Rule { .. });
+                (self.0.lock().unwrap()).push((rule, env.get("PATH").map(OsStr::to_owned)));
+                std::fs::create_dir_all(step.output.parent().unwrap())?;
+                std::fs::write(&step.output, "made")?;
+                Ok(Output {
+                    success: true,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let (root, manifest) = package_with(
+            "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"tools/tool.exe\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+            &[],
+        );
+        for (file, text) in [("tools/tool.exe", ""), ("data/x.txt", "x")] {
+            let path = root.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let (toolchain_dir, user_dir) = (root.path().join("toolchain"), root.path().join("user"));
+        let env = Env::from_pairs(
+            [("PATH".into(), toolchain_dir.clone().into_os_string())],
+            NameCase::Insensitive,
+        );
+        let package = ResolvedPackage::new(root.path(), manifest);
+        let spawner = Paths(Mutex::new(Vec::new()));
+        let request = Request {
+            package: &package,
+            target_dir: &cuno_manifest::OutputDir::for_tests(root.path().join("target")),
+            profile: Profile::DEV,
+            goal: Goal::Build,
+            host: HostOs::Windows,
+            target: Target::native(HostOs::Windows).unwrap(),
+            bundled: Path::new(BUNDLED),
+            jobs: 1,
+            started: Instant::now(),
+            toolchain: Toolchain {
+                sanitizer_runtime: None,
+                selected: clang(Version::find_in("22.1.8").unwrap()),
+                env: &env,
+                rule_env: crate::toolchain::RuleEnv::new(&env, Some(user_dir.as_os_str())),
+                include: Vec::new(),
+                identity: vec![OsString::from("22.1.8")],
+            },
+            spawner: &spawner,
+            sources: &std::collections::BTreeMap::new(),
+            runs_in: package.root(),
+            members: &[],
+        };
+        let mut shell = Shell::new(Box::new(Captured::default()), None, &env, false);
+        build(&request, &mut shell).unwrap();
+        let first = |path: &Option<std::ffi::OsString>| {
+            std::env::split_paths(path.as_deref().unwrap())
+                .next()
+                .unwrap()
+        };
+        let ran = spawner.0.into_inner().unwrap();
+        assert!(ran.iter().any(|(rule, _)| *rule), "{ran:?}");
+        for (rule, path) in &ran {
+            let expected = if *rule { &user_dir } else { &toolchain_dir };
+            assert_eq!(&first(path), expected, "rule: {rule}");
+        }
     }
 
     /// The rules' environment is built only for a build with a rule: a
