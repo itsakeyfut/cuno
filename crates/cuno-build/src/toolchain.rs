@@ -19,10 +19,10 @@ use cuno_manifest::{Lang, LibKind, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{Mode, ToolContext, check_standard};
 use cuno_toolchain::gcc::find_gcc;
-use cuno_toolchain::llvm::LlvmTool;
+use cuno_toolchain::llvm::{LlvmTool, Tool};
 
 use cuno_toolchain::msvc::Registry;
-use cuno_toolchain::prepare::{self, Detected, Prepared};
+use cuno_toolchain::prepare::{self, Detected, Prepared, Wanted};
 use cuno_toolchain::probe::{self as stl, ProbeInputs};
 use cuno_toolchain::select::{self, Choices, LlvmChoice, Selected};
 use cuno_toolchain::{HostOs, Runner, Target, ToolchainError};
@@ -69,22 +69,20 @@ pub fn differing_compilers(selections: &[(String, Selected)]) -> Option<[(String
     ])
 }
 
-/// Detects Visual Studio and the LLVM tools, and GCC when `gcc` is set,
+/// Detects what `wanted` names of Visual Studio, the LLVM tools and GCC,
 /// the copies `[toolchain.paths]` names first; none are named when the
-/// settings could not be read. GCC is searched for only on request,
-/// because finding it runs each copy (`docs/en/specs/toolchain.md`, "MinGW
-/// (GCC)"): a command passes `true` only when GCC is wanted, or when it
-/// shows every compiler.
+/// settings could not be read. A command looks for only what it uses
+/// (`docs/en/specs/toolchain.md`, "Detection").
 pub fn detect(
     settings: Option<&Settings>,
     env: &Env,
     host: HostOs,
     runner: &dyn Runner,
-    gcc: bool,
+    wanted: &Wanted,
 ) -> Detected {
     let explicit = settings.map(Settings::llvm_paths).unwrap_or_default();
-    let mut detected = prepare::detect(env, host, &explicit, runner);
-    if gcc {
+    let mut detected = prepare::detect(env, host, &explicit, wanted, runner);
+    if wanted.compiler(CompilerKind::Gcc) {
         detected.gcc = Some(match host {
             // GCC is not available on macOS, where `/usr/bin/gcc` is Apple
             // Clang's shim, which opens an install dialog on a machine
@@ -97,6 +95,17 @@ pub fn detect(
         });
     }
     detected
+}
+
+/// What a command that selects a compiler from each of `choices` looks
+/// for: those compilers, or everything when one is a name cuno does not
+/// know, which selection then reports (`docs/en/specs/toolchain.md`,
+/// "Detection").
+pub fn wanted_by<'a>(choices: impl IntoIterator<Item = &'a Choices>, host: HostOs) -> Wanted {
+    let kinds: Option<Vec<CompilerKind>> = (choices.into_iter())
+        .map(|choices| choices.kind(host).ok().map(|(kind, _)| kind))
+        .collect();
+    kinds.map_or_else(Wanted::every, Wanted::compilers)
 }
 
 /// The directory of cuno's bundled headers that a build puts on the
@@ -356,13 +365,15 @@ impl ReadyFor {
         }
     }
 
-    /// Whether every compiler is searched for, not only the one wanted
-    /// (`docs/en/specs/toolchain.md`, "MinGW (GCC)": finding GCC runs it,
-    /// so a build searches for it only when it is wanted).
-    fn looks_for_every_compiler(self) -> bool {
-        match self {
-            ReadyFor::Build | ReadyFor::Check | ReadyFor::Lint => false,
-            ReadyFor::Doctor => true,
+    /// What the command looks for when `wanted` is the compiler it selects
+    /// (`docs/en/specs/toolchain.md`, "Detection"): that compiler, with
+    /// clang-tidy for lint; everything for doctor, and when the compiler is
+    /// a name cuno does not know, which selection then reports.
+    fn wanted(self, wanted: Option<CompilerKind>) -> Wanted {
+        match (self, wanted) {
+            (ReadyFor::Doctor, _) | (_, None) => Wanted::every(),
+            (ReadyFor::Build | ReadyFor::Check, Some(kind)) => Wanted::compilers([kind]),
+            (ReadyFor::Lint, Some(kind)) => Wanted::compilers([kind]).and(Tool::ClangTidy),
         }
     }
 
@@ -491,13 +502,7 @@ pub fn steps(
     // it is wanted. A name cuno does not know is reported by selection,
     // below.
     let wanted = choices.kind(host).ok().map(|(kind, _)| kind);
-    let detected = detect(
-        settings,
-        env,
-        host,
-        runner,
-        ready_for.looks_for_every_compiler() || wanted.is_some_and(CompilerKind::found_by_running),
-    );
+    let detected = detect(settings, env, host, runner, &ready_for.wanted(wanted));
     if let Err(error) = &detected.installs
         && wanted.is_none_or(|kind| kind.uses_msvc_toolset(host))
     {
@@ -1810,33 +1815,43 @@ mod tests {
         );
     }
 
-    /// What each command makes ready decides whether every GCC is run during
-    /// detection, and whether the temporary directory is checked for the
-    /// compiler: only doctor looks for every compiler, only a build runs
-    /// the compiler afterwards.
+    /// What each command makes ready decides what it looks for and whether
+    /// the temporary directory is checked for the compiler: a build and a
+    /// check look for the compiler they select alone, lint for it and
+    /// clang-tidy, doctor for everything, and so does any command whose
+    /// compiler is a name cuno does not know; only a build runs the compiler
+    /// afterwards (`docs/en/specs/toolchain.md`, "Detection").
     ///
-    /// Mutation: let lint look for every compiler (or doctor not), or check
-    /// the temporary directory for lint or doctor; this test fails.
+    /// Mutations:
+    /// - look for everything when building or checking
+    /// - leave clang-tidy out for lint
+    /// - look for the selected compiler alone for doctor
+    /// - check the temporary directory for lint or doctor
+    ///
+    /// Each makes this test fail.
     #[test]
     fn what_each_command_makes_ready_for() {
-        let answers: Vec<(ReadyFor, bool, bool)> = [
+        let msvc = Some(CompilerKind::Msvc);
+        let answers: Vec<(ReadyFor, Wanted, bool)> = [
             ReadyFor::Build,
             ReadyFor::Check,
             ReadyFor::Lint,
             ReadyFor::Doctor,
         ]
         .into_iter()
-        .map(|r| (r, r.looks_for_every_compiler(), r.runs_the_compiler()))
+        .map(|r| (r, r.wanted(msvc), r.runs_the_compiler()))
         .collect();
+        let alone = Wanted::compilers([CompilerKind::Msvc]);
         assert_eq!(
             answers,
             [
-                (ReadyFor::Build, false, true),
-                (ReadyFor::Check, false, true),
-                (ReadyFor::Lint, false, false),
-                (ReadyFor::Doctor, true, false),
+                (ReadyFor::Build, alone.clone(), true),
+                (ReadyFor::Check, alone.clone(), true),
+                (ReadyFor::Lint, alone.and(Tool::ClangTidy), false),
+                (ReadyFor::Doctor, Wanted::every(), false),
             ]
         );
+        assert_eq!(ReadyFor::Build.wanted(None), Wanted::every());
     }
 
     /// A check and lint build the recipes a package uses, so they check the

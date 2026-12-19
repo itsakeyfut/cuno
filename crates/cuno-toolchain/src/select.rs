@@ -2132,6 +2132,7 @@ mod tests {
             installs: Ok(Vec::new()),
             llvm: Ok(llvm),
             gcc: gcc.map(Ok),
+            wanted: crate::prepare::Wanted::every(),
         }
     }
 

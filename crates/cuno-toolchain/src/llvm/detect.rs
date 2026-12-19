@@ -151,7 +151,7 @@ impl LlvmTool {
     }
 }
 
-/// Every copy of every tool, in the spec's search order per tool: the
+/// Every copy of each of `tools`, in the spec's search order per tool: the
 /// configured path, `PATH`, the LLVM installer's location, then each Visual
 /// Studio's bundled Clang (the last two on Windows only). The same file found
 /// twice is listed once. Not finding a tool is not an error; a configured path
@@ -160,6 +160,7 @@ pub fn find_llvm_tools(
     env: &Env,
     host: HostOs,
     explicit: &ExplicitPaths,
+    tools: &[Tool],
     installs: &[VsInstallation],
     run: &dyn Runner,
 ) -> Result<Vec<LlvmTool>, ToolchainError> {
@@ -187,7 +188,9 @@ pub fn find_llvm_tools(
     }
 
     let mut found = Vec::new();
-    for tool in Tool::ALL.into_iter().filter(|t| t.looked_for_on(host)) {
+    // A tool not asked for is not looked for, nor is its configured path
+    // checked (`docs/en/specs/toolchain.md`, "Detection").
+    for tool in (Tool::ALL.into_iter()).filter(|t| tools.contains(t) && t.looked_for_on(host)) {
         let mut seen: Vec<PathBuf> = Vec::new();
         let mut candidates: Vec<(PathBuf, Origin)> = Vec::new();
         let mut configured = None;
@@ -422,6 +425,7 @@ mod tests {
             &env(r, &["onpath/v20"]),
             HostOs::Windows,
             &explicit,
+            &Tool::ALL,
             &[vs(r, "VS")],
             &ByDir,
         )
@@ -449,6 +453,7 @@ mod tests {
             &env(r, &["pf/LLVM/bin", "pf/LLVM/bin"]),
             HostOs::Windows,
             &ExplicitPaths::default(),
+            &Tool::ALL,
             &[],
             &ByDir,
         )
@@ -470,6 +475,7 @@ mod tests {
             &env(root.path(), &[]),
             HostOs::Windows,
             &explicit,
+            &Tool::ALL,
             &[],
             &ByDir,
         )
@@ -498,6 +504,7 @@ mod tests {
             &env(r, &["onpath/v18"]),
             HostOs::Linux,
             &ExplicitPaths::default(),
+            &Tool::ALL,
             &[vs(r, "VS")],
             &ByDir,
         )
@@ -523,6 +530,7 @@ mod tests {
             &env(r, &["plain", "v18"]),
             HostOs::Linux,
             &ExplicitPaths::default(),
+            &Tool::ALL,
             &[],
             &ByDir,
         )
@@ -551,6 +559,7 @@ mod tests {
             &env(root.path(), &["bin"]),
             HostOs::Windows,
             &ExplicitPaths::default(),
+            &Tool::ALL,
             &[],
             &Banner,
         )
@@ -576,6 +585,7 @@ mod tests {
             &env(root.path(), &["v22"]),
             HostOs::Windows,
             &ExplicitPaths::default(),
+            &Tool::ALL,
             &[],
             &ByDir,
         )
@@ -646,6 +656,7 @@ mod tests {
             &env(r, &[]),
             HostOs::Windows,
             &explicit,
+            &Tool::ALL,
             &[],
             &ByName,
         ) {
@@ -734,8 +745,15 @@ mod tests {
             ..Default::default()
         };
         let counting = Counting(std::sync::atomic::AtomicUsize::new(0));
-        let found =
-            find_llvm_tools(&env(r, &[]), HostOs::Windows, &explicit, &[], &counting).unwrap();
+        let found = find_llvm_tools(
+            &env(r, &[]),
+            HostOs::Windows,
+            &explicit,
+            &Tool::ALL,
+            &[],
+            &counting,
+        )
+        .unwrap();
         assert_eq!(found.len(), 1);
         assert!(matches!(found[0].probe, Probe::Ran { .. }));
         assert_eq!(counting.0.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -768,6 +786,7 @@ mod tests {
             &env(root.path(), &["bin"]),
             HostOs::Windows,
             &ExplicitPaths::default(),
+            &Tool::ALL,
             &[],
             run,
         )
@@ -880,8 +899,15 @@ mod tests {
             clang_tidy: Some(r.join("d/clang-tidy.exe")),
             apple_clang: None,
         };
-        let found =
-            find_llvm_tools(&env(r, &[]), HostOs::Windows, &explicit, &[], &ByName).unwrap();
+        let found = find_llvm_tools(
+            &env(r, &[]),
+            HostOs::Windows,
+            &explicit,
+            &Tool::ALL,
+            &[],
+            &ByName,
+        )
+        .unwrap();
         let got: Vec<_> = found
             .iter()
             .map(|t| {
@@ -922,6 +948,7 @@ mod tests {
             &env(root.path(), &[]),
             HostOs::Windows,
             &explicit,
+            &Tool::ALL,
             &[],
             &ByDir,
         )
@@ -943,6 +970,7 @@ mod tests {
             &env(r, &["pf/../pf/LLVM/bin"]),
             HostOs::Windows,
             &ExplicitPaths::default(),
+            &Tool::ALL,
             &[],
             &ByDir,
         )
@@ -967,6 +995,7 @@ mod tests {
             &env(r, &[]),
             HostOs::Windows,
             &ExplicitPaths::default(),
+            &Tool::ALL,
             &[vs(r, "VS1"), vs(r, "VS2")],
             &ByDir,
         )

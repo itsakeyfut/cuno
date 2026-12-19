@@ -44,6 +44,7 @@ fn selected(kind: CompilerKind) -> Option<(Selected, Env)> {
         &env,
         HostOs::Windows,
         &ExplicitPaths::default(),
+        &cuno_toolchain::llvm::Tool::ALL,
         &installs,
         &SystemRunner::new(),
     )

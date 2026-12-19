@@ -240,7 +240,11 @@ pub(crate) fn ready_members(
         .filter(|m| !chosen.iter().any(|c| std::ptr::eq(*c, *m)))
         .collect();
     if !others.is_empty() {
-        let detected = toolchain::detect(Some(settings), env, host, runner, true);
+        let choices: Vec<_> = (others.iter())
+            .map(|member| toolchain::member_choices(settings, member))
+            .collect();
+        let wanted = toolchain::wanted_by(&choices, host);
+        let detected = toolchain::detect(Some(settings), env, host, runner, &wanted);
         let found = detected.found(settings.msvc_path());
         for member in others {
             let choices = toolchain::member_choices(settings, member);

@@ -11,10 +11,88 @@ use cuno_core::child::{Child, ChildEnv, child_env};
 
 use crate::compiler::CompilerKind;
 use crate::gcc::Gcc;
-use crate::llvm::{ExplicitPaths, LlvmTool, find_llvm_tools};
+use crate::llvm::{ExplicitPaths, LlvmTool, Tool, find_llvm_tools};
 use crate::msvc::{self, Registry, VsInstallation, WindowsSdk};
 use crate::select::{Found, Selected};
 use crate::{HostOs, Runner, Target, TargetOs, ToolchainError};
+
+/// What a command looks for: the compilers it may select and the LLVM
+/// tools it runs besides them. Nothing else is looked up or run, a path
+/// written in `[toolchain.paths]` included (`docs/en/specs/toolchain.md`,
+/// "Detection").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    compilers: Vec<CompilerKind>,
+    tools: Vec<Tool>,
+}
+
+impl Wanted {
+    /// Every compiler and tool, for the commands that show them all
+    /// (`cuno doctor`, `cuno toolchain list`).
+    pub fn every() -> Wanted {
+        Wanted {
+            compilers: CompilerKind::ALL.to_vec(),
+            tools: vec![Tool::ClangFormat, Tool::ClangTidy],
+        }
+    }
+
+    /// The compilers `kinds`, and no other tool.
+    pub fn compilers(kinds: impl IntoIterator<Item = CompilerKind>) -> Wanted {
+        Wanted {
+            compilers: kinds.into_iter().collect(),
+            tools: Vec::new(),
+        }
+    }
+
+    /// `tool` alone.
+    pub fn tool(tool: Tool) -> Wanted {
+        Wanted::compilers([]).and(tool)
+    }
+
+    /// These, and `tool` too.
+    pub fn and(mut self, tool: Tool) -> Wanted {
+        self.tools.push(tool);
+        self
+    }
+
+    /// Whether the compiler `kind` is looked for.
+    pub fn compiler(&self, kind: CompilerKind) -> bool {
+        self.compilers.contains(&kind)
+    }
+
+    /// Whether Visual Studio is looked for: on Windows, for a compiler that
+    /// uses one of its toolsets, and for any LLVM tool, since the LLVM each
+    /// Visual Studio bundles is one of the places a tool is looked for
+    /// (`docs/en/specs/toolchain.md`, "LLVM (clang / clang-cl /
+    /// clang-format / clang-tidy)").
+    fn visual_studio(&self, host: HostOs) -> bool {
+        self.compilers
+            .iter()
+            .any(|kind| kind.uses_msvc_toolset(host))
+            || (host == HostOs::Windows && Tool::ALL.into_iter().any(|tool| self.llvm(tool)))
+    }
+
+    /// Whether the LLVM tool `tool` is looked for: as a compiler, or as a
+    /// tool the command runs.
+    fn llvm(&self, tool: Tool) -> bool {
+        self.tools.contains(&tool)
+            || self
+                .compilers
+                .iter()
+                .any(|&kind| as_llvm_tool(kind) == Some(tool))
+    }
+}
+
+/// The LLVM tool a compiler is found as, if it is one. A match, so a new
+/// compiler states how it is found.
+fn as_llvm_tool(kind: CompilerKind) -> Option<Tool> {
+    match kind {
+        CompilerKind::Clang => Some(Tool::Clang),
+        CompilerKind::ClangCl => Some(Tool::ClangCl),
+        CompilerKind::AppleClang => Some(Tool::AppleClang),
+        CompilerKind::Msvc | CompilerKind::Gcc => None,
+    }
+}
 
 /// What detection found. Each part is a result of its own, so a caller that
 /// reports problems (`cuno doctor`) keeps going after one fails.
@@ -28,6 +106,8 @@ pub struct Detected {
     /// only when it is wanted, or by `cuno doctor` (`toolchain.md`, "MinGW
     /// (GCC)"). [`detect`] leaves it `None`.
     pub gcc: Option<Result<Vec<Gcc>, ToolchainError>>,
+    /// What was looked for.
+    pub wanted: Wanted,
 }
 
 impl Detected {
@@ -59,10 +139,14 @@ impl Detected {
     }
 
     /// Whether `kind` was searched for, so an empty result means it was
-    /// not found. A search that failed (a configured path with no file,
-    /// already reported) looked for nothing. Visual Studio is always
-    /// searched; whether it was found is for selection to decide.
+    /// not found. A kind the command does not use was not looked for, nor
+    /// did a search that failed (a configured path with no file, already
+    /// reported) look for anything. Visual Studio is searched whenever MSVC
+    /// is wanted; whether it was found is for selection to decide.
     pub fn looked_for(&self, kind: CompilerKind) -> bool {
+        if !self.wanted.compiler(kind) {
+            return false;
+        }
         match kind {
             CompilerKind::Msvc => true,
             CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => {
@@ -73,14 +157,22 @@ impl Detected {
     }
 }
 
-/// Finds Visual Studio (on Windows) and the LLVM tools, the copies
-/// `explicit` names first. LLVM is searched even when Visual Studio is not
-/// found, since its bundled LLVM is only one of the places looked in.
-pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runner) -> Detected {
+/// Finds what `wanted` names of Visual Studio (on Windows) and the LLVM
+/// tools, the copies `explicit` names first. LLVM is searched even when
+/// Visual Studio is not found, since its bundled LLVM is only one of the
+/// places looked in.
+pub fn detect(
+    env: &Env,
+    host: HostOs,
+    explicit: &ExplicitPaths,
+    wanted: &Wanted,
+    run: &dyn Runner,
+) -> Detected {
     let installs = match host {
-        HostOs::Windows => msvc::find_installations(env, run),
-        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => Ok(Vec::new()),
+        HostOs::Windows if wanted.visual_studio(host) => msvc::find_installations(env, run),
+        HostOs::Windows | HostOs::Linux | HostOs::Macos | HostOs::Other(_) => Ok(Vec::new()),
     };
+    let tools: Vec<Tool> = Tool::ALL.into_iter().filter(|&t| wanted.llvm(t)).collect();
     let found = installs.as_deref().unwrap_or(&[]);
     // Without the variables clang reads options from, which would change
     // what its `--version` and `/?` print (`docs/en/specs/toolchain.md`,
@@ -89,6 +181,7 @@ pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runne
         &child_env(env, Child::Compiler).env,
         host,
         explicit,
+        &tools,
         found,
         run,
     );
@@ -96,6 +189,7 @@ pub fn detect(env: &Env, host: HostOs, explicit: &ExplicitPaths, run: &dyn Runne
         installs,
         llvm,
         gcc: None,
+        wanted: wanted.clone(),
     }
 }
 
@@ -1175,7 +1269,13 @@ End of search list.
     /// Mutation: look for Visual Studio on every host; this test fails.
     #[test]
     fn other_hosts_look_for_no_visual_studio() {
-        let detected = detect(&env(), HostOs::Linux, &ExplicitPaths::default(), &Nothing);
+        let detected = detect(
+            &env(),
+            HostOs::Linux,
+            &ExplicitPaths::default(),
+            &Wanted::every(),
+            &Nothing,
+        );
         assert!(
             matches!(detected.installs, Ok(ref v) if v.is_empty()),
             "{detected:?}"
@@ -1248,11 +1348,167 @@ End of search list.
             )],
             NameCase::Insensitive,
         );
-        let detected = detect(&env, HostOs::Windows, &ExplicitPaths::default(), &run);
+        let detected = detect(
+            &env,
+            HostOs::Windows,
+            &ExplicitPaths::default(),
+            &Wanted::every(),
+            &run,
+        );
         assert_eq!(detected.installs.unwrap().len(), 1);
         let llvm = detected.llvm.unwrap();
         assert_eq!(llvm.len(), 1, "{llvm:?}");
         assert_eq!(llvm[0].path, llvm_dir.join("clang.exe"));
+    }
+
+    /// A Visual Studio with cl and its bundled clang, clang-format and
+    /// clang-tidy, and a runner that answers for each and notes the file
+    /// names it ran.
+    fn every_tool() -> (tempfile::TempDir, Env, Canned) {
+        let root = tempfile::tempdir().unwrap();
+        let installer = root.path().join("x86/Microsoft Visual Studio/Installer");
+        std::fs::create_dir_all(&installer).unwrap();
+        std::fs::write(installer.join("vswhere.exe"), "").unwrap();
+        let vs = root.path().join("VS");
+        let cl_dir = vs.join("VC/Tools/MSVC/14.52.1/bin/Hostx64/x64");
+        let llvm_dir = vs.join("VC/Tools/Llvm/x64/bin");
+        for dir in [&cl_dir, &llvm_dir] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(cl_dir.join("cl.exe"), "").unwrap();
+        for tool in ["clang.exe", "clang-format.exe", "clang-tidy.exe"] {
+            std::fs::write(llvm_dir.join(tool), "").unwrap();
+        }
+        let vswhere = serde_json::to_vec(&serde_json::json!([{
+            "installationPath": vs,
+            "isPrerelease": false,
+            "isComplete": true,
+            "isLaunchable": true,
+        }]))
+        .unwrap();
+        let run = Canned(vec![
+            ("vswhere.exe", vswhere),
+            (
+                "cl.exe",
+                b"Microsoft (R) C/C++ Optimizing Compiler Version 19.52.1 for x64".to_vec(),
+            ),
+            (
+                "clang.exe",
+                b"clang version 22.1.3\nTarget: x86_64-pc-windows-msvc\n".to_vec(),
+            ),
+            (
+                "clang-format.exe",
+                b"clang-format version 22.1.3\n".to_vec(),
+            ),
+            (
+                "clang-tidy.exe",
+                b"LLVM (http://llvm.org/):\n  LLVM version 22.1.3\n".to_vec(),
+            ),
+        ]);
+        let env = Env::from_pairs(
+            [(
+                "ProgramFiles(x86)".into(),
+                root.path().join("x86").into_os_string(),
+            )],
+            NameCase::Insensitive,
+        );
+        (root, env, run)
+    }
+
+    /// A runner that notes the file name of each program it runs.
+    struct Noting<'a>(&'a dyn Runner, std::sync::Mutex<Vec<String>>);
+    impl Runner for Noting<'_> {
+        fn run(
+            &self,
+            program: &Path,
+            args: &[&OsStr],
+            env: &Env,
+        ) -> std::io::Result<crate::Output> {
+            (self.1.lock().unwrap())
+                .push(program.file_name().unwrap().to_string_lossy().into_owned());
+            self.0.run(program, args, env)
+        }
+    }
+
+    /// Detection runs only what is wanted: Visual Studio's vswhere and cl
+    /// for a compiler that uses its toolset or for an LLVM tool it may
+    /// bundle, the LLVM tool a Clang is found as, and clang-format or
+    /// clang-tidy only when the command runs them
+    /// (`docs/en/specs/toolchain.md`, "Detection").
+    ///
+    /// Mutations:
+    /// - look for every LLVM tool whatever is wanted
+    /// - look for Visual Studio whatever is wanted
+    /// - look for Visual Studio only for a compiler that uses its toolset
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn detection_runs_only_what_is_wanted() {
+        let (_root, env, canned) = every_tool();
+        let ran = |wanted: Wanted| {
+            let run = Noting(&canned, std::sync::Mutex::new(Vec::new()));
+            detect(
+                &env,
+                HostOs::Windows,
+                &ExplicitPaths::default(),
+                &wanted,
+                &run,
+            );
+            let ran: std::collections::BTreeSet<String> =
+                run.1.into_inner().unwrap().into_iter().collect();
+            ran.into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ran(Wanted::compilers([CompilerKind::Msvc])),
+            ["cl.exe", "vswhere.exe"]
+        );
+        assert_eq!(
+            ran(Wanted::compilers([CompilerKind::Clang])),
+            ["cl.exe", "clang.exe", "vswhere.exe"]
+        );
+        // GCC is found by the build crate; nothing here runs for it.
+        assert!(ran(Wanted::compilers([CompilerKind::Gcc])).is_empty());
+        // Visual Studio too, for the clang-format it bundles.
+        assert_eq!(
+            ran(Wanted::tool(Tool::ClangFormat)),
+            ["cl.exe", "clang-format.exe", "vswhere.exe"]
+        );
+        assert_eq!(
+            ran(Wanted::compilers([CompilerKind::Msvc]).and(Tool::ClangTidy)),
+            ["cl.exe", "clang-tidy.exe", "vswhere.exe"]
+        );
+        assert_eq!(
+            ran(Wanted::every()),
+            [
+                "cl.exe",
+                "clang-format.exe",
+                "clang-tidy.exe",
+                "clang.exe",
+                "vswhere.exe"
+            ]
+        );
+    }
+
+    /// A path written in `[toolchain.paths]` for a tool the command does not
+    /// look for is not checked: a missing clang-tidy does not stop a
+    /// command that does not run it, and still stops one that does
+    /// (`docs/en/specs/toolchain.md`, "Detection").
+    ///
+    /// Mutation: check every configured path whatever is wanted; this test
+    /// fails.
+    #[test]
+    fn a_configured_tool_is_checked_only_by_the_commands_that_want_it() {
+        let (root, env, canned) = every_tool();
+        let explicit = ExplicitPaths {
+            clang_tidy: Some(root.path().join("missing").join("clang-tidy.exe")),
+            ..ExplicitPaths::default()
+        };
+        let llvm = |wanted: Wanted| detect(&env, HostOs::Windows, &explicit, &wanted, &canned).llvm;
+        assert!(llvm(Wanted::compilers([CompilerKind::Msvc])).is_ok());
+        assert!(matches!(
+            llvm(Wanted::compilers([CompilerKind::Msvc]).and(Tool::ClangTidy)),
+            Err(ToolchainError::ConfiguredToolMissing { .. })
+        ));
     }
 
     /// Variables that add compiler or linker options unseen are left out of
@@ -1354,6 +1610,7 @@ End of search list.
                 Err(missing())
             },
             gcc: gcc.map(|ok| if ok { Ok(Vec::new()) } else { Err(missing()) }),
+            wanted: Wanted::every(),
         };
         let looked = |d: &Detected| -> Vec<bool> {
             CompilerKind::ALL.iter().map(|&k| d.looked_for(k)).collect()

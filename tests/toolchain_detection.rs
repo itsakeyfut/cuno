@@ -103,6 +103,7 @@ fn finds_the_clang_the_reference_uses() {
         &env,
         cuno_toolchain::HostOs::current(),
         &cuno_toolchain::llvm::ExplicitPaths::default(),
+        &cuno_toolchain::llvm::Tool::ALL,
         &[],
         &cuno_toolchain::SystemRunner::new(),
     )
