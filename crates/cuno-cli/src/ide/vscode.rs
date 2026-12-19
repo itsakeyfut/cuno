@@ -205,13 +205,7 @@ pub(crate) fn vscode(
     let selected = metadata::selected(&settings, env, host, &mut warnings);
     let kind = selected.as_ref().map(|s| s.kind);
     let compiler = selected.map(|s| (s.kind, s.version.to_string()));
-    let described = metadata::describe(
-        &settings,
-        &names,
-        compiler,
-        (env, host, target),
-        &mut warnings,
-    )?;
+    let described = metadata::describe(&settings, &names, compiler, (host, target), &mut warnings)?;
     let root = settings
         .workspace
         .as_ref()

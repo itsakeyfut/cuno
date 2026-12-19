@@ -177,15 +177,7 @@ pub(crate) fn projects(
             .iter()
             .find(|m| m.manifest.package.name == package.name)
             .expect("a member described is a member");
-        let rule_env = cuno_build::toolchain::RuleEnv::new(env, None);
-        let rules = match editor_rules(
-            resolved,
-            &settings.target_dir,
-            host,
-            target,
-            &rule_env,
-            &roots,
-        ) {
+        let rules = match editor_rules(resolved, &settings.target_dir, host, target, &roots) {
             Ok(rules) => Some(rules),
             Err(error) => {
                 warnings.push(format!(
@@ -459,13 +451,7 @@ pub(crate) fn vs(
     } else {
         Vec::new()
     };
-    let described = metadata::describe(
-        &settings,
-        &names,
-        compiler,
-        (env, host, target),
-        &mut warnings,
-    )?;
+    let described = metadata::describe(&settings, &names, compiler, (host, target), &mut warnings)?;
     let bundled = cuno_build::bundled::expand(&settings.home).map_err(boxed)?;
     let projects = projects(
         &described,
