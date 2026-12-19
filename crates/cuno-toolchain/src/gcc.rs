@@ -126,12 +126,16 @@ fn find_in(
     if host == HostOs::Windows {
         dirs.extend(msys2.iter().map(|d| (d.clone(), Origin::Msys2)));
     }
+    let looked: Vec<(PathBuf, Origin)> = (dirs.into_iter())
+        .map(|(dir, origin)| (dir.join(&file), origin))
+        .collect();
+    // As every program on `PATH` is found: off Windows, a file that cannot
+    // run is passed over (`toolchain.md`, "Detection").
+    let paths: Vec<PathBuf> = looked.iter().map(|(path, _)| path.clone()).collect();
     candidates.extend(
-        dirs.into_iter()
-            .map(|(dir, origin)| (dir.join(&file), origin))
-            // As every program on `PATH` is found: off Windows, a file that
-            // cannot run is passed over (`toolchain.md`, "Detection").
-            .filter(|(path, _)| host.can_run(path)),
+        (looked.into_iter().zip(host.runnable(&paths)))
+            .filter(|(_, can)| *can)
+            .map(|(candidate, _)| candidate),
     );
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut found = Vec::new();

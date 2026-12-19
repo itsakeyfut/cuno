@@ -88,11 +88,16 @@ impl Env {
         names: &[impl AsRef<str>],
         host: crate::HostOs,
     ) -> Option<std::path::PathBuf> {
-        self.search_dirs().into_iter().find_map(|dir| {
-            names
-                .iter()
-                .map(|name| dir.join(name.as_ref()))
-                .find(|candidate| host.can_run(candidate))
+        let candidates: Vec<std::path::PathBuf> = (self.search_dirs().into_iter())
+            .flat_map(|dir| names.iter().map(move |name| dir.join(name.as_ref())))
+            .collect();
+        // A batch at a time, each looked at in parallel, so a program found
+        // in an early directory is not paid for with all the later ones.
+        candidates.chunks(16).find_map(|batch| {
+            let runnable = host.runnable(batch);
+            (batch.iter().zip(runnable))
+                .find(|(_, can)| *can)
+                .map(|(path, _)| path.clone())
         })
     }
 
