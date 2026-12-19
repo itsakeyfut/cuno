@@ -299,8 +299,13 @@ fn a_workspace_with_no_members_says_so() {
 /// compile_commands.json describes every member with one compiler
 /// (`docs/en/specs/manifest.md`, "What is shared").
 ///
-/// Mutation: ready every member with the root's settings, skip the
-/// comparison, or compare only the members built; this test fails.
+/// Mutations:
+/// - ready every member with the root's settings
+/// - skip the comparison, or compare only the members built
+/// - let `place_members` list only the project, or `select_members` stop
+///   after the first member
+///
+/// Each makes this test fail.
 #[test]
 fn a_member_s_own_compiler_is_used_from_the_root() {
     let here: Vec<&str> = COMPILERS

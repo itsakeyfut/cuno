@@ -410,8 +410,14 @@ fn metadata_has_no_compiler_where_none_can_be_selected() {
 /// give a `null` compiler and the build's message as a warning, also when
 /// a member after them selects none.
 ///
-/// Mutation: report the first member's compiler, or give up at the member
-/// that selects none before comparing the ones before it; this test fails.
+/// Mutations:
+/// - report the first member's compiler
+/// - give up at the member that selects none before comparing the ones
+///   before it
+/// - let `place_members` list only the project, or `select_members` stop
+///   after the first member
+///
+/// Each makes this test fail.
 #[test]
 fn metadata_has_no_compiler_where_members_differ() {
     // The compilers cuno itself selects here: one the test support finds
