@@ -639,12 +639,15 @@ impl Layout {
     }
 }
 
-/// [`Layout::from_root_names`]: [`Layout::from_root`] for the outputs of
+/// [`Layout::from_root_names`]: [`Layout::from_root`] for the objects of
 /// a plan, resolving each one's directory once rather than the whole path
-/// per output, which reads the file system: a link names a thousand
-/// objects from a few directories (#870). A file is named in its
-/// directory as written, so one that is itself a link is not followed;
-/// cuno's outputs are not links.
+/// per object, which reads the file system: a link names a thousand
+/// objects from a few directories (#870). The file is named in its
+/// directory as cuno names it, where `from_root` takes the name the file
+/// system gives an existing file: the two differ only for an object that
+/// is a link, or that exists under another case after its source was
+/// renamed, and both lead to the same file. A path the user gives, which
+/// may itself be a link, goes through `from_root`.
 pub struct FromRoot<'a> {
     layout: &'a Layout,
     /// Where each directory seen lies under the root, by its path as
@@ -885,12 +888,14 @@ mod tests {
     /// Naming many outputs with each directory resolved once gives what
     /// naming each alone gives: sources of one name in different
     /// directories, a generated source and a unity batch keep their own
-    /// objects, and a path outside the root is left as written.
+    /// objects, `.` and `..` are resolved, a name keeps its case, and a path
+    /// outside the root is left as written.
     ///
     /// Mutations:
     /// - key what is remembered by the file's name instead of its directory
     /// - name every source from the first directory seen
     /// - leave a path outside the root resolved instead of as written
+    /// - fold the case of the file's name in `FromRoot`
     ///
     /// Each makes this test fail.
     #[test]
@@ -906,6 +911,8 @@ mod tests {
             PathBuf::from("C:/p/src/a.cpp"),
             PathBuf::from("C:/p/src/u/a.cpp"),
             PathBuf::from("C:/p/src/u/b.cpp"),
+            PathBuf::from("C:/p/src/U/../Main.cpp"),
+            PathBuf::from("C:/p/src/./c.cpp"),
             PathBuf::from("C:/p/tests/a.cpp"),
             dev.gen_dir("app").join("a.cpp"),
             dev.unity_dir("app").join("unity_0.cpp"),
@@ -916,10 +923,10 @@ mod tests {
             assert_eq!(names.check_stamp(source), dev.check_stamp("app", source));
         }
         let from_root = dev.from_root_names();
-        let outputs = sources
-            .iter()
-            .map(|s| dev.object("app", s))
-            .chain([PathBuf::from("D:/q/x/../lib.lib")]);
+        let outputs = sources.iter().map(|s| dev.object("app", s)).chain([
+            PathBuf::from("C:/p/target/../target/debug/Main.o"),
+            PathBuf::from("D:/q/x/../lib.lib"),
+        ]);
         for output in outputs {
             assert_eq!(from_root.of(&output), dev.from_root(&output), "{output:?}");
         }

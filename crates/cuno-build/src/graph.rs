@@ -829,6 +829,17 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     let relative = p.kind.names_outputs_from_root(layout.target());
     let from_root = |path: &Path| {
         if relative {
+            layout.from_root(path)
+        } else {
+            path.to_owned()
+        }
+    };
+    // The objects, of which there can be thousands, are named with their
+    // directories resolved once. They are cuno's own outputs; what the user
+    // names (`lib-dirs`) and the few other outputs are resolved whole, as a
+    // directory given through a link is named where it leads.
+    let object_from_root = |path: &Path| {
+        if relative {
             named_from_root.of(path)
         } else {
             path.to_owned()
@@ -838,7 +849,9 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         lib_dirs: p.link.0.lib_dirs.iter().map(|d| from_root(d)).collect(),
         ..p.link.0.clone()
     };
-    let objects: Vec<PathBuf> = body.iter().map(|&i| from_root(&steps[i].output)).collect();
+    let objects: Vec<PathBuf> = (body.iter())
+        .map(|&i| object_from_root(&steps[i].output))
+        .collect();
     let with_dependencies = |objects: &[PathBuf]| -> Vec<PathBuf> {
         objects
             .iter()
@@ -947,7 +960,9 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         }
     }
     for (name, subsystem, exe, after) in links {
-        let objects: Vec<PathBuf> = after.iter().map(|&i| from_root(&steps[i].output)).collect();
+        let objects: Vec<PathBuf> = (after.iter())
+            .map(|&i| object_from_root(&steps[i].output))
+            .collect();
         let cxx = dependency_cxx || after.iter().any(|&i| cxx[i]);
         let input = LinkInput {
             kind: p.kind,
@@ -1799,6 +1814,95 @@ mod tests {
             libraries(linux, CompilerKind::Gcc, &build),
             [first.join("libfoo.a"), second.join("libbar.so")]
         );
+    }
+
+    /// A `lib-dirs` entry given through a junction is named from the root
+    /// where it leads, as before objects were named with their directories
+    /// resolved once: what MinGW is given is the path the ASCII check read
+    /// (`docs/en/specs/toolchain.md`, "MinGW (GCC)").
+    ///
+    /// Mutation: name `lib-dirs` with `FromRoot` as the objects are; this
+    /// test fails.
+    #[cfg(windows)]
+    #[test]
+    fn a_library_directory_through_a_junction_is_named_where_it_leads() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("p");
+        std::fs::create_dir_all(root.join("vendor").join("lib")).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("libjunction"))
+            .arg(root.join("vendor").join("lib"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let windows = Target::native(HostOs::Windows).unwrap();
+        let layout = Layout::new(
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            Profile::DEV,
+            &root,
+            HostOs::Windows,
+            windows,
+        );
+        let compile = |lang, purpose: Purpose| {
+            compile_settings(
+                None,
+                CompilerKind::Gcc,
+                Profile::DEV,
+                lang,
+                windows,
+                Path::new(BUNDLED),
+                purpose.test,
+                purpose.mode,
+            )
+        };
+        let mut link = compile(Lang::Cxx, PROGRAM);
+        link.build.lib_dirs = vec![root.join("libjunction")];
+        let in_root = |name: &str| source(&root.join(name).to_string_lossy(), Lang::C);
+        let sources = Sources {
+            bins: vec![Bin {
+                name: "tool".into(),
+                entry: in_root("src/main.c"),
+                subsystem: Subsystem::Console,
+            }],
+            body: vec![in_root("src/b.c")],
+            integration_tests: Vec::new(),
+            test_helpers: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let g = plan(&Plan {
+            package: "app",
+            sources: &sources,
+            products: Products::Programs {
+                mode: Mode::Compile,
+                library: None,
+            },
+            layout: &layout,
+            kind: CompilerKind::Gcc,
+            version: Version {
+                major: 16,
+                minor: 2,
+                patch: 0,
+            },
+            program: Path::new("C:/m/bin/cc.exe"),
+            sanitizer_runtime: None,
+            compile: &compile,
+            link: (&link.build, &link.profile),
+            color: false,
+            dependency_libraries: &[],
+            run_dirs: &[],
+            unity: None,
+            pch: None,
+        });
+        let args: Vec<String> = (g.steps.iter())
+            .flat_map(|s| {
+                s.args
+                    .iter()
+                    .map(|a| a.to_string_lossy().replace('\\', "/"))
+            })
+            .collect();
+        assert!(args.iter().any(|a| a.ends_with("vendor/lib")), "{args:?}");
+        assert!(!args.iter().any(|a| a.contains("libjunction")), "{args:?}");
     }
 
     /// On Windows, GCC and the Clangs are given the objects, the executable
