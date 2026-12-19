@@ -406,6 +406,74 @@ fn metadata_has_no_compiler_where_none_can_be_selected() {
     assert!(lib["outputs"].as_object().unwrap().is_empty());
 }
 
+/// A member that selects no compiler gives a `null` compiler though the
+/// members before it agree, as `cuno build` refuses the workspace.
+///
+/// Mutation: report the agreeing members' compiler when a later member
+/// selects none; this test fails.
+#[test]
+fn metadata_has_no_compiler_where_a_later_member_selects_none() {
+    let Some(name) = first_selected() else { return };
+    let member = |name: &str, compiler: &str, extra: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [toolchain]\ncompiler = \"{compiler}\"\n{extra}"
+        )
+    };
+    let p = Project::new()
+        .file("ws/Cuno.toml", "[workspace]\nmembers = [\"a\", \"c\"]\n")
+        .file("ws/a/Cuno.toml", &member("a", name, ""))
+        .file("ws/a/src/main.c", "int main(void) { return 0; }\n")
+        // No version of any compiler meets this.
+        .file(
+            "ws/c/Cuno.toml",
+            &member(
+                "c",
+                name,
+                "\n[toolchain.version]\nmsvc = \">=999\"\nclang = \">=999\"\n\
+                 clang-cl = \">=999\"\ngcc = \">=999\"\napple-clang = \">=999\"\n",
+            ),
+        )
+        .file("ws/c/src/main.c", "int main(void) { return 0; }\n");
+    assert_eq!(metadata(&p, "ws")["compiler"], Value::Null);
+}
+
+/// A workspace with no members is described with the compiler its own
+/// settings select (`docs/en/specs/commands.md`, "`cuno metadata`").
+///
+/// Mutation: select through the members alone, which gives none; this
+/// test fails.
+#[test]
+fn a_workspace_with_no_members_has_its_own_compiler() {
+    let Some(name) = first_selected() else { return };
+    let p = Project::new().file(
+        "ws/Cuno.toml",
+        &format!("[workspace]\nmembers = []\n\n[workspace.toolchain]\ncompiler = \"{name}\"\n"),
+    );
+    assert_eq!(metadata(&p, "ws")["compiler"]["name"], name);
+}
+
+/// The first compiler the test support finds that cuno also selects here:
+/// one the support finds may be one cuno cannot select, as on macOS.
+fn first_selected() -> Option<&'static str> {
+    COMPILERS
+        .iter()
+        .filter(|(_, c)| require(*c, Language::C, "x.c", "x.exe").is_some())
+        .map(|(name, _)| *name)
+        .find(|name| {
+            let p = Project::new()
+                .file(
+                    "Cuno.toml",
+                    &format!(
+                        "[package]\nname = \"one\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                         [toolchain]\ncompiler = \"{name}\"\n"
+                    ),
+                )
+                .file("src/main.c", "int main(void) { return 0; }\n");
+            metadata(&p, ".")["compiler"] != Value::Null
+        })
+}
+
 /// Members that select different compilers, which `cuno build` refuses,
 /// give a `null` compiler and the build's message as a warning, also when
 /// a member after them selects none.
@@ -414,8 +482,8 @@ fn metadata_has_no_compiler_where_none_can_be_selected() {
 /// - report the first member's compiler
 /// - give up at the member that selects none before comparing the ones
 ///   before it
-/// - let `place_members` list only the project, or `select_members` stop
-///   after the first member
+/// - let `place_members` list only the project
+/// - let `select_members` stop after the first member
 ///
 /// Each makes this test fail.
 #[test]
