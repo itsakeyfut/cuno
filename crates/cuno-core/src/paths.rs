@@ -94,6 +94,9 @@ pub struct Place {
     real: PathBuf,
     /// Each part of `real` as compared.
     parts: Vec<String>,
+    /// Whether every part of `real` exists, and so is spelled as the file
+    /// system spells it.
+    exact: bool,
 }
 
 impl Place {
@@ -108,12 +111,36 @@ impl Place {
     /// read the process's current directory.
     pub fn of(path: &Path, case: NameCase) -> Place {
         let (real, exact) = resolve(path);
-        let parts = real
+        let parts: Vec<String> = real
             .components()
             .enumerate()
             .map(|(i, component)| part(component, if i < exact { None } else { Some(case) }))
             .collect();
-        Place { real, parts }
+        Place {
+            exact: exact == parts.len(),
+            real,
+            parts,
+        }
+    }
+
+    /// The place of the file `name` in the directory `self`, where its
+    /// listing holds it under that spelling and says it is not a link: what
+    /// [`Place::of`] gives for it, without asking the file system to resolve
+    /// it again. `None` when part of `self` does not exist, as its spelling
+    /// is then not the file system's.
+    pub fn listed_child(&self, name: &OsStr) -> Option<Place> {
+        if !self.exact {
+            return None;
+        }
+        let mut real = self.real.clone();
+        real.push(name);
+        let mut parts = self.parts.clone();
+        parts.push(part(Component::Normal(name), None));
+        Some(Place {
+            real,
+            parts,
+            exact: true,
+        })
     }
 
     /// Whether `self` and `other` are the same place.
@@ -138,7 +165,14 @@ impl Place {
     pub fn parent(&self) -> Option<Place> {
         let real = self.real.parent()?.to_owned();
         let parts = self.parts[..self.parts.len() - 1].to_vec();
-        Some(Place { real, parts })
+        // The directory of a place that exists exists too; of one that does
+        // not, it may or may not, so it is not taken as spelled by the file
+        // system.
+        Some(Place {
+            real,
+            parts,
+            exact: self.exact,
+        })
     }
 }
 
@@ -334,6 +368,52 @@ mod tests {
         assert!(within(&link.join("debug"), &target, case));
         assert!(!within(&link, &dir.join("elsewhere"), case));
         std::fs::remove_dir(&link).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The place of a file in a listed directory, made from the directory's
+    /// place and the name as listed, is the place [`Place::of`] resolves:
+    /// it compares the same and lies at the same spot under the directory,
+    /// whatever case the path was written in. A directory that does not
+    /// exist gives none.
+    ///
+    /// Mutations:
+    /// - fold the listed name as a part that does not exist
+    /// - make a child of a directory that does not exist
+    /// - take the directory of a place as existing, or as not existing,
+    ///   whatever the place
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_listed_child_is_where_its_path_leads() {
+        let dir = scratch("listed");
+        std::fs::create_dir_all(dir.join("Sub")).unwrap();
+        std::fs::write(dir.join("Sub").join("File.H"), "").unwrap();
+        let case = NameCase::Insensitive;
+        let parent = Place::of(&dir.join("Sub"), case);
+        let child = parent.listed_child(OsStr::new("File.H")).unwrap();
+        let resolved = Place::of(&dir.join("Sub").join("File.H"), case);
+        assert!(child.same(&resolved));
+        assert_eq!(child.relative(&parent), resolved.relative(&parent));
+        assert!(child.within(&Place::of(&dir, case)));
+        let missing = Place::of(&dir.join("missing"), case);
+        assert!(missing.listed_child(OsStr::new("File.H")).is_none());
+        // The directory of a place keeps whether it exists.
+        assert!(
+            resolved
+                .parent()
+                .unwrap()
+                .listed_child(OsStr::new("File.H"))
+                .is_some()
+        );
+        let deeper = Place::of(&dir.join("missing").join("deeper"), case);
+        assert!(
+            deeper
+                .parent()
+                .unwrap()
+                .listed_child(OsStr::new("File.H"))
+                .is_none()
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
