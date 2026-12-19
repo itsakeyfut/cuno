@@ -669,6 +669,34 @@ fn ide_vs_includes_what_rules_generate() {
     assert!(!app.join("target/debug/gen/app/value.h").exists());
 }
 
+/// IntelliSense is given the settings' `[build.msvc] flags` as they are,
+/// after the standard switch, each one option of the command line though
+/// it holds a space (`docs/en/specs/commands.md`, "`cuno ide vs`").
+///
+/// Mutations:
+/// - leave the settings' `flags` out of `AdditionalOptions`
+/// - join the options with no quoting
+///
+/// Each makes this test fail.
+#[test]
+#[cfg(windows)]
+fn ide_vs_gives_intellisense_the_settings_flags() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"cpp20\"\n\n\
+             [build.msvc]\nflags = [\"/IC:/my inc\", \"/Zc:preprocessor\"]\n",
+        )
+        .file("app/src/main.cpp", "int main() { return 0; }\n");
+    let run = cuno_in(&p, "app", &["ide", "vs"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let vcxproj = std::fs::read_to_string(p.path().join("app/target/ide/vs/app.vcxproj")).unwrap();
+    assert_eq!(
+        property(&vcxproj, "Debug", "AdditionalOptions"),
+        "/std:c++20 \"/IC:/my inc\" /Zc:preprocessor"
+    );
+}
+
 /// The project lists the package's code as `cuno fmt` finds it: a
 /// `[[bin]] path` outside `src/` and a library's public headers included
 /// (`docs/en/specs/commands.md`, "`cuno ide vs`").

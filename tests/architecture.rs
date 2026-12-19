@@ -421,8 +421,10 @@ fn only_cuno_core_lists_what_a_child_is_not_given() {
 /// of every kind, is not a decision. Text in a string literal is reported
 /// too, which fails loudly rather than letting a comparison pass.
 ///
-/// Two places name a kind by design, each in `ALLOWED` with its reason; an
-/// entry that matches nothing any more fails, so the list holds no stale
+/// Two places name a kind by design, each line of them in `allowed` with
+/// its reason. A line is allowed only when it is the allowed text exactly,
+/// so another comparison in the same file is still caught, and an allowed
+/// line that is no longer there fails, so the list holds no stale
 /// exception.
 ///
 /// Mutations:
@@ -432,29 +434,43 @@ fn only_cuno_core_lists_what_a_child_is_not_given() {
 ///   `crates/cuno-cli/src/ide/vscode.rs`
 /// - import `CompilerKind::{Msvc}` at the top of a file
 /// - put a `#[cfg(test)]` statement above such a comparison
-/// - give `ALLOWED` an entry for a line that does not exist
+/// - give `allowed` an entry for a line that does not exist
+/// - compare another kind on a line that holds an allowed line's text
 ///
 /// Each makes this test fail.
 #[test]
 fn no_crate_but_cuno_toolchain_names_a_compiler_kind() {
-    /// A file, and the text of the lines in it that may name a kind.
-    const ALLOWED: &[(&str, &str, &str)] = &[
-        (
-            "crates/cuno-manifest/src/manifest/mod.rs",
-            "CompilerName",
-            "the mapping between a compiler's name in Cuno.toml and its kind, \
-             one exhaustive match each way",
-        ),
-        (
-            "crates/cuno-cli/src/ide/vs.rs",
-            "CompilerKind::Msvc,",
-            "a Visual Studio solution describes cl's compile to IntelliSense \
-             (commands.md, \"`cuno ide vs`\")",
-        ),
-    ];
+    // Each allowed line: its file, its text with the indentation trimmed,
+    // and why it names a kind.
+    let names = ["Msvc", "Clang", "ClangCl", "Gcc", "AppleClang"];
+    let manifest = "crates/cuno-manifest/src/manifest/mod.rs";
+    let mapping = "the mapping between a compiler's name in Cuno.toml and its kind, \
+                   one exhaustive match each way";
+    let mut allowed: Vec<(&str, String, &str)> = (names.iter())
+        .flat_map(|n| {
+            [
+                (
+                    manifest,
+                    format!("CompilerKind::{n} => CompilerName::{n},"),
+                    mapping,
+                ),
+                (
+                    manifest,
+                    format!("CompilerName::{n} => CompilerKind::{n},"),
+                    mapping,
+                ),
+            ]
+        })
+        .collect();
+    allowed.push((
+        "crates/cuno-cli/src/ide/vs.rs",
+        "CompilerKind::Msvc,".to_owned(),
+        "a Visual Studio solution describes cl's compile to IntelliSense \
+         (commands.md, \"`cuno ide vs`\")",
+    ));
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = Vec::new();
-    let mut used = vec![false; ALLOWED.len()];
+    let mut used = vec![false; allowed.len()];
     let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("crates"))
         .unwrap()
         .map(|e| e.unwrap().path().join("src"))
@@ -494,9 +510,7 @@ fn no_crate_but_cuno_toolchain_names_a_compiler_kind() {
             if !variant {
                 continue;
             }
-            match ALLOWED
-                .iter()
-                .position(|(file, text, _)| shown == *file && code.contains(text))
+            match (allowed.iter()).position(|(file, text, _)| shown == *file && code.trim() == text)
             {
                 Some(i) => used[i] = true,
                 None => found.push(format!("{shown}:{}: {}", n + 1, line.trim())),
@@ -508,7 +522,7 @@ fn no_crate_but_cuno_toolchain_names_a_compiler_kind() {
         "a crate other than cuno-toolchain names compiler kinds; ask cuno-toolchain instead:\n{}",
         found.join("\n")
     );
-    for ((file, text, why), used) in ALLOWED.iter().zip(used) {
+    for ((file, text, why), used) in allowed.iter().zip(used) {
         assert!(
             used,
             "{file} no longer names a kind on a line with {text:?} ({why}); remove the entry"
