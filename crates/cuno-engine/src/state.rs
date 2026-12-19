@@ -25,7 +25,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cuno_core::NameCase;
 use cuno_core::paths::Place;
-use xxhash_rust::xxh3::xxh3_64;
+use xxhash_rust::xxh3::{Xxh3DefaultBuilder, xxh3_64};
 
 use crate::graph::{Step, StepKind};
 
@@ -104,11 +104,11 @@ struct Stamp {
 type Named = (Arc<Place>, Vec<PathBuf>);
 
 /// The places looked in, by search and by the directories of the files read.
-type LookedInBy = HashMap<(u64, Vec<PathBuf>), Arc<LookedIn>>;
+type LookedInBy = HashMap<(u64, Vec<PathId>), Arc<LookedIn>>;
 
 /// The same-named files each file read could be found as, by search and
-/// places looked in, then by file.
-type FoundBy = HashMap<(u64, usize), HashMap<PathBuf, Arc<[PathBuf]>>>;
+/// places looked in, then by the file's number.
+type FoundBy = HashMap<(u64, usize), Vec<Option<Arc<[PathBuf]>>>>;
 
 /// The places a compile looks in for a same-named file
 /// ([`Records::looked_in`]).
@@ -128,10 +128,69 @@ struct Meta {
     size: u64,
 }
 
-/// A step's record.
-struct Record {
+/// A path as this build knows it: one number for each spelling, so a
+/// check looks a path up by that number rather than hashing and cloning
+/// it again for each of the hundreds of steps that read it (#1017). Two
+/// spellings of one file are two paths, as the records keep them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct PathId(u32);
+
+/// Every path this build has numbered, by its bytes, and each one's
+/// directory.
+#[derive(Default)]
+struct Interner {
+    ids: HashMap<Box<[u8]>, PathId, Xxh3DefaultBuilder>,
+    paths: Vec<Arc<Path>>,
+    parents: Vec<Option<PathId>>,
+}
+
+impl Interner {
+    /// `path`'s number, given it the first time it is seen.
+    fn id(&mut self, path: &Path) -> PathId {
+        let bytes = path.as_os_str().as_encoded_bytes();
+        if let Some(&id) = self.ids.get(bytes) {
+            return id;
+        }
+        let parent = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map(|dir| self.id(dir));
+        let id = PathId(u32::try_from(self.paths.len()).expect("a build sees fewer paths"));
+        self.paths.push(Arc::from(path));
+        self.parents.push(parent);
+        self.ids.insert(bytes.into(), id);
+        id
+    }
+
+    /// The path numbered `id`.
+    fn path(&self, id: PathId) -> &Arc<Path> {
+        &self.paths[id.0 as usize]
+    }
+}
+
+/// What is held for path `id` in a table by number, if anything.
+fn slot<T: Copy>(table: &[Option<T>], id: PathId) -> Option<T> {
+    table.get(id.0 as usize).copied().flatten()
+}
+
+/// What is held for path `id` in a table by number, by reference.
+fn slot_ref<T>(table: &[Option<T>], id: PathId) -> Option<&T> {
+    table.get(id.0 as usize).and_then(Option::as_ref)
+}
+
+/// Holds `value` for path `id` in a table by number.
+fn put<T>(table: &mut Vec<Option<T>>, id: PathId, value: T) {
+    let at = id.0 as usize;
+    if table.len() <= at {
+        table.resize_with(at + 1, || None);
+    }
+    table[at] = Some(value);
+}
+
+/// A step's record, its inputs named by path or by number.
+struct Record<P = PathBuf> {
     command: u64,
-    inputs: Vec<(PathBuf, Stamp)>,
+    inputs: Vec<(P, Stamp)>,
     /// The same-named files its search could also have found that were
     /// there when it was recorded: see [`Records::found_elsewhere`].
     present: BTreeSet<PathBuf>,
@@ -142,7 +201,10 @@ struct Record {
 /// many compiles read the same headers.
 pub struct Records {
     identity: Vec<u8>,
-    known: Mutex<HashMap<PathBuf, Stamp>>,
+    /// Every path this build has seen, by number.
+    paths: Mutex<Interner>,
+    /// The stamp known of each path, by number.
+    known: Mutex<Vec<Option<Stamp>>>,
     /// Each file as the build first saw it: a file is stat'ed once per
     /// build, and every check judges it by that (`build.md`, "Deciding
     /// what changed", "Deciding by the state at the start of the build").
@@ -151,7 +213,7 @@ pub struct Records {
     /// done, so what it reads of theirs is already written. Should the
     /// build have stat'ed such a file earlier, [`Records::produced`]
     /// replaces that stat with one taken after the write.
-    seen: Mutex<HashMap<PathBuf, Meta>>,
+    seen: Mutex<Vec<Option<Meta>>>,
     /// How many times a file was stat'ed, for the tests to count.
     stats: AtomicUsize,
     /// How many times a file was read to hash it, for the tests to count.
@@ -160,7 +222,7 @@ pub struct Records {
     /// directories and the compiler's directory: the same for every step
     /// of a package, so worked out once per file rather than per step
     /// (#868). Keyed by the hash of what they depend on and the file.
-    names: Mutex<HashMap<(u64, PathBuf), Arc<Named>>>,
+    names: Mutex<HashMap<(u64, PathId), Arc<Named>>>,
     /// The compiler's own include directories (`INCLUDE`), where a header
     /// found is named relative to its directory but no file is looked for.
     system: Vec<Place>,
@@ -202,8 +264,9 @@ impl Records {
         }
         Records {
             identity: bytes,
-            known: Mutex::new(HashMap::new()),
-            seen: Mutex::new(HashMap::new()),
+            paths: Mutex::new(Interner::default()),
+            known: Mutex::new(Vec::new()),
+            seen: Mutex::new(Vec::new()),
             stats: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
             names: Mutex::new(HashMap::new()),
@@ -223,15 +286,22 @@ impl Records {
     /// unchanged. An input whose time or size moved but whose content did
     /// not counts as unchanged, and its record is brought up to date.
     pub fn up_to_date(&self, step: &Step) -> bool {
-        let Some(record) = read(&state_path(&step.output)) else {
+        let Some(text) = fs::read_to_string(state_path(&step.output)).ok() else {
+            return false;
+        };
+        let record = {
+            let mut paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
+            parse(&text, &mut |path| paths.id(Path::new(path)))
+        };
+        let Some(record) = record else {
             return false;
         };
         {
             // What was recorded is what is known until it is seen to differ.
             let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
-            for (path, stamp) in &record.inputs {
-                if !known.contains_key(path) {
-                    known.insert(path.clone(), *stamp);
+            for &(id, stamp) in &record.inputs {
+                if slot(&known, id).is_none() {
+                    put(&mut known, id, stamp);
                 }
             }
         }
@@ -251,8 +321,8 @@ impl Records {
         {
             let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
             let known = self.known.lock().unwrap_or_else(|e| e.into_inner());
-            for (path, recorded) in &record.inputs {
-                match (seen.get(path), known.get(path)) {
+            for &(id, recorded) in &record.inputs {
+                match (slot(&seen, id), slot(&known, id)) {
                     (Some(meta), Some(now))
                         if now.modified == meta.modified && now.size == meta.size =>
                     {
@@ -261,27 +331,27 @@ impl Records {
                         }
                         moved |= now != recorded;
                     }
-                    _ => rest.push((path, recorded)),
+                    _ => rest.push((id, recorded)),
                 }
             }
         }
-        for (path, recorded) in rest {
-            let Ok(now) = self.stamp(path) else {
+        for (id, recorded) in rest {
+            let Ok(now) = self.stamp_of(id, &self.path_of(id)) else {
                 return false;
             };
             if now.hash != recorded.hash {
                 return false;
             }
-            moved |= now != *recorded;
+            moved |= now != recorded;
         }
-        let read: Vec<PathBuf> = record.inputs.iter().map(|(p, _)| p.clone()).collect();
-        if !self.found_elsewhere(step, &read).is_subset(&record.present) {
+        let read: Vec<PathId> = record.inputs.iter().map(|&(id, _)| id).collect();
+        if !self.found_of(step, &read).is_subset(&record.present) {
             return false;
         }
         if moved {
-            let inputs: Vec<PathBuf> = record.inputs.into_iter().map(|(p, _)| p).collect();
-            let inputs: Vec<(PathBuf, Read)> =
-                inputs.into_iter().map(|p| (p, Read::Input)).collect();
+            let inputs: Vec<(PathBuf, Read)> = (read.iter())
+                .map(|&id| (self.path_of(id).to_path_buf(), Read::Input))
+                .collect();
             let _ = self.write(step, &inputs, None);
         }
         true
@@ -366,11 +436,14 @@ impl Records {
         };
         let mut text = format!("{HEADER}\ncommand {:016x}\n", self.command(step));
         let mut seen = std::collections::HashSet::new();
+        let mut ids = Vec::new();
         for (path, read) in inputs {
-            if !seen.insert(path) {
+            let id = self.id(path);
+            if !seen.insert(id) {
                 continue;
             }
-            let stamp = self.stamp(path)?;
+            ids.push(id);
+            let stamp = self.stamp_of(id, path)?;
             if during(*read, stamp.modified) {
                 refuse(
                     path,
@@ -390,8 +463,7 @@ impl Records {
                 stamp.modified, stamp.size, stamp.hash
             ));
         }
-        let read: Vec<PathBuf> = inputs.iter().map(|(p, _)| p.clone()).collect();
-        for path in self.found_elsewhere(step, &read) {
+        for path in self.found_of(step, &ids) {
             // A file that appeared while the step ran, or just before, may
             // come earlier in the search than what was read, without the
             // compiler having seen it. A time that cannot be read counts as
@@ -437,14 +509,17 @@ impl Records {
         let Ok(stamp) = self.hashed(output, meta) else {
             return;
         };
-        self.seen
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(output.to_owned(), meta);
-        self.known
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(output.to_owned(), stamp);
+        let id = self.id(output);
+        put(
+            &mut self.seen.lock().unwrap_or_else(|e| e.into_inner()),
+            id,
+            meta,
+        );
+        put(
+            &mut self.known.lock().unwrap_or_else(|e| e.into_inner()),
+            id,
+            stamp,
+        );
     }
 
     /// The hash of everything that identifies `step`'s command: cuno's
@@ -499,7 +574,14 @@ impl Records {
     /// its include directories and beside each file read, except in the
     /// compiler's own directories; a link looks for every library it
     /// links, found or not, in `lib-dirs`.
+    #[cfg(test)]
     fn found_elsewhere(&self, step: &Step, read: &[PathBuf]) -> BTreeSet<PathBuf> {
+        let ids: Vec<PathId> = read.iter().map(|path| self.id(path)).collect();
+        self.found_of(step, &ids)
+    }
+
+    /// [`Records::found_elsewhere`] for the files numbered `read`.
+    fn found_of(&self, step: &Step, read: &[PathId]) -> BTreeSet<PathBuf> {
         let mut found = BTreeSet::new();
         // A match, so adding a kind requires deciding how its search is checked
         // (`architecture.md`, "Crate layout").
@@ -546,16 +628,16 @@ impl Records {
             fnv(&bytes)
         };
         // The read files lie in few directories: each is worked out once.
-        let mut parents: Vec<PathBuf> = Vec::new();
-        let mut seen_parent: HashSet<&Path> = HashSet::new();
-        for parent in read.iter().filter_map(|file| file.parent()) {
-            if seen_parent.insert(parent) {
-                parents.push(parent.to_owned());
-            }
-        }
         // Sorted, so compiles that read files in the same directories share
         // one set of places whatever order they read them in.
-        parents.sort();
+        let mut parents: Vec<PathId> = {
+            let paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
+            (read.iter())
+                .filter_map(|id| paths.parents[id.0 as usize])
+                .collect()
+        };
+        parents.sort_unstable();
+        parents.dedup();
         let looked_in = self.looked_in(step, key, parents, &own);
         // What each file finds is the same for every step with this search
         // and these places, so it is worked out once for the build (#1017).
@@ -563,8 +645,8 @@ impl Records {
         {
             let shared = self.found.lock().unwrap_or_else(|e| e.into_inner());
             let shared = shared.get(&(key, looked_in.id));
-            for file in read {
-                match shared.and_then(|by_file| by_file.get(file)) {
+            for &file in read {
+                match shared.and_then(|by_file| slot_ref(by_file, file)) {
                     Some(candidates) => found.extend(candidates.iter().cloned()),
                     None => missing.push(file),
                 }
@@ -580,13 +662,15 @@ impl Records {
         for file in missing {
             let candidates = self.found_for(key, &looked_in, &own, file);
             found.extend(candidates.iter().cloned());
-            worked_out.push((file.clone(), candidates));
+            worked_out.push((file, candidates));
         }
-        self.found_shared.fetch_add(worked_out.len(), Ordering::Relaxed);
-        (self.found.lock().unwrap_or_else(|e| e.into_inner()))
-            .entry((key, looked_in.id))
-            .or_default()
-            .extend(worked_out);
+        self.found_shared
+            .fetch_add(worked_out.len(), Ordering::Relaxed);
+        let mut shared = self.found.lock().unwrap_or_else(|e| e.into_inner());
+        let by_file = shared.entry((key, looked_in.id)).or_default();
+        for (file, candidates) in worked_out {
+            put(by_file, file, candidates);
+        }
         found
     }
 
@@ -598,25 +682,30 @@ impl Records {
         &self,
         step: &Step,
         key: u64,
-        parents: Vec<PathBuf>,
+        parents: Vec<PathId>,
         own: &dyn Fn(&Place) -> bool,
     ) -> Arc<LookedIn> {
         let mut known = self.looked_in.lock().unwrap_or_else(|e| e.into_inner());
         let id = known.len();
-        let entry = known.entry((key, parents)).or_insert_with_key(|(_, parents)| {
-            let mut places: Vec<(PathBuf, Arc<Place>)> = Vec::new();
-            for dir in step.searched.iter().chain(parents) {
-                let place = self.place(dir);
-                if !own(&place) && !places.iter().any(|(_, p)| p.same(&place)) {
-                    places.push((dir.to_owned(), place));
+        let entry = known
+            .entry((key, parents))
+            .or_insert_with_key(|(_, parents)| {
+                let mut places: Vec<(PathBuf, Arc<Place>)> = Vec::new();
+                let parents: Vec<PathBuf> = (parents.iter())
+                    .map(|&dir| self.path_of(dir).to_path_buf())
+                    .collect();
+                for dir in step.searched.iter().chain(&parents) {
+                    let place = self.place(dir);
+                    if !own(&place) && !places.iter().any(|(_, p)| p.same(&place)) {
+                        places.push((dir.to_owned(), place));
+                    }
                 }
-            }
-            Arc::new(LookedIn {
-                id,
-                searched: step.searched.iter().map(|dir| self.place(dir)).collect(),
-                dirs: places.into_iter().map(|(dir, _)| dir).collect(),
-            })
-        });
+                Arc::new(LookedIn {
+                    id,
+                    searched: step.searched.iter().map(|dir| self.place(dir)).collect(),
+                    dirs: places.into_iter().map(|(dir, _)| dir).collect(),
+                })
+            });
         Arc::clone(entry)
     }
 
@@ -627,16 +716,17 @@ impl Records {
         key: u64,
         looked_in: &LookedIn,
         own: &dyn Fn(&Place) -> bool,
-        file: &Path,
+        id: PathId,
     ) -> Arc<[PathBuf]> {
+        let file = self.path_of(id);
         let known = self
             .names
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&(key, file.to_owned()))
+            .get(&(key, id))
             .cloned();
         let entry = known.unwrap_or_else(|| {
-            let file_place = self.place(file);
+            let file_place = self.place(&file);
             // Named relative to the directories searched by name: a
             // header found beside its includer was found in the first
             // place searched, so nothing comes before it there.
@@ -655,7 +745,7 @@ impl Records {
             self.names
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert((key, file.to_owned()), Arc::clone(&entry));
+                .insert((key, id), Arc::clone(&entry));
             entry
         });
         let (file_place, names) = &*entry;
@@ -763,23 +853,47 @@ impl Records {
             .unwrap_or_default()
     }
 
+    /// `path`'s number for this build.
+    fn id(&self, path: &Path) -> PathId {
+        self.paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .id(path)
+    }
+
+    /// The path numbered `id`.
+    fn path_of(&self, id: PathId) -> Arc<Path> {
+        Arc::clone(
+            self.paths
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .path(id),
+        )
+    }
+
     /// `path` as it is now. Its content is hashed only when its time or
     /// size differs from what is known of it.
+    #[cfg(test)]
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
-        let meta = self.meta(path)?;
-        let known = self.known.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(stamp) = known.get(path)
+        self.stamp_of(self.id(path), path)
+    }
+
+    /// [`Records::stamp`] of `path`, numbered `id`.
+    fn stamp_of(&self, id: PathId, path: &Path) -> io::Result<Stamp> {
+        let meta = self.meta_of(id, path)?;
+        let known = slot(&self.known.lock().unwrap_or_else(|e| e.into_inner()), id);
+        if let Some(stamp) = known
             && stamp.modified == meta.modified
             && stamp.size == meta.size
         {
-            return Ok(*stamp);
+            return Ok(stamp);
         }
-        drop(known);
         let stamp = self.hashed(path, meta)?;
-        self.known
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(path.to_owned(), stamp);
+        put(
+            &mut self.known.lock().unwrap_or_else(|e| e.into_inner()),
+            id,
+            stamp,
+        );
         Ok(stamp)
     }
 
@@ -807,25 +921,26 @@ impl Records {
 
     /// `path`'s time and size as the build first saw them, stat'ing it
     /// only the first time.
+    #[cfg(test)]
     fn meta(&self, path: &Path) -> io::Result<Meta> {
-        if let Some(meta) = self
-            .seen
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(path)
-        {
-            return Ok(*meta);
+        self.meta_of(self.id(path), path)
+    }
+
+    /// [`Records::meta`] of `path`, numbered `id`.
+    fn meta_of(&self, id: PathId, path: &Path) -> io::Result<Meta> {
+        if let Some(meta) = slot(&self.seen.lock().unwrap_or_else(|e| e.into_inner()), id) {
+            return Ok(meta);
         }
         self.stats.fetch_add(1, Ordering::Relaxed);
         let meta = read_meta(path)?;
         // The first stat stays the build's view, if another step's stat
         // got there first.
-        Ok(*self
-            .seen
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(path.to_owned())
-            .or_insert(meta))
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(first) = slot(&seen, id) {
+            return Ok(first);
+        }
+        put(&mut seen, id, meta);
+        Ok(meta)
     }
 
     /// How many times a file was stat'ed so far.
@@ -843,7 +958,8 @@ impl Records {
     /// Whether `path`'s stamp is known to this build.
     #[cfg(test)]
     pub(crate) fn knows(&self, path: &Path) -> bool {
-        (self.known.lock().unwrap_or_else(|e| e.into_inner())).contains_key(path)
+        let id = self.id(path);
+        slot(&self.known.lock().unwrap_or_else(|e| e.into_inner()), id).is_some()
     }
 }
 
@@ -992,8 +1108,16 @@ fn output_path(output: &Path) -> PathBuf {
 
 /// The record at `path`, or `None` when there is none, another cuno wrote
 /// it, or it cannot be read.
+#[cfg(test)]
 fn read(path: &Path) -> Option<Record> {
-    let text = fs::read_to_string(path).ok()?;
+    parse(&fs::read_to_string(path).ok()?, &mut |path| {
+        PathBuf::from(path)
+    })
+}
+
+/// A record's text, each path named by what `name` makes of it; `None`
+/// when it is not a whole record of this cuno.
+fn parse<P>(text: &str, name: &mut dyn FnMut(&str) -> P) -> Option<Record<P>> {
     let mut lines: Vec<&str> = text.lines().collect();
     // A record cut short (cuno stopped while writing it) has no end line
     // giving its own length, so nothing in it is trusted.
@@ -1017,7 +1141,7 @@ fn read(path: &Path) -> Option<Record> {
             let modified = parts.next()?.parse().ok()?;
             let size = parts.next()?.parse().ok()?;
             let hash = u64::from_str_radix(parts.next()?, 16).ok()?;
-            let path = PathBuf::from(parts.next()?);
+            let path = name(parts.next()?);
             Some((
                 path,
                 Stamp {
