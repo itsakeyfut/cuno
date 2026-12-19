@@ -305,6 +305,12 @@ pub fn execute(
     let mut state = vec![State::Waiting; graph.steps.len()];
     let mut failed = Vec::new();
     let mut running = 0;
+    // The steps some other step waits for: only their outputs are read by
+    // a later step's record, so only they are worth hashing when written.
+    let mut waited_for = vec![false; graph.steps.len()];
+    for &a in graph.steps.iter().flat_map(|s| &s.after) {
+        waited_for[a] = true;
+    }
     let (done, finished) = mpsc::channel::<(usize, Report)>();
     std::thread::scope(|scope| {
         loop {
@@ -359,6 +365,7 @@ pub fn execute(
                                 .chain(s.kind.also_required().iter().map(PathBuf::as_path))
                         })
                         .collect();
+                    let waited_for = waited_for[i];
                     let done = done.clone();
                     scope.spawn(move || {
                         // A panic is a failure that still reports back, so
@@ -385,6 +392,17 @@ pub fn execute(
                                 records,
                                 &mut on_line,
                             );
+                            // Hashed here, on this step's thread, so the steps
+                            // waiting for it find the stamp known rather than
+                            // each reading the file again on its own (#869).
+                            // An output nothing waits for is never read by a
+                            // record, so it is not hashed.
+                            if output.success
+                                && waited_for
+                                && let Some(records) = records
+                            {
+                                records.produced(&step.output);
+                            }
                             Report::Ran(output, ahead)
                         }))
                         .unwrap_or_else(|_| {
@@ -1827,6 +1845,101 @@ mod tests {
         build(root, &late, &spawner).unwrap();
         assert_eq!(spawner.runs.load(Ordering::SeqCst), 3, "the late step ran");
         assert!(root.join("late.exe").is_file());
+    }
+
+    /// A step another step waits for leaves its output's stamp known to the
+    /// build once it succeeds, before the waiting step runs, so the waiting
+    /// step's record does not hash it again; the output of a step nothing
+    /// waits for is not hashed (#869).
+    ///
+    /// Mutations:
+    /// - do not call `produced` after a step succeeds
+    /// - call it for every step that succeeds, waited for or not
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn only_an_output_a_later_step_waits_for_is_hashed_when_written() {
+        let records = std::sync::Arc::new(Records::new(
+            [OsStr::new("v1")],
+            &[],
+            cuno_core::NameCase::Insensitive,
+        ));
+        // Whether the object was known when the link ran, before the
+        // link's own record could hash it.
+        let known_at_link = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let object: std::sync::Arc<Mutex<PathBuf>> = Default::default();
+        let during = {
+            let (records, known_at_link, object) =
+                (records.clone(), known_at_link.clone(), object.clone());
+            Box::new(move || {
+                let object = object.lock().unwrap().clone();
+                known_at_link.lock().unwrap().push(records.knows(&object));
+            })
+        };
+        let (dir, graph, spawner) = compile_case(during);
+        let compile = graph.steps[0].clone();
+        *object.lock().unwrap() = compile.output.clone();
+        let link = Step {
+            kind: StepKind::Link { bin: "app".into() },
+            output: dir.path().join("app.exe"),
+            headers: None,
+            reads: Vec::new(),
+            after: vec![0],
+            ..compile.clone()
+        };
+        let chain = Graph {
+            steps: vec![compile, link.clone()],
+        };
+        execute(
+            &chain,
+            (&Env::default(), &Env::default()),
+            dir.path(),
+            1,
+            &spawner,
+            Some(&records),
+            &mut |_| {},
+        )
+        .unwrap();
+        // The compile, then the link.
+        assert_eq!(*known_at_link.lock().unwrap(), [false, true]);
+        assert!(!records.knows(&link.output), "the executable was hashed");
+    }
+
+    /// A step that fails leaves its output unhashed, even one another step
+    /// waits for: what it left behind is not what a later build may trust.
+    ///
+    /// Mutation: call `produced` whether the step succeeded or not; this
+    /// test fails.
+    #[test]
+    fn a_failed_step_s_output_is_not_hashed() {
+        let (dir, graph, spawner) = compile_case(Box::new(|| {}));
+        spawner.fail.store(true, Ordering::SeqCst);
+        let compile = graph.steps[0].clone();
+        let chain = Graph {
+            steps: vec![
+                compile.clone(),
+                Step {
+                    kind: StepKind::Link { bin: "app".into() },
+                    output: dir.path().join("app.exe"),
+                    headers: None,
+                    reads: Vec::new(),
+                    after: vec![0],
+                    ..compile.clone()
+                },
+            ],
+        };
+        let records = Records::new([OsStr::new("v1")], &[], cuno_core::NameCase::Insensitive);
+        let _ = execute(
+            &chain,
+            (&Env::default(), &Env::default()),
+            dir.path(),
+            1,
+            &spawner,
+            Some(&records),
+            &mut |_| {},
+        );
+        assert!(compile.output.is_file(), "the compile wrote nothing");
+        assert!(!records.knows(&compile.output));
     }
 
     fn build(root: &Path, graph: &Graph, spawner: &Compiles) -> Result<(), Failed> {

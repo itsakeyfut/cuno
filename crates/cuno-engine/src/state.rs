@@ -25,6 +25,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cuno_core::NameCase;
 use cuno_core::paths::Place;
+use xxhash_rust::xxh3::xxh3_64;
 
 use crate::graph::{Step, StepKind};
 
@@ -96,10 +97,14 @@ pub struct Records {
     /// what changed", "Deciding by the state at the start of the build").
     /// A file a step of this build writes is first looked at after it is
     /// written: a step is checked only once the steps it waits for are
-    /// done, so what it reads of theirs is already written.
+    /// done, so what it reads of theirs is already written. Should the
+    /// build have stat'ed such a file earlier, [`Records::produced`]
+    /// replaces that stat with one taken after the write.
     seen: Mutex<HashMap<PathBuf, Meta>>,
     /// How many times a file was stat'ed, for the tests to count.
     stats: AtomicUsize,
+    /// How many times a file was read to hash it, for the tests to count.
+    reads: AtomicUsize,
     /// The names each file read is looked for by, for a set of searched
     /// directories and the compiler's directory: the same for every step
     /// of a package, so worked out once per file rather than per step
@@ -139,6 +144,7 @@ impl Records {
             known: Mutex::new(HashMap::new()),
             seen: Mutex::new(HashMap::new()),
             stats: AtomicUsize::new(0),
+            reads: AtomicUsize::new(0),
             names: Mutex::new(HashMap::new()),
             system: system.iter().map(|dir| Place::of(dir, case)).collect(),
             case,
@@ -334,6 +340,29 @@ impl Records {
         text.push_str(&format!("end {}\n", seen.len()));
         write_beside(&state_path(&step.output), text.as_bytes())?;
         Ok(())
+    }
+
+    /// Takes the stamp of `output`, once the step of this build that wrote
+    /// it has succeeded, so the steps that read it find its hash known
+    /// instead of reading the file again (#869). The stat replaces any the
+    /// build took before the step wrote the file. A failure is not an
+    /// error: when the file cannot be read or changes while it is read,
+    /// nothing is kept, and a step that reads it hashes it itself.
+    pub fn produced(&self, output: &Path) {
+        let Ok(meta) = read_meta(output) else {
+            return;
+        };
+        let Ok(stamp) = self.hashed(output, meta) else {
+            return;
+        };
+        self.seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(output.to_owned(), meta);
+        self.known
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(output.to_owned(), stamp);
     }
 
     /// The hash of everything that identifies `step`'s command: cuno's
@@ -600,26 +629,34 @@ impl Records {
             return Ok(*stamp);
         }
         drop(known);
-        let bytes = fs::read(path)?;
-        // The hash must be of the file as `meta` saw it. A file edited
-        // since the build first saw it (or while it was read) has no hash
-        // for that time and size: the check runs the step, and a record is
-        // not written, so the edit is never recorded under the old time.
-        if read_meta(path)? != meta {
-            return Err(io::Error::other(
-                "an input changed after the build first saw it",
-            ));
-        }
-        let stamp = Stamp {
-            modified: meta.modified,
-            size: meta.size,
-            hash: fnv(&bytes),
-        };
+        let stamp = self.hashed(path, meta)?;
         self.known
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(path.to_owned(), stamp);
         Ok(stamp)
+    }
+
+    /// `path`'s stamp at `meta`, read from the file; an error when the
+    /// file no longer has that time and size once it is read. The hash
+    /// must be of the file as `meta` saw it. A file edited since the build
+    /// first saw it (or while it was read) has no hash for that time and
+    /// size: for [`Records::stamp`] the check runs the step and a record is
+    /// not written, so the edit is never recorded under the old time; for
+    /// [`Records::produced`] nothing is kept.
+    fn hashed(&self, path: &Path, meta: Meta) -> io::Result<Stamp> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        let bytes = fs::read(path)?;
+        if read_meta(path)? != meta {
+            return Err(io::Error::other(
+                "an input changed after the build first saw it",
+            ));
+        }
+        Ok(Stamp {
+            modified: meta.modified,
+            size: meta.size,
+            hash: xxh3_64(&bytes),
+        })
     }
 
     /// `path`'s time and size as the build first saw them, stat'ing it
@@ -649,6 +686,18 @@ impl Records {
     #[cfg(test)]
     fn stat_count(&self) -> usize {
         self.stats.load(Ordering::Relaxed)
+    }
+
+    /// How many times a file was read to hash it so far.
+    #[cfg(test)]
+    fn read_count(&self) -> usize {
+        self.reads.load(Ordering::Relaxed)
+    }
+
+    /// Whether `path`'s stamp is known to this build.
+    #[cfg(test)]
+    pub(crate) fn knows(&self, path: &Path) -> bool {
+        (self.known.lock().unwrap_or_else(|e| e.into_inner())).contains_key(path)
     }
 }
 
@@ -799,10 +848,13 @@ fn framed(bytes: &mut Vec<u8>, part: &[u8]) {
 /// 64-bit FNV-1a: fixed, so a hash recorded by one run means the same to
 /// the next, which the standard library's hasher does not promise.
 ///
-/// `cuno-build` also names directories and files on disk by it: a recipe's
-/// build in the cuno home, which outlives an upgrade of cuno, a PCH's and a
-/// unity batch's. Changing it renames them all, so a faster record hash is a
-/// new function, not this one changed.
+/// `cuno-build` names directories and files on disk by it: a recipe's build
+/// in the cuno home, which outlives an upgrade of cuno, a PCH's and a unity
+/// batch's. Changing it renames them all. The content of the inputs a
+/// record keeps is hashed with XXH3 instead, which reads large files far
+/// faster. That hash can change with a release: a record from another
+/// release is never read, and a hash from another function runs its step
+/// again.
 pub fn fnv(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
@@ -1685,5 +1737,110 @@ mod tests {
         fs::create_dir_all(root.join("inc/sys")).unwrap();
         fs::write(root.join("inc/sys/types.h"), "shadow").unwrap();
         assert!(!records().up_to_date(&step));
+    }
+
+    /// A link's objects, written by steps of the same build.
+    fn linking(root: &Path) -> (Step, Vec<PathBuf>) {
+        let step = searching(
+            StepKind::Link {
+                bin: "app".to_owned(),
+            },
+            root,
+            &["a.obj", "b.obj"],
+            &[],
+        );
+        let objects = vec![root.join("a.obj"), root.join("b.obj")];
+        (step, objects)
+    }
+
+    /// Each object is read once, by the step that wrote it: the link's
+    /// record finds every hash known and reads none of them (#869).
+    ///
+    /// Mutation: skip the insert into `known` in `produced`; the link
+    /// reads both objects and this test fails.
+    #[test]
+    fn a_link_reads_no_object_the_build_wrote() {
+        let root = tempfile::tempdir().unwrap();
+        let (step, objects) = linking(root.path());
+        let records = fresh();
+        for object in &objects {
+            records.produced(object);
+        }
+        assert_eq!(records.read_count(), 2);
+        records.record(&step, &[], &objects, later()).unwrap();
+        assert_eq!(records.read_count(), 2);
+    }
+
+    /// An object compiled again into the same bytes leaves the link up to
+    /// date; one compiled into other bytes of the same size relinks.
+    ///
+    /// Mutation: hash the time and size in `hashed` instead of the bytes;
+    /// this test fails.
+    #[test]
+    fn a_link_runs_again_only_when_an_object_s_bytes_changed() {
+        let root = tempfile::tempdir().unwrap();
+        let (step, objects) = linking(root.path());
+        fresh().record(&step, &[], &objects, later()).unwrap();
+
+        let same = fresh();
+        fs::write(&objects[0], "a.obj").unwrap();
+        set_time(&objects[0], 2_000);
+        same.produced(&objects[0]);
+        assert!(same.up_to_date(&step), "the same bytes relinked");
+
+        let other = fresh();
+        fs::write(&objects[0], "x.obj").unwrap();
+        set_time(&objects[0], 3_000);
+        other.produced(&objects[0]);
+        assert!(!other.up_to_date(&step), "other bytes did not relink");
+    }
+
+    /// A file the build stat'ed before a step of the build wrote it is
+    /// judged as written: the step's own stat replaces the first.
+    ///
+    /// Mutation: keep the first stat in `produced` (`or_insert`); the
+    /// record refuses the object as changed and this test fails.
+    #[test]
+    fn a_file_the_build_writes_is_judged_as_written() {
+        let root = tempfile::tempdir().unwrap();
+        let (step, objects) = linking(root.path());
+        let records = fresh();
+        records.stamp(&objects[0]).unwrap();
+        fs::write(&objects[0], "a longer object").unwrap();
+        records.produced(&objects[0]);
+        records.record(&step, &[], &objects, later()).unwrap();
+    }
+
+    /// An output that cannot be read leaves nothing known: a step that
+    /// reads it later hashes it itself, rather than being judged on a
+    /// stamp nobody took.
+    ///
+    /// Mutation: keep a stamp of zeroes in `produced` when `hashed` fails;
+    /// this test fails.
+    #[test]
+    fn an_output_that_cannot_be_read_leaves_nothing_known() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("out");
+        fs::create_dir(&dir).unwrap();
+        let records = fresh();
+        records.produced(&dir);
+        records.produced(&root.path().join("missing.obj"));
+        assert!(!records.knows(&dir));
+        assert!(!records.knows(&root.path().join("missing.obj")));
+    }
+
+    /// The content of a recorded input is hashed with XXH3, fixed here by a
+    /// known answer: `fnv` is kept for names on disk, and the record hash
+    /// is the one that reads a link's objects fast (#869).
+    ///
+    /// Mutation: hash with `fnv` in `hashed`; this test fails.
+    #[test]
+    fn a_recorded_input_is_hashed_with_xxh3() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("a.obj");
+        fs::write(&file, "").unwrap();
+        let stamp = fresh().hashed(&file, read_meta(&file).unwrap()).unwrap();
+        // XXH3-64 of no bytes, as its reference implementation gives it.
+        assert_eq!(stamp.hash, 0x2d06_8005_38d3_94c2);
     }
 }

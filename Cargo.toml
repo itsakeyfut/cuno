@@ -87,6 +87,8 @@ anstream = "1.0.0"
 # Reading JSON: vswhere output (cuno-toolchain) and `cargo metadata` in tests.
 roxmltree = "0.21.3"
 serde_json = "1.0.154"
+# Hashing the content of the inputs a build records (cuno-engine).
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 # Computing the SHA-256 of what is downloaded (cuno-fetch).
 sha2 = "0.11.2"
 # Temporary project directories in tests (tests/support).
