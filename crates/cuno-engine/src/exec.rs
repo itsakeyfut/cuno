@@ -514,8 +514,9 @@ fn perform(
     if let Some(records) = records {
         records.forget(step);
     }
-    // The start on cuno's clock first, then the probe on the file system's:
-    // an input modified between the two is taken as during the step.
+    // cuno's clock is read before the probe is made, so neither can be
+    // later than the step's real start: inputs are judged against the
+    // earlier of the two (`state::changed_during`).
     let started = crate::state::Started {
         process: SystemTime::now(),
         probe: records.and_then(|_| crate::state::start_probe(&step.output)),

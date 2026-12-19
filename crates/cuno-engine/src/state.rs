@@ -30,18 +30,18 @@ use xxhash_rust::xxh3::xxh3_64;
 use crate::graph::{Step, StepKind};
 
 /// How long before a step's start an input's modification time still
-/// counts as during the step, when the two times are not stamped by the
-/// same clock: an input with a whole-second time, on a file system with a
-/// coarse clock, or a start taken from cuno's own clock because the start
-/// probe could not be made (`docs/en/specs/build.md`, "Deciding what
-/// changed").
+/// counts as during the step, where that time may be earlier than when the
+/// input was written: a whole-second time, which a coarse file system may
+/// have cut down, or any time when the start was read from cuno's clock,
+/// which ticks differently from the file system's (`docs/en/specs/build.md`,
+/// "Deciding what changed").
 const SETTLE: Duration = Duration::from_secs(2);
 
 /// When a step started: on cuno's clock, which the outputs of the steps it
 /// waited for are judged by, and on the file system's clock from the start
 /// probe beside its output ([`start_probe`]), which its other inputs are
-/// judged by. Without a probe they are judged by cuno's clock, with
-/// a two-second margin (`docs/en/specs/build.md`, "Deciding what changed").
+/// judged by, bounded by cuno's clock (`docs/en/specs/build.md`, "Deciding
+/// what changed").
 #[derive(Clone, Copy, Debug)]
 pub struct Started {
     /// cuno's clock, read just before the step ran.
@@ -262,11 +262,11 @@ impl Records {
 
     /// Records that `step`, started at `started`, succeeded having read
     /// `inputs` and `built`, the outputs of the steps it waited for. The
-    /// step is left unrecorded, and so runs again, when an input may have
-    /// been modified while it ran (`docs/en/specs/build.md`, "Deciding what
-    /// changed"), as the compiler may have read either version, or when a
-    /// path cannot be written in the record. A step is never judged up to
-    /// date on inputs it may not have read. `built` is judged by cuno's
+    /// step is left unrecorded, and so runs again, in two cases. One is an
+    /// input that may have been modified while it ran, since the compiler
+    /// may have read either version (`docs/en/specs/build.md`, "Deciding
+    /// what changed"). The other is a path the record cannot hold. A step is
+    /// never judged up to date on inputs it may not have read. `built` is judged by cuno's
     /// clock with no margin: this build finished writing them before the
     /// step started, so nobody's edit can race it.
     pub fn record(
@@ -340,8 +340,8 @@ impl Records {
         for path in self.found_elsewhere(step, &read) {
             // A file that appeared while the step ran, or just before, may
             // come earlier in the search than what was read, without the
-            // compiler having seen it.
-            // A time that cannot be read is taken as just now.
+            // compiler having seen it. A time that cannot be read counts as
+            // during the step.
             let modified = fs::metadata(&path)
                 .and_then(|meta| meta.modified())
                 .ok()
@@ -731,22 +731,32 @@ impl Records {
 
 /// Whether an input `read` by a step that `started` then, modified at
 /// `modified` (nanoseconds since the epoch), may have changed while the
-/// step ran (`docs/en/specs/build.md`, "Deciding what changed"). An input
-/// is judged against the start probe, both stamped by the file system's
-/// clock: at or after it is during the step. A whole-second time may have
-/// been cut down by a coarse clock, so it is judged against the probe less
-/// [`SETTLE`]. Without a probe, against cuno's clock less [`SETTLE`]. What
-/// this build wrote is judged against cuno's clock alone.
+/// step ran (`docs/en/specs/build.md`, "Deciding what changed").
+///
+/// An input is judged against the start probe or cuno's clock, whichever
+/// is earlier: at or after it is during the step. The probe is stamped by
+/// the clock that stamps the input, so a file saved just after the start
+/// is not taken for one saved before it. cuno's clock bounds a probe on a
+/// volume whose clock runs ahead, which would otherwise hide an edit made
+/// during the step. A probe 2 s or more behind cuno's clock is not used,
+/// as every input would then look changed on every build. A whole-second
+/// time may have been cut down by a coarse clock, so it keeps a 2 s
+/// margin. Without a probe, every input keeps the margin against cuno's
+/// clock. What this build wrote is judged against cuno's clock alone.
 fn changed_during(started: Started, read: Read, modified: u128) -> bool {
     let nanos = |t: SystemTime| t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let settle = SETTLE.as_nanos();
-    match (read, started.probe) {
-        (Read::Built, _) => modified >= nanos(started.process),
-        (Read::Input, Some(probe)) if modified.is_multiple_of(1_000_000_000) => {
-            modified >= probe.saturating_sub(settle)
+    let (process, settle) = (nanos(started.process), SETTLE.as_nanos());
+    let start = started
+        .probe
+        .filter(|&probe| probe > process.saturating_sub(settle))
+        .map(|probe| probe.min(process));
+    match (read, start) {
+        (Read::Built, _) => modified >= process,
+        (Read::Input, Some(start)) if modified.is_multiple_of(1_000_000_000) => {
+            modified >= start.saturating_sub(settle)
         }
-        (Read::Input, Some(probe)) => modified >= probe,
-        (Read::Input, None) => modified >= nanos(started.process).saturating_sub(settle),
+        (Read::Input, Some(start)) => modified >= start,
+        (Read::Input, None) => modified >= process.saturating_sub(settle),
     }
 }
 
@@ -754,8 +764,9 @@ fn changed_during(started: Started, read: Read, modified: u128) -> bool {
 /// returns its modification time: when the step started, on the file
 /// system's clock (`docs/en/specs/build.md`, "Deciding what changed").
 /// `None` when it cannot be made; the step is then judged by cuno's clock.
-/// Whatever is at its name is removed first, so a link the project put
-/// there is never written through.
+/// The last run's probe is removed first, so that the file is created now
+/// and its time is this run's. Whatever else is at its name (a link) is
+/// replaced, never written through, as the file is created new.
 pub fn start_probe(output: &Path) -> Option<u128> {
     let [_, _, probe] = kept_beside(output);
     fs::create_dir_all(probe.parent()?).ok()?;
@@ -780,9 +791,10 @@ fn read_meta(path: &Path) -> io::Result<Meta> {
     })
 }
 
-/// The files kept beside `output`: its record, what the step that writes
-/// it printed, and the probe its start is measured by. The build measures
-/// them before it runs (`build.md`, "Output directory").
+/// The files kept beside `output`, in this order: its record, what the
+/// step that writes it printed, and the probe its start is measured by.
+/// Callers take them by position. The path-length check measures all three
+/// before anything runs (`build.md`, "Output directory").
 pub fn kept_beside(output: &Path) -> [PathBuf; 3] {
     [".cuno-state", ".cuno-output", ".cuno-start"].map(|suffix| {
         let mut path = output.as_os_str().to_owned();
@@ -1289,29 +1301,74 @@ mod tests {
         assert!(at(started - Duration::from_secs(3)), "3 s before");
     }
 
-    /// With a start probe, an input is judged against the probe's time, both
-    /// stamped by the file system's clock: one with a time finer than a
+    /// With a start probe, an input is judged against the probe's time,
+    /// both stamped by the file system's clock: one with a time finer than a
     /// second is recorded when it is before the probe, however shortly, and
     /// not when it is at or after it. A whole-second time may have been cut
-    /// down by a coarse clock, so it is not recorded within two seconds
-    /// before the probe (`docs/en/specs/build.md`, "Deciding what changed").
+    /// down by a coarse clock, so it is not recorded from two seconds before
+    /// the probe on (`docs/en/specs/build.md`, "Deciding what changed").
     ///
     /// Mutations:
     /// - judge by cuno's clock less two seconds, ignoring the probe
     /// - drop the whole-second margin
-    /// - refuse only an input later than the probe (`>` for `>=`)
+    /// - refuse only an input later than the probe or the margin (`>` for
+    ///   `>=`)
     ///
     /// Each makes this test fail.
     #[test]
     fn an_input_is_judged_against_the_start_probe() {
+        let probe = UNIX_EPOCH + Duration::from_millis(10_000_500);
+        let ms = Duration::from_millis;
+        let whole = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
+        let recorded = judged(probe, probe);
+        assert!(recorded(probe - ms(1)), "fine, just before the probe");
+        assert!(recorded(probe - ms(1_250)), "fine, 1.25 s before the probe");
+        assert!(!recorded(probe), "fine, at the probe");
+        assert!(!recorded(probe + ms(1)), "fine, after the probe");
+        assert!(!recorded(whole(10_000)), "whole, 0.5 s before");
+        assert!(!recorded(whole(9_999)), "whole, 1.5 s before");
+        assert!(recorded(whole(9_998)), "whole, 2.5 s before");
+        // A probe on a whole second: two seconds before it is within.
+        let recorded = judged(whole(10_000), whole(10_000));
+        assert!(!recorded(whole(9_998)), "whole, exactly 2 s before");
+        assert!(recorded(whole(9_997)), "whole, 3 s before");
+    }
+
+    /// A probe is bounded by cuno's clock: on an output volume whose clock
+    /// runs ahead, an input edited after cuno's start is still taken as
+    /// during the step, and on one whose clock runs 2 s or more behind, the
+    /// probe is not used, so inputs are not refused on every build
+    /// (`docs/en/specs/build.md`, "Deciding what changed").
+    ///
+    /// Mutations:
+    /// - judge against the probe alone, ignoring cuno's clock
+    /// - use a probe however far behind cuno's clock
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_start_probe_is_bounded_by_cuno_s_clock() {
+        let start = UNIX_EPOCH + Duration::from_millis(10_000_500);
+        let ms = Duration::from_millis;
+        let ahead = judged(start, start + Duration::from_secs(60));
+        assert!(!ahead(start + ms(1)), "edited after the start");
+        assert!(ahead(start - ms(1)), "saved before the start");
+        let behind = judged(start, start - Duration::from_secs(3_600));
+        assert!(behind(start - Duration::from_secs(600)), "10 min old");
+        assert!(!behind(start - ms(1_500)), "within the margin");
+    }
+
+    /// Whether a step started at `process` on cuno's clock, with a probe at
+    /// `probe`, is recorded with its one input modified at a given time.
+    fn judged(process: SystemTime, probe: SystemTime) -> impl Fn(SystemTime) -> bool {
         let (case, _) = recorded();
-        let probe = SystemTime::UNIX_EPOCH + Duration::from_millis(10_000_500);
         let started = Started {
-            // cuno's clock reads the start a little before the probe.
-            process: probe - Duration::from_millis(1),
+            process,
             probe: Some(probe.duration_since(UNIX_EPOCH).unwrap().as_nanos()),
         };
-        let at = |time: SystemTime| {
+        move |time: SystemTime| {
+            // The whole case, its directory included, not only the fields
+            // used below.
+            let case = &case;
             fs::File::options()
                 .write(true)
                 .open(&case.input)
@@ -1321,34 +1378,21 @@ mod tests {
             fresh()
                 .record(&case.step, std::slice::from_ref(&case.input), &[], started)
                 .is_ok()
-        };
-        let ms = Duration::from_millis;
-        assert!(at(probe - ms(1)), "fine, just before the probe");
-        assert!(at(probe - ms(1_250)), "fine, 1.25 s before the probe");
-        assert!(!at(probe), "fine, at the probe");
-        assert!(!at(probe + ms(1)), "fine, after the probe");
-        // 10,000 s and 9,999 s are whole seconds, within two of the probe.
-        assert!(
-            !at(SystemTime::UNIX_EPOCH + Duration::from_secs(10_000)),
-            "whole, 0.5 s before"
-        );
-        assert!(
-            !at(SystemTime::UNIX_EPOCH + Duration::from_secs(9_999)),
-            "whole, 1.5 s before"
-        );
-        assert!(
-            at(SystemTime::UNIX_EPOCH + Duration::from_secs(9_998)),
-            "whole, 2.5 s before"
-        );
+        }
     }
 
     /// What this build made before the step started (a link's objects) has
     /// no margin: written moments before, it is recorded, while the same
-    /// time on one of the step's own inputs is refused.
+    /// time on one of the step's own inputs is refused. It is judged by
+    /// cuno's clock even when a start probe was made.
     ///
-    /// Mutation: give the outputs of earlier steps the margin, none to the
-    /// step's own inputs, or accept an output stamped at the start itself;
-    /// this test fails.
+    /// Mutations:
+    /// - give the outputs of earlier steps the margin, or none to the step's
+    ///   own inputs
+    /// - accept an output stamped at the start itself
+    /// - judge the outputs of earlier steps against the probe
+    ///
+    /// Each makes this test fail.
     #[test]
     fn what_the_build_made_before_the_step_has_no_margin() {
         let (case, _) = recorded();
@@ -1370,6 +1414,37 @@ mod tests {
             .set_modified(started)
             .unwrap();
         assert!(fresh().record(&case.step, &[], input, started).is_err());
+        // With a probe a second before cuno's clock, an output written half
+        // a second before the start is still recorded.
+        fs::File::options()
+            .write(true)
+            .open(&case.input)
+            .unwrap()
+            .set_modified(started - Duration::from_millis(500))
+            .unwrap();
+        let probed = Started {
+            process: started,
+            probe: Some(
+                (started - Duration::from_secs(1))
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+            ),
+        };
+        assert!(fresh().record(&case.step, &[], input, probed).is_ok());
+    }
+
+    /// The start probe is `<output>.cuno-start`, beside the record and the
+    /// saved output, which it must not replace (`docs/en/specs/build.md`,
+    /// "Deciding what changed").
+    ///
+    /// Mutation: name the probe as one of the other files; this test fails.
+    #[test]
+    fn the_start_probe_is_named_beside_the_records() {
+        let [state, printed, probe] = kept_beside(Path::new("obj/a.obj"));
+        assert_eq!(state, Path::new("obj/a.obj.cuno-state"));
+        assert_eq!(printed, Path::new("obj/a.obj.cuno-output"));
+        assert_eq!(probe, Path::new("obj/a.obj.cuno-start"));
     }
 
     /// A record cut short, as when cuno is stopped while writing it, is not
@@ -1875,8 +1950,8 @@ mod tests {
     /// The start probe is made new each time its step runs, so the second
     /// run of a step is judged by its own start, not by cuno's clock.
     ///
-    /// Mutation: make the probe without removing the last one first; this
-    /// test fails.
+    /// Mutation: make the probe without removing the last one first; the
+    /// second probe cannot be created and this test fails.
     #[test]
     fn a_start_probe_is_made_each_time_its_step_runs() {
         let root = tempfile::tempdir().unwrap();
