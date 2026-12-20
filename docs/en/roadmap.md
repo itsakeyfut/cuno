@@ -211,7 +211,7 @@ Features that make cuno usable for C/C++ development outside games.
 
 - Migration from existing CMake projects
 - Flags per file or per pattern (warnings off for a vendored library's sources only, `-mavx2` for the SIMD sources only, and so on)
-  - Reason: many developers build their dependencies' sources inside their own build ([survey](../research/build-tool-complaints.md) (in Japanese)), but the demand is not yet measured
+  - Reason: many developers build their dependencies' sources inside their own build ([survey](../research/pains/README.md#調査の数字) (in Japanese)), but the demand is not yet measured
   - When it is designed, it is written as a named, closed table (no expression language), and a pattern that matches no file is an error ([design principle 9](concept.md#9-handle-complex-configuration-and-never-be-silently-wrong))
 - Lint rules a team sets (style-guide presets, the best practices of each C/C++ edition, forbidding functions and constructs)
 - `cuno install` (what it installs is decided once the use is clear)
