@@ -259,6 +259,12 @@ pub struct Prepared {
     /// <...>`, as it listed them; empty for any other compiler, whose
     /// system headers are its toolset's or GCC's own.
     pub driver_include: Vec<PathBuf>,
+    /// The headers a Clang or clang-cl building for Windows ships with
+    /// (`lib/clang/<major>/include`), its own though not in `INCLUDE`, for
+    /// the build records; none for any other compiler, whose own headers
+    /// are all in [`Prepared::include_dirs`] (`docs/en/specs/build.md`,
+    /// "Deciding what changed").
+    pub bundled_include: Option<PathBuf>,
     /// On macOS, what besides those identifies a command: the compiler's
     /// first `--version` line, the SDK's version and
     /// `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS");
@@ -479,21 +485,57 @@ pub fn prepare(
             ignored,
             gcc,
             driver_include,
+            bundled_include: None,
             macos_identity,
             sanitizer_runtime,
         });
     };
     let sdk = msvc::find_windows_sdk(env, registry)?;
+    let env = msvc::resolve(toolset, &sdk).apply(&clean);
+    // A Clang building for Windows; one building for Linux reads the
+    // headers its target has, not these.
+    let bundled_include = match (target.os(), selected.kind) {
+        (TargetOs::Windows, CompilerKind::Clang | CompilerKind::ClangCl) => {
+            bundled_include(selected, &env, run)
+        }
+        (TargetOs::Windows, CompilerKind::Msvc | CompilerKind::Gcc | CompilerKind::AppleClang)
+        | (TargetOs::Linux | TargetOs::Macos, _) => None,
+    };
     Ok(Prepared {
-        env: msvc::resolve(toolset, &sdk).apply(&clean),
+        env,
         user_path: given_path,
         sdk: Some(sdk),
         ignored,
         gcc: None,
         driver_include: Vec::new(),
+        bundled_include,
         macos_identity: Vec::new(),
         sanitizer_runtime: None,
     })
+}
+
+/// Where `selected`, a Clang or clang-cl, keeps the headers it ships
+/// with: `lib/clang/<major>/include` beside its `bin`, the layout of every
+/// LLVM release cuno supports, else the directory it names with
+/// `-print-resource-dir`, asked only then, as asking costs tens of
+/// milliseconds on every build (`docs/en/specs/build.md`, "Deciding what
+/// changed"). `None` when neither is a directory.
+fn bundled_include(selected: &Selected, env: &Env, run: &dyn Runner) -> Option<PathBuf> {
+    let driver = &selected.executable;
+    let derived = (driver.parent()?.parent()?)
+        .join("lib")
+        .join("clang")
+        .join(selected.version.major.to_string())
+        .join("include");
+    if derived.is_dir() {
+        return Some(derived);
+    }
+    let cwd = driver.parent().unwrap_or(Path::new("."));
+    let args = ["-print-resource-dir"].map(std::ffi::OsStr::new);
+    let output = run.run_in(driver, &args, env, cwd).ok()?;
+    let resource = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let asked = PathBuf::from(resource).join("include");
+    (output.success && asked.is_dir()).then_some(asked)
 }
 
 /// The directory `driver` names with `-print-runtime-dir`, when it holds
@@ -607,6 +649,7 @@ mod tests {
             ignored: Vec::new(),
             gcc: None,
             driver_include: Vec::new(),
+            bundled_include: None,
             macos_identity: Vec::new(),
             sanitizer_runtime: None,
         };
@@ -621,6 +664,7 @@ mod tests {
             ignored: Vec::new(),
             gcc: None,
             driver_include: Vec::new(),
+            bundled_include: None,
             macos_identity: Vec::new(),
             sanitizer_runtime: None,
         };
@@ -642,6 +686,7 @@ mod tests {
             ignored: Vec::new(),
             gcc: None,
             driver_include: Vec::new(),
+            bundled_include: None,
             macos_identity: Vec::new(),
             sanitizer_runtime: None,
         };
@@ -680,6 +725,7 @@ mod tests {
             ignored: Vec::new(),
             gcc: None,
             driver_include: dirs.iter().map(PathBuf::from).collect(),
+            bundled_include: None,
             macos_identity: Vec::new(),
             sanitizer_runtime: None,
         };
@@ -735,6 +781,109 @@ mod tests {
 
     fn env() -> Env {
         Env::from_pairs([("KEEP".into(), "1".into())], NameCase::Insensitive)
+    }
+
+    /// Answers `-print-resource-dir` with `dir`, counting how often it is
+    /// asked.
+    struct Resource {
+        dir: PathBuf,
+        asked: std::cell::Cell<usize>,
+    }
+
+    impl Runner for Resource {
+        fn run(&self, _: &Path, _: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
+            panic!("Clang is asked in its own directory")
+        }
+
+        fn run_in(
+            &self,
+            _: &Path,
+            args: &[&OsStr],
+            _: &Env,
+            _: &Path,
+        ) -> std::io::Result<crate::Output> {
+            assert_eq!(args, [OsStr::new("-print-resource-dir")]);
+            self.asked.set(self.asked.get() + 1);
+            Ok(crate::Output {
+                success: true,
+                stdout: format!("{}\r\n", self.dir.display()).into_bytes(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
+    /// A Clang or clang-cl building for Windows has the headers it ships
+    /// with beside its `bin`, in `lib/clang/<major>/include`, found without
+    /// asking it; elsewhere it is asked with `-print-resource-dir`, and an
+    /// answer that is no directory gives none. MSVC has none, whatever is
+    /// beside it (`docs/en/specs/build.md`, "Deciding what changed").
+    ///
+    /// Mutations:
+    /// - always ask
+    /// - never ask
+    /// - name the directory by the full version instead of the major
+    /// - give MSVC one
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn clang_s_bundled_headers_are_found_beside_it_or_asked_for() {
+        let root = tempfile::tempdir().unwrap();
+        let kits = root.path().join("Kits");
+        complete_sdk(&kits, "10.0.28000.0");
+        let toolset = MsvcToolset {
+            dir: root.path().join("VS/VC/Tools/MSVC/14.52.1"),
+            cl_version: Version {
+                major: 19,
+                minor: 52,
+                patch: 1,
+            },
+        };
+        let llvm = root.path().join("llvm");
+        std::fs::create_dir_all(llvm.join("bin")).unwrap();
+        let beside = llvm.join("lib/clang/22/include");
+        std::fs::create_dir_all(&beside).unwrap();
+        let asked_dir = root.path().join("resource");
+        std::fs::create_dir_all(asked_dir.join("include")).unwrap();
+        let runner = Resource {
+            dir: asked_dir.clone(),
+            asked: std::cell::Cell::new(0),
+        };
+        let prepared = |kind, executable: PathBuf, runner: &dyn Runner| {
+            let selected = Selected {
+                kind,
+                executable,
+                ..selected(Some(toolset.clone()))
+            };
+            prepare(
+                &selected,
+                &env(),
+                HostOs::Windows,
+                windows(),
+                &Kits(kits.clone()),
+                runner,
+            )
+            .unwrap()
+            .bundled_include
+        };
+        let clang_cl = llvm.join("bin/clang-cl.exe");
+        assert_eq!(
+            prepared(CompilerKind::ClangCl, clang_cl, &runner),
+            Some(beside)
+        );
+        assert_eq!(runner.asked.get(), 0, "asked though it was beside");
+        let elsewhere = root.path().join("custom/bin/clang.exe");
+        assert_eq!(
+            prepared(CompilerKind::Clang, elsewhere.clone(), &runner),
+            Some(asked_dir.join("include"))
+        );
+        assert_eq!(runner.asked.get(), 1);
+        let nothing = Resource {
+            dir: root.path().join("missing"),
+            asked: std::cell::Cell::new(0),
+        };
+        assert_eq!(prepared(CompilerKind::Clang, elsewhere, &nothing), None);
+        let cl = llvm.join("bin/cl.exe");
+        assert_eq!(prepared(CompilerKind::Msvc, cl, &Nothing), None);
     }
 
     /// With a toolset, the SDK is found and both are applied to the
@@ -1751,6 +1900,7 @@ End of search list.
             ignored: Vec::new(),
             gcc: None,
             driver_include: Vec::new(),
+            bundled_include: None,
             macos_identity: got,
             sanitizer_runtime: None,
         };
