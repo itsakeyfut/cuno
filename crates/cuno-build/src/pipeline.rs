@@ -1701,11 +1701,37 @@ pub fn build_members(
         ..
     } = *first;
     let tool = &first.toolchain;
-    same_compatibility(requests)?;
-    let mut plans = Vec::new();
-    for request in requests {
-        plans.push(plan(request, shell)?);
-    }
+    // compile_commands.json, built from the plans of the editors' own,
+    // with the warnings that building it gave.
+    let describe = || {
+        let mut warnings = Vec::new();
+        let written = compile_commands(
+            described,
+            first.runs_in,
+            first.members,
+            target_dir,
+            (host, target),
+            tool,
+            bundled,
+            &mut |warning| warnings.push(warning),
+        );
+        (written, warnings)
+    };
+    // A build that cannot be planned still leaves the editors a current
+    // compile_commands.json, written before the error is reported
+    // (`docs/en/specs/build.md`, "Output").
+    let planned = same_compatibility(requests).and_then(|()| {
+        (requests.iter())
+            .map(|request| plan(request, shell))
+            .collect::<Result<Vec<_>, _>>()
+    });
+    let plans = match planned {
+        Ok(plans) => plans,
+        Err(error) => {
+            show_compile_commands(describe(), shell);
+            return Err(error);
+        }
+    };
     // A workspace's pattern is warned about when it matched no member's
     // sources, which only a build of every member can determine
     // (`build.md`, "Build settings").
@@ -1734,21 +1760,8 @@ pub fn build_members(
     // (`docs/en/specs/build.md`, "Output").
     // The dev build's rules may fail to plan where this build's did not;
     // compile_commands.json is the editors', so this build goes on.
-    let (ran, written, warnings) = std::thread::scope(|scope| {
-        let written = scope.spawn(|| {
-            let mut warnings = Vec::new();
-            let written = compile_commands(
-                described,
-                first.runs_in,
-                first.members,
-                target_dir,
-                (host, target),
-                tool,
-                bundled,
-                &mut |warning| warnings.push(warning),
-            );
-            (written, warnings)
-        });
+    let (ran, written) = std::thread::scope(|scope| {
+        let written = scope.spawn(describe);
         let ran = (|| -> Result<_, BuildError> {
             let mut graph = Graph::default();
             // Each output in `graph`, so another member's step making it is
@@ -1831,18 +1844,12 @@ pub fn build_members(
             )?;
             Ok((members, beside_targets, placements))
         })();
-        let (written, warnings) = written
+        let written = written
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        (ran, written, warnings)
+        (ran, written)
     });
-    for warning in warnings {
-        shell.warning(warning);
-    }
-    let written = written.map_err(|e| e.to_string());
-    if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
-        shell.warning(format!("could not write {}: {e}", compdb::FILE));
-    }
+    show_compile_commands(written, shell);
     let (members, beside_targets, placements) = ran?;
     // Beside the executables of the profile, where the tests find them
     // too, as a shared dependency cuno built is.
@@ -1910,6 +1917,25 @@ pub fn build_members(
             }
         })
         .collect())
+}
+
+/// Shows what writing compile_commands.json warned of, and its failure
+/// as a warning too: the file is the editors', so a build never stops for
+/// it (`docs/en/specs/build.md`, "Output").
+fn show_compile_commands(
+    (written, warnings): (
+        Result<std::io::Result<Vec<PathBuf>>, BuildError>,
+        Vec<String>,
+    ),
+    shell: &mut Shell,
+) {
+    for warning in warnings {
+        shell.warning(warning);
+    }
+    let written = written.map_err(|e| e.to_string());
+    if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
+        shell.warning(format!("could not write {}: {e}", compdb::FILE));
+    }
 }
 
 /// Adds `other`'s steps to `graph`, except a step `graph` already has,
@@ -3655,6 +3681,63 @@ pub(crate) mod tests {
         );
     }
 
+    /// A build that cannot be planned, here a rule whose program is not
+    /// found, still writes compile_commands.json before it reports the
+    /// error: the editors' plan does not look for the program
+    /// (`build.md`, "Output").
+    ///
+    /// Mutation: return the planning error before compile_commands.json
+    /// is written; this test fails.
+    #[test]
+    fn a_build_that_cannot_be_planned_still_writes_compile_commands() {
+        let (root, manifest) = package_with(
+            "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"cuno-no-such-tool\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+            &[],
+        );
+        std::fs::create_dir_all(root.path().join("data")).unwrap();
+        std::fs::write(root.path().join("data/v.txt"), "v").unwrap();
+        let fake = Fake::default();
+        let (result, shown) = build_with(root.path(), &manifest, &fake, Options::default());
+        assert!(
+            matches!(result, Err(BuildError::Rule(_))),
+            "{result:?}\n{shown}"
+        );
+        assert_eq!(fake.runs.load(Ordering::SeqCst), 0, "nothing ran");
+        let compdb = std::fs::read_to_string(root.path().join(compdb::FILE)).unwrap();
+        assert!(compdb.contains("main.cpp"), "{compdb}");
+    }
+
+    /// A planning error the editors' plan stops on too, a precompiled
+    /// header that is not there, is still the build's error, with the
+    /// warning that compile_commands.json could not be written
+    /// (`build.md`, "Output").
+    ///
+    /// Mutation: drop what writing compile_commands.json warned of when the
+    /// build cannot be planned; this test fails.
+    #[test]
+    fn a_planning_error_the_editors_share_is_warned_of_and_returned() {
+        let (root, manifest) = package_with(
+            "[profile.dev.build]\nprecompiled-header = \"src/pch.h\"\n",
+            &[],
+        );
+        let fake = Fake::default();
+        let options = Options {
+            quiet: false,
+            ..Options::default()
+        };
+        let (result, shown) = build_with(root.path(), &manifest, &fake, options);
+        assert!(
+            matches!(result, Err(BuildError::NoPrecompiledHeader { .. })),
+            "{result:?}\n{shown}"
+        );
+        assert!(
+            shown.contains("warning: could not write compile_commands.json: "),
+            "{shown}"
+        );
+        assert!(!root.path().join(compdb::FILE).exists());
+    }
+
     /// Every compile, and compile_commands.json, has cuno's bundled headers
     /// on the include path (`build.md`, "Default include paths").
     ///
@@ -3747,7 +3830,9 @@ pub(crate) mod tests {
             "{wrong:?}"
         );
         assert_eq!(fake.runs.load(Ordering::SeqCst), 0);
-        assert!(!root.path().join(compdb::FILE).exists());
+        // The output directory is not written; compile_commands.json, the
+        // editors', is (`build.md`, "Output").
+        assert!(!root.path().join("target").exists());
         let built = run(root.path(), &manifest, Goal::Run { bin: None }, &fake).unwrap();
         assert_eq!(
             built.exe.as_deref(),
@@ -4139,7 +4224,9 @@ defines = [\"X=1\"]
             "{result:?}"
         );
         assert_eq!(fake.runs.load(Ordering::SeqCst), 0);
-        assert!(!root.path().join(compdb::FILE).exists());
+        // The output directory is not written; compile_commands.json, the
+        // editors', is (`build.md`, "Output").
+        assert!(!root.path().join("target").exists());
     }
 
     /// `dir` and a file `name` in it whose `.cuno-output` record is
