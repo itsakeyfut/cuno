@@ -62,6 +62,7 @@ CMake は build system の生成器で、configure・generate・build の段階�
 
 - 2018 年の HN では「the official documentation is complete and current but provides no guidance」（ahartmetz）、「All of the tutorials i've seen are just cookbooks with no explanation of how anything works」（twic）など ([HN 17897685](https://news.ycombinator.com/item?id=17897685))【逸話】。
 - Lobsters では「There's lots of variables that are a part of semi-public API, but are never documented.」（viraptor, 2024-02-13, [Lobsters](https://lobste.rs/s/i2qnqj/why_cmake_sucks_2021))【逸話】。
+- r/cpp では、公式の文書は「a reference not a tutorial」だと批判されている【逸話】([r/cpp](https://red.ks32.dev/r/cpp/comments/1jmbekf/comment/mkblzew))。Kitware の issue 25498 も同じ問題を扱う（[Kitware issue 25498](https://gitlab.kitware.com/cmake/cmake/-/issues/25498)。2026-12-20 は 403 で取得できず、中身は未確認）。
 - 『Modern CMake』は公式の文書を「Really amazing documentation」と評しつつ、「It just doesn’t have a great “best practices tutorial”」と書き、Kitware 自身のチュートリアル一覧にも「horrible examples」があるとする ([Modern CMake](https://cliutils.gitlab.io/modern-cmake/))。
 - SciPy と Roseman Labs の移行記は、下の「[CMake から移る道が細い](#cmake-から移る道が細い)」にある。
 
