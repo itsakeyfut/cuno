@@ -678,7 +678,9 @@ pub fn bench_executables(root: &Path, host: HostOs) -> Result<Vec<BenchExecutabl
     Ok(exes)
 }
 
-/// A file a [`Walk`] kept, with where it leads.
+/// A file a [`Walk`] kept, with where it leads. The place is worked out
+/// once, when the file is found, so that sorting, dropping duplicates and
+/// classifying ask nothing more of the file system.
 type Found = (PathBuf, Place);
 
 /// The search of `src/` for sources.
@@ -756,8 +758,10 @@ enum Keep {
 }
 
 impl Walk<'_> {
-    /// The files directly in `dir`, none below it. `place` is where `dir`
-    /// leads.
+    /// The files directly in `dir`, none below it. `place` must be
+    /// `Place::of(dir)`: the caller holds it already, and every file found
+    /// takes its place from it, so a wrong one is not an error but files
+    /// compared as the wrong places.
     fn files(&mut self, dir: &Path, place: Place) -> Result<(), BuildError> {
         if place.same(&self.target_dir) {
             return Ok(());
@@ -768,12 +772,14 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Keeps the entry `path` of the directory at `dir`, of type `kind`, if
-    /// it is a file this walk collects. A plain file's place is taken from
-    /// the listing, which spells it as the file system does, so it is what
-    /// [`Place::of`] would give without asking the file system again. A
-    /// link's place is where the link leads, which its directory's place
-    /// joined with its name is not, so a link is resolved whole.
+    /// Keeps `path`, an entry of type `kind` in the directory whose place is
+    /// `dir`, if it is a file this walk collects. A plain file's place is
+    /// `dir` joined with the name the listing gives, which the file system
+    /// spells, so it is what [`Place::of`] would give without asking the
+    /// file system again. A link to a file is resolved whole with
+    /// [`Place::of`], because its place is where it leads, not where it is
+    /// listed. A plain file also falls back to [`Place::of`] when `dir` does
+    /// not exist in full ([`Place::listed_child`] gives `None`).
     fn file(&mut self, path: PathBuf, kind: std::fs::FileType, dir: &Place) {
         if !self.keeps(&path) {
             return;
@@ -806,7 +812,7 @@ impl Walk<'_> {
     /// another package and not walked; one that cannot be read is an
     /// error. Hidden directories are walked like any other.
     ///
-    /// `place` is where `dir` leads.
+    /// `place` must be `Place::of(dir)`, as for [`Walk::files`].
     fn dir(&mut self, dir: &Path, place: Place) -> Result<(), BuildError> {
         if place.same(&self.target_dir) {
             return Ok(());
@@ -823,9 +829,10 @@ impl Walk<'_> {
                 // the others, its code would ship unformatted and unanalysed
                 // while both report success (`docs/en/specs/project-layout.md`,
                 // "Source collection and linking").
+                //
                 // Not a link, so its listed name joined to `dir`'s place is
                 // where it leads.
-                let below = (path.file_name().and_then(|name| place.listed_child(name)))
+                let child_place = (path.file_name().and_then(|name| place.listed_child(name)))
                     .unwrap_or_else(|| Place::of(&path, self.case));
                 if let Some(manifest) = manifest_name(&path, self.case) {
                     // One the package names as a `path` dependency is built
@@ -836,11 +843,11 @@ impl Walk<'_> {
                     // package as before. An entry file inside a dependency
                     // stays an error (`another_package`), since the package's
                     // own code never comes from it.
-                    let dependency = self.dependencies.iter().any(|d| d.same(&below));
+                    let dependency = self.dependencies.iter().any(|d| d.same(&child_place));
                     if !dependency
                         && [SRC_DIR, TESTS_DIR]
                             .iter()
-                            .any(|d| below.within(&Place::of(&self.root.join(d), self.case)))
+                            .any(|d| child_place.within(&Place::of(&self.root.join(d), self.case)))
                     {
                         self.warnings.push(SourceWarning {
                             path: shown(self.root, &path),
@@ -848,7 +855,7 @@ impl Walk<'_> {
                         });
                     }
                 } else {
-                    self.dir(&path, below)?;
+                    self.dir(&path, child_place)?;
                 }
             } else {
                 self.file(path, kind, &place);

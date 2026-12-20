@@ -185,6 +185,9 @@ impl PartialEq for Place {
 
 impl Eq for Place {}
 
+/// Hashes exactly what [`Place::same`] compares, `parts`: a field that
+/// `same` ignores (`real`, `exact`, or one added later) must stay out of
+/// the hash, or two places a set should hold as one hash apart.
 impl std::hash::Hash for Place {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.parts.hash(state);
