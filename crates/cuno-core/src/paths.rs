@@ -176,6 +176,24 @@ impl Place {
     }
 }
 
+/// Equal when [`Place::same`] says so, so a set of places agrees with it.
+impl PartialEq for Place {
+    fn eq(&self, other: &Place) -> bool {
+        self.same(other)
+    }
+}
+
+impl Eq for Place {}
+
+/// Hashes exactly what [`Place::same`] compares, `parts`: a field that
+/// `same` ignores (`real`, `exact`, or one added later) must stay out of
+/// the hash, or two places a set should hold as one hash apart.
+impl std::hash::Hash for Place {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.parts.hash(state);
+    }
+}
+
 /// Whether `a` and `b` are the same place: see [`Place`].
 pub fn same(a: &Path, b: &Path, case: NameCase) -> bool {
     Place::of(a, case).same(&Place::of(b, case))
@@ -255,6 +273,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A set holds two places as one exactly when [`Place::same`] calls them
+    /// one: here two spellings, in different case, of a path that does not
+    /// exist, on a host that ignores case.
+    ///
+    /// Mutation: hash `real` instead of `parts`; this test fails.
+    #[test]
+    fn a_set_of_places_agrees_with_same() {
+        let dir = scratch("hash");
+        let case = NameCase::Insensitive;
+        let a = Place::of(&dir.join("Missing").join("A.c"), case);
+        let b = Place::of(&dir.join("missing").join("a.C"), case);
+        assert!(a.same(&b));
+        let set: std::collections::HashSet<Place> = [a, b].into_iter().collect();
+        assert_eq!(set.len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Mutation: compare without folding case; this test fails.
