@@ -243,7 +243,7 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
   - 理由: MSVC には UndefinedBehaviorSanitizer がない。MinGW の GCC は、AddressSanitizer・UndefinedBehaviorSanitizer の実行時ライブラリを同梱していない（GCC 16.2 で、リンクが `__asan_*` の未定義で失敗することを確認）。黙って付けずにビルドすると、サニタイザなしの結果を、確かめたものと取り違える。
 - Windows では、AddressSanitizer の実行時ライブラリ（DLL）を、`cuno run`・`cuno test` で起動するプログラムの `PATH` の先頭に置く。MSVC では `cl.exe` と同じディレクトリ、clang-cl・clang では LLVM の `lib/clang/<バージョン>/lib/windows`（`clang_rt.asan_dynamic-x86_64.dll` を持つもの）。
   - 理由: これがないと、プログラムは起動時に DLL がないと終わる（`0xC0000135`）。手で `PATH` を設定させない。
-  - 見つからないときは、`warning:` で知らせる（そのままでは、そのプログラムは起動しない）。
+  - 見つからないときは、`warning:` で知らせる（そのままでは、そのプログラムは起動しない）。コンパイラがサニタイザの指定を拒否する組み合わせ（MinGW の GCC の `"address"` など）では探さず、拒否のエラーだけを出す。
   - `runtime = "static"` でも、AddressSanitizer を付けたプログラムはこの DLL を使う（どのコンパイラでも）。
 - Linux の clang では、サニタイザ（AddressSanitizer・UndefinedBehaviorSanitizer）の実行時ライブラリを、使えるときは共有ライブラリで使う。cuno のプログラム・テスト・`shared` のライブラリのリンクと、CMake で作るレシピのリンクのすべてに `-shared-libsan` を付け、実行時ライブラリのディレクトリを RUNPATH に書く（`-Xlinker -rpath -Xlinker <ディレクトリ>`。カンマを含むパスも分割されない形。レシピには CMake の `SHELL:` の 1 項目で渡す）。
   - 使えるとき: clang に `-print-runtime-dir` で尋ねたディレクトリに `libclang_rt.asan-x86_64.so`（または `libclang_rt.asan.so`）があり、`readelf -rW` がそのファイルに `__asan_default_options` の再配置を示すとき。どれかが欠けるとき（`readelf` がないときを含む）は、これまでどおり静的な実行時ライブラリを使う。
