@@ -8,14 +8,15 @@
 //! command <hash of what identifies the command>
 //! <modified ns> <size> <content hash> <input path>
 //! present <path of a same-named file the search could also find>
-//! quiet
+//! no-output
 //! end <number of inputs>
 //! ```
 //!
-//! `quiet` says the step printed nothing, so a check that finds it up to
-//! date has no saved output to open. A record without it is read as one
-//! whose step printed, so a record written before the line existed still
-//! has its output shown.
+//! `no-output` says no output was saved for the step: it printed nothing,
+//! or what it printed could not be saved. A check that finds it up to date
+//! then has nothing to open. A record without the line is read as one with
+//! saved output, so a record written before the line existed still has its
+//! output shown.
 //!
 //! The format is cuno's own. A record another cuno wrote, or one that
 //! cannot be read, counts as none.
@@ -235,16 +236,15 @@ struct Record<P = PathBuf> {
     /// The same-named files its search could also have found that were
     /// there when it was recorded: see [`Records::found_of`].
     present: BTreeSet<PathBuf>,
-    /// Whether the step printed nothing, so no output was saved for it.
-    quiet: bool,
+    /// Whether no output was saved for the step (the `no-output` line).
+    no_output: bool,
 }
 
-/// What a check finds of a step that is up to date.
+/// What [`Records::check`] finds of a step that need not run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fresh {
-    /// Whether the step printed something when it last ran, which is shown
-    /// again ([`Records::saved_output`]). When it printed nothing, the
-    /// saved output is not opened.
+pub struct UpToDate {
+    /// Whether output was saved for the step when it last ran, to be shown
+    /// again ([`Records::saved_output`]). Without it, nothing is opened.
     pub printed: bool,
 }
 
@@ -353,12 +353,12 @@ impl Records {
     /// unchanged. An input whose time or size moved but whose content did
     /// not counts as unchanged, and its record is brought up to date.
     pub fn up_to_date(&self, step: &Step) -> bool {
-        self.fresh(step).is_some()
+        self.check(step).is_some()
     }
 
-    /// [`Records::up_to_date`], with whether the step printed something
-    /// when it last ran: `None` when it must run.
-    pub fn fresh(&self, step: &Step) -> Option<Fresh> {
+    /// [`Records::up_to_date`], rewriting a record in the same way, with
+    /// whether output was saved for the step: `None` when it must run.
+    pub fn check(&self, step: &Step) -> Option<UpToDate> {
         let text = fs::read_to_string(state_path(&step.output)).ok()?;
         let record = {
             let mut paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
@@ -423,8 +423,8 @@ impl Records {
                 .collect();
             let _ = self.write(step, &inputs, None);
         }
-        Some(Fresh {
-            printed: !record.quiet,
+        Some(UpToDate {
+            printed: !record.no_output,
         })
     }
 
@@ -562,10 +562,12 @@ impl Records {
         if let Some(why) = changed {
             return Err(io::Error::other(why).into());
         }
-        // `save_output` ran before the record: no file means the step
-        // printed nothing.
+        // Whether output is saved is read from the file system, not from
+        // the old record: a record rewritten by a check keeps it, and output
+        // that could not be saved, or was removed, is not looked for.
+        // `save_output` runs before `record` (`exec::perform`).
         if !output_path(&step.output).exists() {
-            text.push_str("quiet\n");
+            text.push_str("no-output\n");
         }
         text.push_str(&format!("end {}\n", seen.len()));
         write_beside(&state_path(&step.output), text.as_bytes())?;
@@ -1253,11 +1255,11 @@ fn parse<P>(text: &str, name: &mut dyn FnMut(&str) -> P) -> Option<Record<P>> {
     }
     let command = u64::from_str_radix(lines.next()?.strip_prefix("command ")?, 16).ok()?;
     let mut present = BTreeSet::new();
-    let mut quiet = false;
+    let mut no_output = false;
     let inputs = lines
         .filter(|line| {
-            if *line == "quiet" {
-                quiet = true;
+            if *line == "no-output" {
+                no_output = true;
                 return false;
             }
             match line.strip_prefix("present ") {
@@ -1288,7 +1290,7 @@ fn parse<P>(text: &str, name: &mut dyn FnMut(&str) -> P) -> Option<Record<P>> {
         command,
         inputs,
         present,
-        quiet,
+        no_output,
     })
 }
 
@@ -1336,33 +1338,61 @@ mod tests {
         assert_eq!(records.stat_count(), 1);
     }
 
-    /// A step that printed nothing is recorded as quiet, so its check says
-    /// there is no saved output to open; one that printed is not, and a
+    /// A step that printed nothing is recorded with `no-output`, so its
+    /// check says there is nothing to open; one that printed is not, and a
     /// record without the line (written before it existed) is read as one
-    /// whose step printed, so its output is still shown (#1054).
+    /// with saved output, so its output is still shown (#1054).
     ///
     /// Mutations:
-    /// - write `quiet` whatever the step printed, or never
-    /// - read a record without the line as quiet
+    /// - write `no-output` whatever the step printed, or never
+    /// - read a record without the line as having no output
     ///
     /// Each makes this test fail.
     #[test]
     fn a_record_says_whether_its_step_printed() {
         let (case, _) = recorded();
-        assert_eq!(fresh().fresh(&case.step), Some(Fresh { printed: false }));
+        assert_eq!(fresh().check(&case.step), Some(UpToDate { printed: false }));
 
         let records = fresh();
         records.save_output(&case.step, b"a.cpp(1): warning C4101\n");
         (records.record(&case.step, std::slice::from_ref(&case.input), &[], later())).unwrap();
-        assert_eq!(fresh().fresh(&case.step), Some(Fresh { printed: true }));
+        assert_eq!(fresh().check(&case.step), Some(UpToDate { printed: true }));
 
         records.forget(&case.step);
         (records.record(&case.step, std::slice::from_ref(&case.input), &[], later())).unwrap();
         let path = state_path(&case.step.output);
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\nquiet\n"), "{text}");
-        fs::write(&path, text.replace("\nquiet\n", "\n")).unwrap();
-        assert_eq!(fresh().fresh(&case.step), Some(Fresh { printed: true }));
+        assert!(text.contains("\nno-output\n"), "{text}");
+        fs::write(&path, text.replace("\nno-output\n", "\n")).unwrap();
+        assert_eq!(fresh().check(&case.step), Some(UpToDate { printed: true }));
+    }
+
+    /// A check that rewrites a record, because an input's time moved but
+    /// its content did not, keeps whether output was saved: a step that
+    /// printed still shows it, and one that did not still opens nothing.
+    ///
+    /// Mutation: write `no-output` on every rewrite, or on none; this test
+    /// fails.
+    #[test]
+    fn a_rewritten_record_keeps_whether_output_was_saved() {
+        for printed in [true, false] {
+            let (case, records) = recorded();
+            if printed {
+                records.save_output(&case.step, b"a.cpp(1): warning C4101\n");
+                (records.record(&case.step, std::slice::from_ref(&case.input), &[], later()))
+                    .unwrap();
+            }
+            let before = fs::read_to_string(state_path(&case.step.output)).unwrap();
+            set_time(&case.input, 2_000);
+            assert_eq!(fresh().check(&case.step), Some(UpToDate { printed }));
+            let after = fs::read_to_string(state_path(&case.step.output)).unwrap();
+            assert_ne!(before, after, "{printed}: the record was rewritten");
+            assert_eq!(
+                fresh().check(&case.step),
+                Some(UpToDate { printed }),
+                "{printed}"
+            );
+        }
     }
 
     /// A build judges a file by what it first saw: an edit during the
@@ -2451,7 +2481,7 @@ mod tests {
             format!("present {}", root.join("b").join("cfg.h").display())
         );
         // The step printed nothing (`a_record_says_whether_its_step_printed`).
-        assert_eq!(lines[lines.len() - 2], "quiet");
+        assert_eq!(lines[lines.len() - 2], "no-output");
         assert_eq!(lines[lines.len() - 1], "end 2");
         let record = super::read(&state_path(&step.output)).unwrap();
         assert_eq!(

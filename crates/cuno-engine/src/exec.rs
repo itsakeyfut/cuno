@@ -305,14 +305,12 @@ pub fn execute(
                     // system and the records' locks (#868). A check that
                     // panics runs the step, as a check that fails would.
                     if let Some(records) = records
-                        && let Some(fresh) =
-                            std::panic::catch_unwind(AssertUnwindSafe(|| records.fresh(step)))
+                        && let Some(up_to_date) =
+                            std::panic::catch_unwind(AssertUnwindSafe(|| records.check(step)))
                                 .unwrap_or(None)
                     {
                         state[i] = State::Done;
-                        // A step that printed nothing saved nothing to open
-                        // (#1054).
-                        if fresh.printed {
+                        if up_to_date.printed {
                             replay(step, records.saved_output(step), on);
                         }
                         checked = true;
@@ -2004,37 +2002,50 @@ mod tests {
         assert_eq!(spawner.runs.load(Ordering::SeqCst), 5);
     }
 
-    /// An up-to-date step that printed nothing when it ran shows nothing,
-    /// and its saved output is not read: a file left where it would be is
-    /// not shown (#1054).
+    /// An up-to-date step whose record says no output was saved shows
+    /// nothing, and its saved output is not read: a file left where it
+    /// would be is not shown. One whose record has saved output shows it
+    /// again (#1054).
     ///
-    /// Mutation: read and show the saved output whatever the record says;
-    /// this test fails.
+    /// Mutations:
+    /// - read and show the saved output whatever the record says
+    /// - never show it
+    ///
+    /// Each makes this test fail.
     #[test]
-    fn a_quiet_step_reads_no_saved_output() {
+    fn saved_output_is_read_only_when_the_record_has_some() {
         let (root, graph, spawner) = compile_case(Box::new(|| {}));
         let root = root.path();
         assert_eq!(build(root, &graph, &spawner), Ok(()));
-        let [_, printed, _] = crate::state::kept_beside(&graph.steps[0].output);
-        std::fs::write(&printed, "not the step's").unwrap();
-        let records = Records::new([OsStr::new("v1")], &[], cuno_core::NameCase::Insensitive);
-        let mut replayed = 0;
-        let result = execute(
-            &graph,
-            (&Env::default(), &Env::default()),
-            root,
-            1,
-            &spawner,
-            Some(&records),
-            &mut |event| {
-                if let Event::Replayed(..) = event {
-                    replayed += 1;
-                }
-            },
-        );
-        assert_eq!(result, Ok(()));
+        let output = &graph.steps[0].output;
+        let [state, printed, _] = crate::state::kept_beside(output);
+        std::fs::write(&printed, "kept warning").unwrap();
+        let replayed = || {
+            let records = Records::new([OsStr::new("v1")], &[], cuno_core::NameCase::Insensitive);
+            let mut replayed = Vec::new();
+            let result = execute(
+                &graph,
+                (&Env::default(), &Env::default()),
+                root,
+                1,
+                &spawner,
+                Some(&records),
+                &mut |event| {
+                    if let Event::Replayed(_, shown) = event {
+                        replayed.push(String::from_utf8_lossy(shown).into_owned());
+                    }
+                },
+            );
+            assert_eq!(result, Ok(()));
+            replayed
+        };
+        // The compile printed nothing, so its record says so.
+        assert_eq!(replayed(), Vec::<String>::new());
+        // A record with saved output, as one whose step printed.
+        let text = std::fs::read_to_string(&state).unwrap();
+        std::fs::write(&state, text.replace("\nno-output\n", "\n")).unwrap();
+        assert_eq!(replayed(), ["kept warning"]);
         assert_eq!(spawner.runs.load(Ordering::SeqCst), 1, "it was up to date");
-        assert_eq!(replayed, 0);
     }
 
     /// A source saved while its compile runs leaves the step unrecorded, so
