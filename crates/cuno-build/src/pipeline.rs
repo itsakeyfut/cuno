@@ -1734,7 +1734,7 @@ pub fn build_members(
     let plans = match planned {
         Ok(plans) => plans,
         Err(error) => {
-            show_compile_commands(describe(), shell);
+            show_compile_commands(describe(), Some(&error), shell);
             return Err(error);
         }
     };
@@ -1853,7 +1853,7 @@ pub fn build_members(
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         (ran, written)
     });
-    show_compile_commands(written, shell);
+    show_compile_commands(written, None, shell);
     let (members, beside_targets, placements) = ran?;
     // Beside the executables of the profile, where the tests find them
     // too, as a shared dependency cuno built is.
@@ -1925,19 +1925,24 @@ pub fn build_members(
 
 /// Shows what writing compile_commands.json warned of, and its failure
 /// as a warning too: the file is the editors', so a build never stops for
-/// it (`docs/en/specs/build.md`, "Output").
+/// it (`docs/en/specs/build.md`, "Output"). A failure for the same reason
+/// as `reported`, the error the build is about to report, is not shown:
+/// it would repeat that error as a warning.
 fn show_compile_commands(
     (written, warnings): (
         Result<std::io::Result<Vec<PathBuf>>, BuildError>,
         Vec<String>,
     ),
+    reported: Option<&BuildError>,
     shell: &mut Shell,
 ) {
     for warning in warnings {
         shell.warning(warning);
     }
     let written = written.map_err(|e| e.to_string());
-    if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
+    if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string()))
+        && reported.is_none_or(|reported| reported.to_string() != e)
+    {
         shell.warning(format!("could not write {}: {e}", compdb::FILE));
     }
 }
@@ -3712,36 +3717,56 @@ pub(crate) mod tests {
         assert!(compdb.contains("main.cpp"), "{compdb}");
     }
 
-    /// A planning error the editors' plan stops on too, a precompiled
-    /// header that is not there, is still the build's error, with the
-    /// warning that compile_commands.json could not be written; no file is
-    /// written, as the editors' plan fails the same way (`build.md`,
-    /// "Output").
+    /// When a build cannot be planned, a failure to write
+    /// compile_commands.json is warned of, unless it fails for the reason
+    /// the build reports: a precompiled header that is not there stops the
+    /// editors' plan too, and the error is shown once. Another reason, here
+    /// a directory where the file goes, is warned of before the build's
+    /// error (`build.md`, "Output").
     ///
-    /// Mutation: drop what writing compile_commands.json warned of when the
-    /// build cannot be planned; this test fails.
+    /// Mutations:
+    /// - warn of the file's failure whatever its reason
+    /// - drop what writing the file warned of when the build cannot be
+    ///   planned
+    ///
+    /// Each makes this test fail.
     #[test]
-    fn a_planning_error_the_editors_share_is_warned_of_and_returned() {
+    fn a_planning_error_is_shown_once_and_another_failure_is_warned_of() {
+        let fake = Fake::default();
+        // Warnings are shown only when the build is not quiet.
+        let options = || Options {
+            quiet: false,
+            ..Options::default()
+        };
         let (root, manifest) = package_with(
             "[profile.dev.build]\nprecompiled-header = \"src/pch.h\"\n",
             &[],
         );
-        let fake = Fake::default();
-        // Warnings are shown only when the build is not quiet.
-        let options = Options {
-            quiet: false,
-            ..Options::default()
-        };
-        let (result, shown) = build_with(root.path(), &manifest, &fake, options);
+        let (result, shown) = build_with(root.path(), &manifest, &fake, options());
         assert!(
             matches!(result, Err(BuildError::NoPrecompiledHeader { .. })),
+            "{result:?}\n{shown}"
+        );
+        assert!(!shown.contains("compile_commands.json"), "{shown}");
+        assert!(!root.path().join(compdb::FILE).exists());
+
+        let (root, manifest) = package_with(
+            "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"cuno-no-such-tool\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+            &[],
+        );
+        std::fs::create_dir_all(root.path().join("data")).unwrap();
+        std::fs::write(root.path().join("data/v.txt"), "v").unwrap();
+        std::fs::create_dir_all(root.path().join(compdb::FILE).join("keep")).unwrap();
+        let (result, shown) = build_with(root.path(), &manifest, &fake, options());
+        assert!(
+            matches!(result, Err(BuildError::Rule(_))),
             "{result:?}\n{shown}"
         );
         assert!(
             shown.contains("warning: could not write compile_commands.json: "),
             "{shown}"
         );
-        assert!(!root.path().join(compdb::FILE).exists());
     }
 
     /// Every compile, and compile_commands.json, has cuno's bundled headers
