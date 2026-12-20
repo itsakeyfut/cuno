@@ -199,7 +199,7 @@ Empty `tests/` / `examples/` / `benches/` directories are not created.
 | `include/<name>/<name>.h` (`.h` for C too) | The declaration of the public function, marked with `<NAME>_API` |
 | `src/<name>.cpp` (`.c` for C) | That function's implementation, and its in-source tests |
 | `tests/<name>.cpp` (`.c` for C) | An integration test that reads only the public header, with `#include <name/name.h>`, and calls the function |
-| `src/c/<name>.c` / `src/c/<name>.h` (only with both C and C++) | A C function called by the function in `src/<name>.cpp` (`my_lib_add` for `my-lib`), and its in-source tests. The header is not public (it is inside `src/`). The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus` |
+| `src/<name>-c.c` / `src/<name>-c.h` (only with both C and C++) | A C function called by the function in `src/<name>.cpp` (`my_lib_add` for `my-lib`), and its in-source tests. The header is not public (it is inside `src/`). The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus` |
 | `.gitignore` | The same as above |
 
 No `main` is created. Right after creation, `cuno build`, `cuno fmt --check`, `cuno lint` and `cuno test` pass without warnings on every compiler (MSVC, clang-cl, clang, GCC) and every standard.
@@ -233,8 +233,9 @@ The code is written the way its language writes a library.
     - Reason: C has no namespaces. When two libraries with a function of the same name are linked, one of them is used silently, by link order.
   - The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus`.
     - Reason: so that a C++ package depending on this library does not fail to link because of how names are mangled.
-- Both C and C++: the public header, `src/<name>.cpp` and the integration test are those of C++. `add` in `src/<name>.cpp` calls the C function in `src/c/<name>.c`. The C function's name and the header's include guard (`<NAME>_C_<NAME>_H`; `MY_LIB_C_MY_LIB_H` for `my-lib`) follow the C style.
+- Both C and C++: the public header, `src/<name>.cpp` and the integration test are those of C++. `add` in `src/<name>.cpp` calls the C function in `src/<name>-c.c`. The C function's name and the header's include guard (`<NAME>_C_<NAME>_H`; `MY_LIB_C_MY_LIB_H` for `my-lib`) follow the C style.
   - Reason: the C function, though not public, goes into the library and is linked. So that its name does not collide with other libraries, it gets a prefix, as in C.
+  - Reason: the C files are not put in a directory under `src/`. `src/` is searched before the public headers on the include path, so a directory with the package's name (`src/c/c.h` for the name `c`) would hide the public header `<name>/<name>.h`. The include guard also differs from the public header's (`<NAME>_<NAME>_H`) for every name.
 
 As with `cuno new`, the tests are written with the `cuno/test.h` macros in every standard ([Testing specification](testing.md)). No `main` is written (`cuno test` provides it).
 

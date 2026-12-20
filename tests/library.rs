@@ -257,11 +257,19 @@ support::per_compiler! {
     ///
     /// A package named `test` builds and tests too.
     ///
-    /// Mutation: put an unused variable in a template, have the
-    /// integration test include the public header by a name it does not
-    /// have, or drop `extern "C"` from the C helper's header of a C++
-    /// library that calls C; a test here fails. (What the files hold is held by the unit
-    /// test `a_library_package_has_a_public_header_and_no_main`.)
+    /// A C++ library that calls C builds too, named `c` as well, where a
+    /// private `src/c/c.h` would hide the public `<c/c.h>`.
+    ///
+    /// Mutations:
+    /// - put an unused variable in a template
+    /// - have the integration test include the public header by a name it
+    ///   does not have
+    /// - drop `extern "C"` from the C helper's header
+    /// - put the C helper in `src/c/`
+    ///
+    /// Each makes a test here fail. (What the files hold is held by the
+    /// unit tests `a_library_package_has_a_public_header_and_no_main` and
+    /// `both_languages_give_cxx_calling_c`.)
     every_generated_library_builds_tests_and_lints = generated_library,
     [msvc = Msvc, clang = Clang, clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
@@ -302,6 +310,17 @@ fn generated_library(name: &str, compiler: Compiler) {
         assert_eq!(made.code, Some(0), "{at}: {}", made.stderr);
         let lib = p.path().join("my-lib");
         let manifest = std::fs::read_to_string(lib.join("Cuno.toml")).unwrap();
+        for one in standard.split(',') {
+            let key = if one.starts_with("c++") {
+                "cxx-std"
+            } else {
+                "c-std"
+            };
+            assert!(
+                manifest.contains(&format!("{key} = \"{one}\"\n")),
+                "{at}: {manifest}"
+            );
+        }
         // As strict as a user may make it: C++ without exceptions or RTTI
         // too, which neither the samples nor cuno's test runtime need.
         let strict = if standard.contains("c++") {
@@ -352,6 +371,18 @@ fn generated_library(name: &str, compiler: Compiler) {
         .current_dir(p.path().join("test"));
     let test = p.run_command(cmd);
     assert_eq!(test.code, Some(0), "{name} test:\n{}", test.stderr);
+
+    // A C++ library calling C, named as a directory under `src/` would be
+    // if the C helper were put in one (`commands.md`, "Files generated
+    // with `--lib`").
+    let p = Project::new();
+    let made = p.cuno(&["new", "c", "--lib", "--std", "c17,c++20", "--vcs", "none"]);
+    assert_eq!(made.code, Some(0), "{name}: {}", made.stderr);
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["-q", "test", "--compiler", name])
+        .current_dir(p.path().join("c"));
+    let test = p.run_command(cmd);
+    assert_eq!(test.code, Some(0), "{name} c:\n{}", test.stderr);
 }
 
 // Windows' shared library: a DLL, its import library and PE exports. Its

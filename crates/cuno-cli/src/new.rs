@@ -382,6 +382,7 @@ impl Standards {
         standards
     }
 
+    /// The field that holds `lang`'s standard.
     fn slot(&mut self, lang: Lang) -> &mut Option<Standard> {
         match lang {
             Lang::C => &mut self.c,
@@ -391,13 +392,16 @@ impl Standards {
 }
 
 /// `--std` as given, each occurrence a comma-separated list
-/// (`commands.md`, "`cuno new <path>`"): the standards cuno knows, at most
-/// one of each language, or the error that names the first item that is
-/// not.
+/// (`commands.md`, "`cuno new <path>`"): the standards, at most one of each
+/// language. An item that is not a standard cuno knows is
+/// [`NewError::UnknownStandard`], and a second standard of one language is
+/// [`NewError::TwoStandards`].
 pub fn standard_option(given: &[String]) -> Result<Standards, NewError> {
     let mut standards = Standards::default();
     for item in given.iter().flat_map(|list| list.split(',')) {
         let item = item.trim();
+        // An empty item (`c17,`) is refused too: it is more likely a
+        // standard left out than a comma too many.
         let standard = Standard::parse(item).ok_or_else(|| NewError::UnknownStandard {
             given: item.to_owned(),
         })?;
@@ -409,6 +413,7 @@ pub fn standard_option(given: &[String]) -> Result<Standards, NewError> {
                     second: standard,
                 });
             }
+            // The same standard again leaves nothing to choose between.
             _ => *slot = Some(standard),
         }
     }
@@ -440,10 +445,11 @@ pub fn inside_repository(dir: &Path) -> bool {
 }
 
 /// The files of a new package named `name` in `standards`, which also
-/// choose its language (C++20 when neither is given), keyed by their path
-/// in the package (`commands.md`, "Generated files"); with `lib`, those of
-/// a library package ("Files generated with `--lib`"). With both a C and a
-/// C++ standard, the C++ sample calls C code. The sample's tests use the macro API in every
+/// choose its language, keyed by their path in the package (`commands.md`,
+/// "Generated files"); with `lib`, those of a library package ("Files
+/// generated with `--lib`"). With neither standard, C++20, the default of
+/// `cuno new`; `cuno init` passes the default of the language it found.
+/// The sample's tests use the macro API in every
 /// standard (`testing.md`, "Writing tests: macro API"). With `compiler`,
 /// the manifest sets it in `[toolchain]`. Without it, the manifest names
 /// none, since `Cuno.toml` is shared and a compiler found here is specific
@@ -479,19 +485,18 @@ pub fn files(
         ));
     }
     let mut files = vec![(cuno_manifest::MANIFEST.to_owned(), manifest)];
-    let lang = if standards.cxx.is_some() {
-        Lang::Cxx
-    } else {
-        Lang::C
-    };
+    // Never `None`: the default above gives one standard at least.
+    let lang = standards.lang().unwrap_or(Lang::Cxx);
     let mixed = standards.c.is_some() && standards.cxx.is_some();
     if lib {
         files.extend(library_files(name, lang, mixed));
         return files;
     }
-    // Every standard is listed, so a new one must choose its samples:
-    // `std::println` needs C++23. The tests use the macro API in every
-    // standard (`docs/en/specs/testing.md`, "Requirements for A").
+    // Every standard is listed, so a new one must choose its `main`:
+    // `std::println` needs C++23. A C standard never fills the C++ slot
+    // (`Standards::slot`), and its arm is there for the list alone. The
+    // tests use the macro API in every standard
+    // (`docs/en/specs/testing.md`, "Requirements for A").
     let main = match standards.cxx {
         Some(Standard::Cxx17 | Standard::Cxx20) => include_str!("../templates/cxx/main.cpp"),
         Some(Standard::Cxx23) => include_str!("../templates/cxx/main23.cpp"),
@@ -530,7 +535,8 @@ pub fn files(
 /// integration test. Both include it as `<name>/<name>.h`, as a dependent
 /// would. C++ puts `add` in a namespace named after the package; C declares
 /// it `extern "C"`, so a C++ package can link it. With `mixed`, the C++
-/// library's `add` calls a C function in `src/c/`, which is not public.
+/// library's `add` calls a C function in `src/<name>-c.c`, which is not
+/// public.
 fn library_files(name: &str, lang: Lang, mixed: bool) -> Vec<(String, String)> {
     let api = cuno_manifest::api_macro(name);
     // For `my-lib`: the identifier `my_lib` (C++'s namespace, C's prefix),
@@ -538,7 +544,8 @@ fn library_files(name: &str, lang: Lang, mixed: bool) -> Vec<(String, String)> {
     let ident = name.replace('-', "_");
     let upper = ident.to_ascii_uppercase();
     let guard = format!("{upper}_{upper}_H");
-    // The C helper's private header, `src/c/my-lib.h`.
+    // The guard of the C helper's private header, `src/my-lib-c.h`, which
+    // differs from the public header's for every name.
     let c_guard = format!("{upper}_C_{upper}_H");
     let fill = |template: &str| {
         template
@@ -574,15 +581,16 @@ fn library_files(name: &str, lang: Lang, mixed: bool) -> Vec<(String, String)> {
         (format!("tests/{name}.{ext}"), fill(tests)),
     ];
     if mixed {
-        // Under `src/c/`, so no package name gives the C source the stem
-        // of `src/<name>.cpp` (`commands.md`, "Files generated with
+        // Beside the C++ source, not in a directory: `src/` comes before
+        // `include/` on the include path, so `src/<name>/<name>.h` would
+        // hide the public header (`commands.md`, "Files generated with
         // `--lib`").
         files.push((
-            format!("src/c/{name}.h"),
+            format!("src/{name}-c.h"),
             fill(include_str!("../templates/mixed/lib/helper.h.in")),
         ));
         files.push((
-            format!("src/c/{name}.c"),
+            format!("src/{name}-c.c"),
             fill(include_str!("../templates/mixed/lib/helper.c.in")),
         ));
     }
@@ -1255,14 +1263,17 @@ mod tests {
     /// first, and the sample is C++ calling C: `src/main.cpp` for the C++
     /// standard, `add` in `src/calc.c`, declared `extern "C"` in
     /// `src/calc.h`. A library keeps the C++ public header and test, and
-    /// its `add` calls the prefixed C function in `src/c/`.
+    /// its `add` calls the prefixed C function in `src/<name>-c.c`; a
+    /// package named `c` gets no `src/c/c.h` to hide `<c/c.h>`.
     ///
     /// Mutations:
     /// - write one key only, or `c-std` first
     /// - give the mixed sample `calc.cpp`, or the C++ main of another
     ///   standard
     /// - drop `extern "C"` from either header
-    /// - leave out `src/c/`, or name its function without the prefix
+    /// - leave out the C helper, put it in `src/c/`, or name its function
+    ///   without the prefix
+    /// - leave `c-std` out of a library's manifest
     ///
     /// Each makes this test fail.
     #[test]
@@ -1296,15 +1307,19 @@ mod tests {
                 "include/my-lib/my-lib.h",
                 "src/my-lib.cpp",
                 "tests/my-lib.cpp",
-                "src/c/my-lib.h",
-                "src/c/my-lib.c",
+                "src/my-lib-c.h",
+                "src/my-lib-c.c",
             ]
+        );
+        assert_eq!(
+            lib[0].1,
+            "[package]\nname = \"my-lib\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\nc-std = \"c11\"\n\n[lib]\nkind = \"static\"\n"
         );
         let cxx = files("my-lib", Standards::of(Standard::Cxx20), true, None);
         assert_eq!(lib[1], cxx[1]);
         assert_eq!(lib[3], cxx[3]);
         assert!(
-            lib[2].1.contains("#include \"c/my-lib.h\"\n")
+            lib[2].1.contains("#include \"my-lib-c.h\"\n")
                 && lib[2].1.contains("return my_lib_add(a, b);"),
             "{}",
             lib[2].1
@@ -1319,11 +1334,16 @@ mod tests {
             lib[4].1
         );
         assert!(
-            lib[5].1.contains("#include \"my-lib.h\"\n")
+            lib[5].1.contains("#include \"my-lib-c.h\"\n")
                 && lib[5].1.contains("int my_lib_add(int a, int b) {")
                 && lib[5].1.contains("<cuno/test.h>"),
             "{}",
             lib[5].1
+        );
+        let c = files("c", both(Standard::Cxx20), true, None);
+        assert!(
+            c.iter().all(|(file, _)| !file.starts_with("src/c/")),
+            "{c:?}"
         );
     }
 

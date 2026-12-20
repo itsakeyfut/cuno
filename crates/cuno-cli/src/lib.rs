@@ -116,10 +116,10 @@ enum Command {
         /// Where to create it
         #[arg(value_name = "PATH")]
         path: PathBuf,
-        /// The standard, which also chooses the language: c11 / c17 / c23,
-        /// written as c-std, or c++17 / c++20 / c++23, written as cxx-std;
-        /// one of each, comma-separated or repeated, mixes C into a C++
-        /// package (default c++20)
+        /// The standards, which also choose the language: c11 / c17 / c23,
+        /// written as c-std, and c++17 / c++20 / c++23, written as cxx-std;
+        /// one of each, comma-separated or repeated, makes a C++ package
+        /// with C sources (default c++20)
         #[arg(long, value_name = "STANDARD")]
         std: Vec<String>,
         /// The compiler to write into Cuno.toml's [toolchain] (msvc / clang /
@@ -141,10 +141,10 @@ enum Command {
         /// The directory (default: the current one)
         #[arg(value_name = "PATH")]
         path: Option<PathBuf>,
-        /// The standard, which also chooses the language: c11 / c17 / c23,
-        /// written as c-std, or c++17 / c++20 / c++23, written as cxx-std;
-        /// one of each, comma-separated or repeated, mixes C into a C++
-        /// package (default: the sources' language, else c++20)
+        /// The standards, which also choose the language: c11 / c17 / c23,
+        /// written as c-std, and c++17 / c++20 / c++23, written as cxx-std;
+        /// one of each, comma-separated or repeated, makes a C++ package
+        /// with C sources (default: the sources' language, else c++20)
         #[arg(long, value_name = "STANDARD")]
         std: Vec<String>,
         /// The compiler to write into Cuno.toml's [toolchain] (msvc / clang /

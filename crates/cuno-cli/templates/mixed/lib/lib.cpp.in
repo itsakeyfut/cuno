@@ -1,6 +1,6 @@
 #include <@name@/@name@.h>
 
-#include "c/@name@.h"
+#include "@name@-c.h"
 
 namespace @ident@ {
 

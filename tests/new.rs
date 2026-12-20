@@ -44,7 +44,8 @@ fn lf(text: &str) -> String {
 /// - check the name only when given
 /// - accept an existing directory
 /// - accept an unknown `--std`
-/// - accept two C standards
+/// - accept two C standards (two C++ standards: the unit test
+///   `std_reads_one_standard_per_language`)
 ///
 /// Each of these makes this test fail.
 #[test]
@@ -547,7 +548,9 @@ fn the_help_shows_std_and_compiler() {
             run.stdout
         );
         assert!(
-            run.stdout.contains("written as c-std") && run.stdout.contains("written as cxx-std"),
+            run.stdout.contains("written as c-std")
+                && run.stdout.contains("written as cxx-std")
+                && run.stdout.contains("comma-separated or repeated"),
             "{command}: {}",
             run.stdout
         );

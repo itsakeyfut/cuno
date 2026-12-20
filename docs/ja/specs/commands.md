@@ -199,7 +199,7 @@ help: write an absolute path, or a path relative to the current directory
 | `include/<名前>/<名前>.h`（C も `.h`） | 公開する関数の宣言。`<NAME>_API` を付ける |
 | `src/<名前>.cpp`（C は `.c`） | その関数の実装と、ソース内テスト |
 | `tests/<名前>.cpp`（C は `.c`） | 公開ヘッダだけを `#include <名前/名前.h>` で読んで呼ぶ結合テスト |
-| `src/c/<名前>.c` / `src/c/<名前>.h`（C と C++ の両方のときだけ） | `src/<名前>.cpp` の関数が呼ぶ C の関数（`my-lib` なら `my_lib_add`）と、そのソース内テスト。ヘッダは公開しない（`src/` の中に置く）。宣言を `#ifdef __cplusplus` の `extern "C"` で囲む |
+| `src/<名前>-c.c` / `src/<名前>-c.h`（C と C++ の両方のときだけ） | `src/<名前>.cpp` の関数が呼ぶ C の関数（`my-lib` なら `my_lib_add`）と、そのソース内テスト。ヘッダは公開しない（`src/` の中に置く）。宣言を `#ifdef __cplusplus` の `extern "C"` で囲む |
 | `.gitignore` | 上と同じ |
 
 `main` は作らない。作った直後に、どのコンパイラ（MSVC・clang-cl・clang・GCC）と規格でも、`cuno build`・`cuno fmt --check`・`cuno lint`・`cuno test` が警告なしで通る。
@@ -233,8 +233,9 @@ help: name the package with --name
     - 理由: C には名前空間がない。同じ名前の関数を持つライブラリを 2 つリンクすると、リンクの順でどちらかが黙って使われる。
   - 宣言を `#ifdef __cplusplus` の `extern "C"` で囲む。
     - 理由: C++ のパッケージがこのライブラリに依存したとき、名前の付け方（マングリング）が合わずにリンクで失敗しないようにする。
-- C と C++ の両方: 公開ヘッダ、`src/<名前>.cpp`、結合テストは C++ と同じ。`src/<名前>.cpp` の `add` は、`src/c/<名前>.c` の C の関数を呼ぶ。C の関数名とヘッダのインクルードガード（`<NAME>_C_<NAME>_H`。`my-lib` なら `MY_LIB_C_MY_LIB_H`）は C の書き方にそろえる。
+- C と C++ の両方: 公開ヘッダ、`src/<名前>.cpp`、結合テストは C++ と同じ。`src/<名前>.cpp` の `add` は、`src/<名前>-c.c` の C の関数を呼ぶ。C の関数名とヘッダのインクルードガード（`<NAME>_C_<NAME>_H`。`my-lib` なら `MY_LIB_C_MY_LIB_H`）は C の書き方にそろえる。
   - 理由: C の関数も、公開しないがライブラリに入ってリンクされる。名前がほかのライブラリとぶつからないよう、C と同じく接頭辞を付ける。
+  - 理由: C のファイルを `src/` の下のディレクトリに置かない。`src/` はインクルードパスで公開ヘッダより先に探されるので、パッケージ名と同じ名前のディレクトリ（名前が `c` なら `src/c/c.h`）は、公開ヘッダ `<名前>/<名前>.h` を隠す。インクルードガードも、どの名前でも公開ヘッダのもの（`<NAME>_<NAME>_H`）と違う。
 
 テストは `cuno new` と同じく、どの規格でも `cuno/test.h` のマクロで書く（[テストの仕様](testing.md)）。`main` は書かない（`cuno test` が用意する）。
 

@@ -1,4 +1,4 @@
-#include "@name@.h"
+#include "@name@-c.h"
 
 int @ident@_add(int a, int b) { return a + b; }
 
