@@ -373,12 +373,15 @@ pub fn build(
     // library are checked for every member built, before anything is built
     // (toolchain.md); members built together share one compiler.
     let system = SystemRunner::new();
-    // On Windows, vswhere's and cl.exe's output is answered from what the
-    // output directory remembers while their files are unchanged
+    // On Windows, cl.exe's output is answered from what the output
+    // directory remembers while that cl.exe is unchanged
     // (`docs/en/specs/toolchain.md`, "Visual Studio / Build Tools").
-    let remembered_at = (settings.target_dir.as_path()).join(cuno_build::layout::MSVC_MEMORY);
+    let memory_path = settings
+        .target_dir
+        .as_path()
+        .join(cuno_build::layout::MSVC_MEMORY);
     let remembered = match host {
-        HostOs::Windows => Remembered::load(&remembered_at, env!("CARGO_PKG_VERSION")),
+        HostOs::Windows => Remembered::load(&memory_path, env!("CARGO_PKG_VERSION")),
         HostOs::Linux | HostOs::Macos | HostOs::Other(_) => Remembered::default(),
     };
     let runner = Remembering::new(&system, remembered);
@@ -528,14 +531,18 @@ pub fn build(
         None => {}
     }
     let built = pipeline::build_members(&requests, &described, shell);
-    // Written only into an output directory the build has claimed, never
-    // claiming it for this; a write that fails only costs the next build
-    // the programs' runs.
+    // Saved here, after the build, because the build is what claims the
+    // output directory, and the spec writes the memory only into a claimed
+    // one; it never claims the directory for this. It is saved before a
+    // failed build's error is returned, so a build that fails to compile
+    // still keeps what it learned (`docs/en/specs/toolchain.md`, "Visual
+    // Studio / Build Tools"). A write that fails only costs the next build
+    // cl.exe's runs.
     if matches!(host, HostOs::Windows)
         && runner.learned()
         && cuno_build::layout::is_claimed(&settings.target_dir)
     {
-        let _ = (runner.memory()).save(&remembered_at, env!("CARGO_PKG_VERSION"));
+        let _ = (runner.memory()).save(&memory_path, env!("CARGO_PKG_VERSION"));
     }
     let built = built.map_err(boxed)?;
     if let Goal::Test {
