@@ -46,6 +46,7 @@ fn lf(text: &str) -> String {
 /// - accept an unknown `--std`
 /// - accept two C standards (two C++ standards: the unit test
 ///   `std_reads_one_standard_per_language`)
+/// - accept `--std` given twice
 ///
 /// Each of these makes this test fail.
 #[test]
@@ -79,19 +80,22 @@ fn every_refusal_says_what_to_do() {
         "error: `c99` is not a standard cuno knows\n\
          help: use one of c11, c17, c23, c++17, c++20, c++23\n",
     );
-    p.cuno(&["new", "app", "--std", "c17,c++20", "--std", "c23"])
-        .assert(
-            2,
-            "",
-            "error: --std gives two C standards, `c17` and `c23`\n\
+    p.cuno(&["new", "app", "--std", "c17,c++20,c23"]).assert(
+        2,
+        "",
+        "error: --std gives two C standards, `c17` and `c23`\n\
          help: give at most one C standard and one C++ standard\n",
-        );
+    );
     assert!(!p.path().join("app").exists(), "a refusal made nothing");
     std::fs::create_dir(p.path().join("taken")).unwrap();
     p.cuno(&["new", "taken"])
         .assert(2, "", "error: `taken` already exists\n");
     let unknown = p.cuno(&["new", "app", "--std", "rust"]);
     assert_eq!(unknown.code, Some(2), "{}", unknown.stderr);
+    // `,` is the only separator (`commands.md`, "`cuno new <path>`").
+    let repeated = p.cuno(&["new", "app", "--std", "c17", "--std", "c++20"]);
+    assert_eq!(repeated.code, Some(2), "{}", repeated.stderr);
+    assert!(!p.path().join("app").exists(), "a refusal made nothing");
 }
 
 /// A package name its executable could not have, one of the directories a
@@ -550,7 +554,7 @@ fn the_help_shows_std_and_compiler() {
         assert!(
             run.stdout.contains("written as c-std")
                 && run.stdout.contains("written as cxx-std")
-                && run.stdout.contains("comma-separated or repeated"),
+                && run.stdout.contains("one of each, comma-separated"),
             "{command}: {}",
             run.stdout
         );

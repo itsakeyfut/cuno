@@ -391,17 +391,16 @@ impl Standards {
     }
 }
 
-/// `--std` as given, each occurrence a comma-separated list
-/// (`commands.md`, "`cuno new <path>`"): the standards, at most one of each
-/// language. An item that is not a standard cuno knows is
-/// [`NewError::UnknownStandard`], and a second standard of one language is
-/// [`NewError::TwoStandards`].
-pub fn standard_option(given: &[String]) -> Result<Standards, NewError> {
+/// `--std` as given, a comma-separated list (`commands.md`, "`cuno new
+/// <path>`"): the standards, at most one of each language. An item that is
+/// not a standard cuno knows is [`NewError::UnknownStandard`], and a second
+/// standard of one language is [`NewError::TwoStandards`].
+pub fn standard_option(given: Option<&str>) -> Result<Standards, NewError> {
     let mut standards = Standards::default();
-    for item in given.iter().flat_map(|list| list.split(',')) {
-        let item = item.trim();
-        // An empty item (`c17,`) is refused too: it is more likely a
-        // standard left out than a comma too many.
+    // Items are not trimmed: the comma is the only separator, so `c17,
+    // c++20` names the standard ` c++20`. An empty item (`c17,`) is refused
+    // too: it is more likely a standard left out than a comma too many.
+    for item in given.into_iter().flat_map(|list| list.split(',')) {
         let standard = Standard::parse(item).ok_or_else(|| NewError::UnknownStandard {
             given: item.to_owned(),
         })?;
@@ -1184,11 +1183,6 @@ version = \"0.1.0\"
 mod tests {
     use super::*;
 
-    /// `--std` given as `&str`s.
-    fn std(given: &[&str]) -> Result<Standards, NewError> {
-        standard_option(&given.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-    }
-
     /// `--std` is read as a standard cuno knows, or refused as a usage
     /// error naming the list, C first.
     ///
@@ -1196,9 +1190,12 @@ mod tests {
     /// fails.
     #[test]
     fn std_is_a_standard_cuno_knows() {
-        assert_eq!(std(&[]).unwrap(), Standards::default());
-        assert_eq!(std(&["c23"]).unwrap(), Standards::of(Standard::C23));
-        let err = std(&["c99"]).unwrap_err();
+        assert_eq!(standard_option(None).unwrap(), Standards::default());
+        assert_eq!(
+            standard_option(Some("c23")).unwrap(),
+            Standards::of(Standard::C23)
+        );
+        let err = standard_option(Some("c99")).unwrap_err();
         assert_eq!(err.to_string(), "`c99` is not a standard cuno knows");
         assert_eq!(
             err.help().as_deref(),
@@ -1207,14 +1204,14 @@ mod tests {
         assert_eq!(err.exit_class(), ExitClass::Usage);
     }
 
-    /// `--std` takes one C and one C++ standard, comma-separated (spaces
-    /// around the comma ignored) or repeated, and the same standard twice
-    /// as one. Two standards of one language, or an empty item, are refused
-    /// as usage errors (`commands.md`, "`cuno new <path>`").
+    /// `--std` takes one C and one C++ standard, comma-separated, and the
+    /// same standard twice as one. Two standards of one language, an item
+    /// with spaces, or an empty item, are refused as usage errors
+    /// (`commands.md`, "`cuno new <path>`").
     ///
     /// Mutations:
     /// - do not split on `,`
-    /// - do not trim the items
+    /// - trim the items
     /// - let a later standard of one language replace the earlier
     /// - refuse the same standard given twice
     /// - skip an empty item
@@ -1226,35 +1223,30 @@ mod tests {
             c: Some(Standard::C17),
             cxx: Some(Standard::Cxx20),
         };
-        for given in [
-            &["c17,c++20"][..],
-            &["c++20", "c17"],
-            &["c17, c++20"],
-            &[" c17 ,c++20 "],
-            &["c17,c++20", "c17"],
-        ] {
-            assert_eq!(std(given).unwrap(), both, "{given:?}");
+        for given in ["c17,c++20", "c++20,c17", "c17,c++20,c17"] {
+            assert_eq!(standard_option(Some(given)).unwrap(), both, "{given}");
         }
         assert_eq!(both.lang(), Some(Lang::Cxx));
         assert_eq!(Standards::of(Standard::C11).lang(), Some(Lang::C));
         assert_eq!(Standards::default().lang(), None);
         for (given, message) in [
+            ("c17,c23", "--std gives two C standards, `c17` and `c23`"),
             (
-                &["c17,c23"][..],
-                "--std gives two C standards, `c17` and `c23`",
-            ),
-            (
-                &["c++23", "c17", "c++17"],
+                "c++23,c17,c++17",
                 "--std gives two C++ standards, `c++23` and `c++17`",
             ),
-            (&["c17,"], "`` is not a standard cuno knows"),
+            ("c17, c++20", "` c++20` is not a standard cuno knows"),
+            ("c17,", "`` is not a standard cuno knows"),
         ] {
-            let err = std(given).unwrap_err();
-            assert_eq!(err.to_string(), message, "{given:?}");
-            assert_eq!(err.exit_class(), ExitClass::Usage, "{given:?}");
+            let err = standard_option(Some(given)).unwrap_err();
+            assert_eq!(err.to_string(), message, "{given}");
+            assert_eq!(err.exit_class(), ExitClass::Usage, "{given}");
         }
         assert_eq!(
-            std(&["c11,c17"]).unwrap_err().help().as_deref(),
+            standard_option(Some("c11,c17"))
+                .unwrap_err()
+                .help()
+                .as_deref(),
             Some("give at most one C standard and one C++ standard")
         );
     }

@@ -129,7 +129,7 @@ The format of the first line of `--version` is fixed. Any additional information
 
 | Option | Description |
 |---|---|
-| `--std <standard>` | The standard. It also decides the language (C for `c11` / `c17` / `c23`, C++ for `c++17` / `c++20` / `c++23`). One C and one C++ standard can be given together, separated by `,` (`--std c17,c++20`) or by repeating the option (`--std c17 --std c++20`). Default `c++20` |
+| `--std <standard>` | The standard. It also decides the language (C for `c11` / `c17` / `c23`, C++ for `c++17` / `c++20` / `c++23`). One C and one C++ standard can be given together, separated by `,` (`--std c17,c++20`). Default `c++20` |
 | `--compiler <name>` | The compiler written to `[toolchain] compiler` in `Cuno.toml` (the values are those of the build commands' `--compiler`). Not written if omitted |
 | `--name <name>` | Package name. Defaults to the directory name |
 | `--vcs <kind>` | Version control (git / none). Default git |
@@ -156,7 +156,9 @@ help: write an absolute path, or a path relative to the current directory
 The standard given by `--std` is written to `Cuno.toml` as its language's key (`c-std` for C, `cxx-std` for C++) ([Configuration files specification](manifest.md)). When both C and C++ are given, both keys are written and the package is a C++ package. The generated sample has C++ code calling C code ("Generated files" below).
 
 - Reason: both are given to mix C sources into a C++ package. For C++ to call a C function, the declaration must be enclosed in `extern "C"`, and the sample shows how to write it.
-- Spaces around `,` are ignored (`--std "c17, c++20"`). The same standard written twice counts as one.
+- Separating with `,` is the only way to write it. Repeating `--std` is an error (exit code 2). With spaces around `,` (`--std "c17, c++20"`), each item between the `,` is read with its spaces as one standard, and the unknown-standard error is shown.
+  - Reason: there is one way to write it. A string in quotes looks like one value, not like two standards in a list.
+- The same standard written twice (`--std c17,c17`) counts as one.
 - Two different standards of one language (`--std c17,c23`) are an error (exit code 2), and nothing is created, since which one to use cannot be decided.
 - A space-separated list (`--std c17 c++20`) is not accepted. The last argument of `cuno new` is the path, so `c++20` could not be told apart from the path.
 

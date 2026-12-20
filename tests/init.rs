@@ -157,9 +157,7 @@ fn a_c_and_a_cxx_standard_are_both_written() {
     let p = Project::new();
     let run = init(
         &p,
-        &[
-            "--vcs", "none", "--name", "app", "--std", "c++20", "--std", "c17",
-        ],
+        &["--vcs", "none", "--name", "app", "--std", "c++20,c17"],
     );
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let manifest = read(&p.path().join("Cuno.toml"));
