@@ -389,13 +389,19 @@ pub fn build(
     let (selected, prepared) = (&selected, &prepared);
     // A Windows program built with AddressSanitizer loads its runtime's
     // DLL: `cuno run` and `cuno test` put its directory first on PATH
-    // (`build.md`, "Sanitizers").
+    // (`build.md`, "Sanitizers"). Settings the compiler refuses are not
+    // looked for: planning refuses them with an error (exit code 3) before
+    // anything runs, and a warning about a runtime that will not be used
+    // would come first. `unsupported_sanitizer` is the function the
+    // refusal asks, so the two cannot disagree.
+    let asan_wanted = |p: &&ResolvedPackage| {
+        let sanitize = p.manifest.profile_settings(profile).sanitize;
+        sanitize.address
+            && cuno_toolchain::flags::unsupported_sanitizer(selected.kind, build_target, sanitize)
+                .is_none()
+    };
     let asan_dir = match build_target.os() {
-        cuno_toolchain::TargetOs::Windows
-            if chosen
-                .iter()
-                .any(|p| p.manifest.profile_settings(profile).sanitize.address) =>
-        {
+        cuno_toolchain::TargetOs::Windows if chosen.iter().any(asan_wanted) => {
             let dir = cuno_toolchain::flags::asan_runtime_dir(selected.kind, &selected.executable);
             // Not found: the program will not start, so this is reported
             // now rather than left to an exit code from Windows.
