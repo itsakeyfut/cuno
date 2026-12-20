@@ -803,6 +803,34 @@ fn a_program_not_found_stops_lint_and_a_dependency_s_rules() {
     );
 }
 
+/// A build stopped by a rule whose program is not found still writes
+/// compile_commands.json, before it reports the error with the same exit
+/// code (`docs/en/specs/build.md`, "Output").
+///
+/// Mutation: return the planning error before compile_commands.json is
+/// written; this test fails.
+#[test]
+fn a_build_stopped_by_a_rule_still_writes_compile_commands() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = project(
+        "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+         command = [\"no-such-tool-cuno\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+        MAIN,
+    )
+    .file("data/v.txt", "v");
+    let run = build(&p);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("is not found on PATH"),
+        "{}",
+        run.stderr
+    );
+    let compdb = std::fs::read_to_string(p.path().join("compile_commands.json")).unwrap();
+    assert!(compdb.contains("main.cpp"), "{compdb}");
+}
+
 /// `cuno lint` runs the rules first, on a project never built, so a source
 /// that includes what they make is analysed; compile_commands.json
 /// describes the generated source, and the generated-files directory right

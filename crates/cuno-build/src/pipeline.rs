@@ -1685,7 +1685,9 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
 /// "What is shared"). Every request shares the output directory, the
 /// profile, the toolchain and where its steps run. compile_commands.json
 /// describes `described`: every member of the workspace, whatever is built.
-/// Returns what each one built, in the order of `requests`.
+/// It is written whether the build succeeds, fails, or cannot be planned
+/// (`docs/en/specs/build.md`, "Output"). Returns what each one built, in the
+/// order of `requests`.
 pub fn build_members(
     requests: &[Request<'_>],
     described: &[&ResolvedPackage],
@@ -1701,11 +1703,41 @@ pub fn build_members(
         ..
     } = *first;
     let tool = &first.toolchain;
-    same_compatibility(requests)?;
-    let mut plans = Vec::new();
-    for request in requests {
-        plans.push(plan(request, shell)?);
-    }
+    // compile_commands.json, built from plans of the editors' own (the dev
+    // build's), with the warnings that building it gave. The dev build's
+    // rules may fail to plan where this build's did not; the file is the
+    // editors', so that failure is only a warning. Used below both when
+    // planning fails and on the thread that runs alongside the graph.
+    let describe = || {
+        let mut warnings = Vec::new();
+        let written = compile_commands(
+            described,
+            first.runs_in,
+            first.members,
+            target_dir,
+            (host, target),
+            tool,
+            bundled,
+            &mut |warning| warnings.push(warning),
+        );
+        (written, warnings)
+    };
+    // A planning error comes after the compiler is decided, so the editors'
+    // file can still be written. Nothing else runs then, so it is written
+    // here, before the error is reported (`docs/en/specs/build.md`,
+    // "Output").
+    let planned = same_compatibility(requests).and_then(|()| {
+        (requests.iter())
+            .map(|request| plan(request, shell))
+            .collect::<Result<Vec<_>, _>>()
+    });
+    let plans = match planned {
+        Ok(plans) => plans,
+        Err(error) => {
+            show_compile_commands(describe(), Some(&error), shell);
+            return Err(error);
+        }
+    };
     // A workspace's pattern is warned about when it matched no member's
     // sources, which only a build of every member can determine
     // (`build.md`, "Build settings").
@@ -1728,27 +1760,12 @@ pub fn build_members(
             }
         }
     }
-    // compile_commands.json depends on the plans only, so it is built and
-    // written on a thread of its own while the graph runs, and joined
-    // before the build reports, whether the build failed or not
-    // (`docs/en/specs/build.md`, "Output").
-    // The dev build's rules may fail to plan where this build's did not;
-    // compile_commands.json is the editors', so this build goes on.
-    let (ran, written, warnings) = std::thread::scope(|scope| {
-        let written = scope.spawn(|| {
-            let mut warnings = Vec::new();
-            let written = compile_commands(
-                described,
-                first.runs_in,
-                first.members,
-                target_dir,
-                (host, target),
-                tool,
-                bundled,
-                &mut |warning| warnings.push(warning),
-            );
-            (written, warnings)
-        });
+    // Once the build is planned, compile_commands.json is written on a
+    // thread of its own while the graph runs, and joined before the build
+    // reports, whether the build failed or not (`docs/en/specs/build.md`,
+    // "Output").
+    let (ran, written) = std::thread::scope(|scope| {
+        let written = scope.spawn(describe);
         let ran = (|| -> Result<_, BuildError> {
             let mut graph = Graph::default();
             // Each output in `graph`, so another member's step making it is
@@ -1831,18 +1848,12 @@ pub fn build_members(
             )?;
             Ok((members, beside_targets, placements))
         })();
-        let (written, warnings) = written
+        let written = written
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        (ran, written, warnings)
+        (ran, written)
     });
-    for warning in warnings {
-        shell.warning(warning);
-    }
-    let written = written.map_err(|e| e.to_string());
-    if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string())) {
-        shell.warning(format!("could not write {}: {e}", compdb::FILE));
-    }
+    show_compile_commands(written, None, shell);
     let (members, beside_targets, placements) = ran?;
     // Beside the executables of the profile, where the tests find them
     // too, as a shared dependency cuno built is.
@@ -1910,6 +1921,30 @@ pub fn build_members(
             }
         })
         .collect())
+}
+
+/// Shows what writing compile_commands.json warned of, and its failure
+/// as a warning too: the file is the editors', so a build never stops for
+/// it (`docs/en/specs/build.md`, "Output"). A failure for the same reason
+/// as `reported`, the error the build is about to report, is not shown:
+/// it would repeat that error as a warning.
+fn show_compile_commands(
+    (written, warnings): (
+        Result<std::io::Result<Vec<PathBuf>>, BuildError>,
+        Vec<String>,
+    ),
+    reported: Option<&BuildError>,
+    shell: &mut Shell,
+) {
+    for warning in warnings {
+        shell.warning(warning);
+    }
+    let written = written.map_err(|e| e.to_string());
+    if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string()))
+        && reported.is_none_or(|reported| reported.to_string() != e)
+    {
+        shell.warning(format!("could not write {}: {e}", compdb::FILE));
+    }
 }
 
 /// Adds `other`'s steps to `graph`, except a step `graph` already has,
@@ -3655,6 +3690,85 @@ pub(crate) mod tests {
         );
     }
 
+    /// A build that cannot be planned, here a rule whose program is not
+    /// found, still writes compile_commands.json before it reports the
+    /// error: the editors' plan does not look for the program
+    /// (`build.md`, "Output").
+    ///
+    /// Mutation: return the planning error before compile_commands.json
+    /// is written; this test fails.
+    #[test]
+    fn a_build_that_cannot_be_planned_still_writes_compile_commands() {
+        let (root, manifest) = package_with(
+            "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"cuno-no-such-tool\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+            &[],
+        );
+        std::fs::create_dir_all(root.path().join("data")).unwrap();
+        std::fs::write(root.path().join("data/v.txt"), "v").unwrap();
+        let fake = Fake::default();
+        let (result, shown) = build_with(root.path(), &manifest, &fake, Options::default());
+        assert!(
+            matches!(result, Err(BuildError::Rule(_))),
+            "{result:?}\n{shown}"
+        );
+        assert_eq!(fake.runs.load(Ordering::SeqCst), 0, "nothing ran");
+        let compdb = std::fs::read_to_string(root.path().join(compdb::FILE)).unwrap();
+        assert!(compdb.contains("main.cpp"), "{compdb}");
+    }
+
+    /// When a build cannot be planned, a failure to write
+    /// compile_commands.json is warned of, unless it fails for the reason
+    /// the build reports: a precompiled header that is not there stops the
+    /// editors' plan too, and the error is shown once. Another reason, here
+    /// a directory where the file goes, is warned of before the build's
+    /// error (`build.md`, "Output").
+    ///
+    /// Mutations:
+    /// - warn of the file's failure whatever its reason
+    /// - drop what writing the file warned of when the build cannot be
+    ///   planned
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_planning_error_is_shown_once_and_another_failure_is_warned_of() {
+        let fake = Fake::default();
+        // Warnings are shown only when the build is not quiet.
+        let options = || Options {
+            quiet: false,
+            ..Options::default()
+        };
+        let (root, manifest) = package_with(
+            "[profile.dev.build]\nprecompiled-header = \"src/pch.h\"\n",
+            &[],
+        );
+        let (result, shown) = build_with(root.path(), &manifest, &fake, options());
+        assert!(
+            matches!(result, Err(BuildError::NoPrecompiledHeader { .. })),
+            "{result:?}\n{shown}"
+        );
+        assert!(!shown.contains("compile_commands.json"), "{shown}");
+        assert!(!root.path().join(compdb::FILE).exists());
+
+        let (root, manifest) = package_with(
+            "[[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"cuno-no-such-tool\", \"{in}\", \"{out}\"]\noutputs = [\"{stem}.h\"]\n",
+            &[],
+        );
+        std::fs::create_dir_all(root.path().join("data")).unwrap();
+        std::fs::write(root.path().join("data/v.txt"), "v").unwrap();
+        std::fs::create_dir_all(root.path().join(compdb::FILE).join("keep")).unwrap();
+        let (result, shown) = build_with(root.path(), &manifest, &fake, options());
+        assert!(
+            matches!(result, Err(BuildError::Rule(_))),
+            "{result:?}\n{shown}"
+        );
+        assert!(
+            shown.contains("warning: could not write compile_commands.json: "),
+            "{shown}"
+        );
+    }
+
     /// Every compile, and compile_commands.json, has cuno's bundled headers
     /// on the include path (`build.md`, "Default include paths").
     ///
@@ -3727,11 +3841,13 @@ pub(crate) mod tests {
         ));
     }
 
-    /// `--bin` is chosen before anything is written or run, and the build
-    /// for `cuno run` names the executable it chose.
+    /// `--bin` is chosen before anything runs or the output directory is
+    /// written, compile_commands.json aside, and the build for `cuno run`
+    /// names the executable it chose.
     ///
-    /// Mutation: choose the executable after building, or return none for a
-    /// run; this test fails.
+    /// Mutation: choose the executable after building, return none for a
+    /// run, or skip compile_commands.json when the choice fails; this test
+    /// fails.
     #[test]
     fn the_executable_to_run_is_chosen_before_anything_runs() {
         let (root, manifest) = package();
@@ -3747,7 +3863,10 @@ pub(crate) mod tests {
             "{wrong:?}"
         );
         assert_eq!(fake.runs.load(Ordering::SeqCst), 0);
-        assert!(!root.path().join(compdb::FILE).exists());
+        // The output directory is not written; compile_commands.json, the
+        // editors', is (`build.md`, "Output").
+        assert!(!root.path().join("target").exists());
+        assert!(root.path().join(compdb::FILE).is_file());
         let built = run(root.path(), &manifest, Goal::Run { bin: None }, &fake).unwrap();
         assert_eq!(
             built.exe.as_deref(),
@@ -4123,10 +4242,12 @@ defines = [\"X=1\"]
     }
 
     /// Two test executables with the same name stop the build before anything
-    /// runs or is written (`build.md`, "Output directory").
+    /// runs or the output directory is written (`build.md`, "Output
+    /// directory"); compile_commands.json is still written.
     ///
     /// Mutation: name the test executables after the build has run, or not
-    /// at all; this test fails.
+    /// at all, or skip compile_commands.json when two share a name; this
+    /// test fails.
     #[test]
     fn two_test_executables_of_one_name_stop_the_build_first() {
         let (root, manifest) = package();
@@ -4139,7 +4260,10 @@ defines = [\"X=1\"]
             "{result:?}"
         );
         assert_eq!(fake.runs.load(Ordering::SeqCst), 0);
-        assert!(!root.path().join(compdb::FILE).exists());
+        // The output directory is not written; compile_commands.json, the
+        // editors', is (`build.md`, "Output").
+        assert!(!root.path().join("target").exists());
+        assert!(root.path().join(compdb::FILE).is_file());
     }
 
     /// `dir` and a file `name` in it whose `.cuno-output` record is
