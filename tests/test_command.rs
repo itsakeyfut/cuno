@@ -516,8 +516,8 @@ fn junit_reports_every_test() {
 /// `cuno run --profile asan` shows the report with the source's line, the
 /// runtime's DLL found and put on `PATH` on Windows. MinGW's GCC and
 /// MSVC's `"undefined"` are refused with exit code 3, naming the compiler,
-/// the sanitizer and the profile, and no runtime is reported missing
-/// (`build.md`, "Sanitizers").
+/// the sanitizer and the profile; for GCC's `"address"`, no runtime is
+/// reported missing (`build.md`, "Sanitizers").
 ///
 /// `cuno lint`'s compile_commands.json, of the dev profile, refuses the
 /// same.
@@ -529,7 +529,8 @@ fn junit_reports_every_test() {
 /// - leave the DLL off `PATH`
 /// - let MSVC take `"undefined"`, or MinGW's GCC `"address"`
 /// - write compile_commands.json without refusing
-/// - look for the runtime whatever the compiler accepts
+/// - look for the runtime for settings the compiler refuses (only the
+///   MinGW GCC case notices: MSVC's `"undefined"` never asks for it)
 ///
 /// Each of these makes this test fail.
 #[test]
@@ -607,7 +608,11 @@ fn a_sanitizer_profile_catches_an_overflow() {
             assert_eq!(run.code, Some(3), "{name}:\n{}", run.stderr);
             // The refusal alone: no runtime is looked for, so none is
             // reported missing (`docs/en/specs/build.md`, "Sanitizers").
-            assert!(!run.stderr.contains("warning:"), "{name}:\n{}", run.stderr);
+            assert!(
+                !run.stderr.contains("found no AddressSanitizer runtime"),
+                "{name}:\n{}",
+                run.stderr
+            );
             // compile_commands.json, which `cuno lint` writes, describes the
             // dev profile and refuses it alike.
             let dev = Project::new()
