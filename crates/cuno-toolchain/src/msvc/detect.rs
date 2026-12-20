@@ -13,7 +13,7 @@ use crate::{Runner, ToolchainError, Version};
 const VC_TOOLS: &str = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64";
 
 /// The arguments vswhere is run with, exactly as the spec gives them.
-pub(super) const VSWHERE_ARGS: [&str; 9] = [
+const VSWHERE_ARGS: [&str; 9] = [
     "-all",
     "-products",
     "*",
@@ -147,7 +147,7 @@ pub fn find_installations(
 }
 
 /// Where every Visual Studio 2017+ installer puts vswhere.exe.
-pub(super) fn vswhere_path(env: &Env) -> PathBuf {
+fn vswhere_path(env: &Env) -> PathBuf {
     let base = env
         .get("ProgramFiles(x86)")
         .map(PathBuf::from)
