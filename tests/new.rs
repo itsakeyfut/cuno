@@ -44,6 +44,9 @@ fn lf(text: &str) -> String {
 /// - check the name only when given
 /// - accept an existing directory
 /// - accept an unknown `--std`
+/// - accept two C standards (two C++ standards: the unit test
+///   `std_reads_one_standard_per_language`)
+/// - accept `--std` given twice
 ///
 /// Each of these makes this test fail.
 #[test]
@@ -77,12 +80,22 @@ fn every_refusal_says_what_to_do() {
         "error: `c99` is not a standard cuno knows\n\
          help: use one of c11, c17, c23, c++17, c++20, c++23\n",
     );
+    p.cuno(&["new", "app", "--std", "c17,c++20,c23"]).assert(
+        2,
+        "",
+        "error: --std gives two C standards, `c17` and `c23`\n\
+         help: give at most one C standard and one C++ standard\n",
+    );
     assert!(!p.path().join("app").exists(), "a refusal made nothing");
     std::fs::create_dir(p.path().join("taken")).unwrap();
     p.cuno(&["new", "taken"])
         .assert(2, "", "error: `taken` already exists\n");
     let unknown = p.cuno(&["new", "app", "--std", "rust"]);
     assert_eq!(unknown.code, Some(2), "{}", unknown.stderr);
+    // `,` is the only separator (`commands.md`, "`cuno new <path>`").
+    let repeated = p.cuno(&["new", "app", "--std", "c17", "--std", "c++20"]);
+    assert_eq!(repeated.code, Some(2), "{}", repeated.stderr);
+    assert!(!p.path().join("app").exists(), "a refusal made nothing");
 }
 
 /// A package name its executable could not have, one of the directories a
@@ -247,6 +260,10 @@ fn generated_package(name: &str, compiler: Compiler) {
         ("c11", "test add adds ... ok"),
         ("c17", "test add adds ... ok"),
         ("c23", "test add adds ... ok"),
+        // C++ calling C (`commands.md`, "Generated files").
+        ("c11,c++17", "test add adds ... ok"),
+        ("c17,c++20", "test add adds ... ok"),
+        ("c23,c++23", "test add adds ... ok"),
     ] {
         let p = Project::new();
         let made = p.cuno(&["new", "app", "--std", standard, "--vcs", "none"]);
@@ -262,18 +279,20 @@ fn generated_package(name: &str, compiler: Compiler) {
             "{standard}: {names:?}"
         );
         let manifest = std::fs::read_to_string(app.join("Cuno.toml")).unwrap();
-        assert!(
-            manifest.contains(&format!(
-                "{} = \"{standard}\"\n",
-                if standard.starts_with("c++") {
-                    "cxx-std"
-                } else {
-                    "c-std"
-                }
-            )),
-            "{standard}: {manifest}"
-        );
-        let strict = if standard.starts_with("c++") {
+        for one in standard.split(',') {
+            assert!(
+                manifest.contains(&format!(
+                    "{} = \"{one}\"\n",
+                    if one.starts_with("c++") {
+                        "cxx-std"
+                    } else {
+                        "c-std"
+                    }
+                )),
+                "{standard}: {manifest}"
+            );
+        }
+        let strict = if standard.contains("c++") {
             "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nexceptions = false\nrtti = false\n"
         } else {
             "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n"
@@ -533,7 +552,9 @@ fn the_help_shows_std_and_compiler() {
             run.stdout
         );
         assert!(
-            run.stdout.contains("written as c-std") && run.stdout.contains("written as cxx-std"),
+            run.stdout.contains("written as c-std")
+                && run.stdout.contains("written as cxx-std")
+                && run.stdout.contains("one of each, comma-separated"),
             "{command}: {}",
             run.stdout
         );

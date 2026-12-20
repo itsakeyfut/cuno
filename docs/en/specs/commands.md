@@ -129,7 +129,7 @@ The format of the first line of `--version` is fixed. Any additional information
 
 | Option | Description |
 |---|---|
-| `--std <standard>` | The standard. It also decides the language (C for `c11` / `c17` / `c23`, C++ for `c++17` / `c++20` / `c++23`). Default `c++20` |
+| `--std <standard>` | The standard. It also decides the language (C for `c11` / `c17` / `c23`, C++ for `c++17` / `c++20` / `c++23`). One C and one C++ standard can be given together, separated by `,` (`--std c17,c++20`). Default `c++20` |
 | `--compiler <name>` | The compiler written to `[toolchain] compiler` in `Cuno.toml` (the values are those of the build commands' `--compiler`). Not written if omitted |
 | `--name <name>` | Package name. Defaults to the directory name |
 | `--vcs <kind>` | Version control (git / none). Default git |
@@ -153,7 +153,14 @@ help: write an absolute path, or a path relative to the current directory
 
 - Reason: where it would be created changes with the drive, and the per-drive current directory, at the time. This is the same treatment as paths such as `--target-dir` ([Configuration files specification](manifest.md)).
 
-The standard given by `--std` is written to `Cuno.toml` as its language's key (`c-std` for C, `cxx-std` for C++) ([Configuration files specification](manifest.md)).
+The standard given by `--std` is written to `Cuno.toml` as its language's key (`c-std` for C, `cxx-std` for C++) ([Configuration files specification](manifest.md)). When both C and C++ are given, both keys are written and the package is a C++ package. The generated sample has C++ code calling C code ("Generated files" below).
+
+- Reason: both are given to mix C sources into a C++ package. For C++ to call a C function, the declaration must be enclosed in `extern "C"`, and the sample shows how to write it.
+- Separating with `,` is the only way to write it. Repeating `--std` is an error (exit code 2). With spaces around `,` (`--std "c17, c++20"`), each item between the `,` is read with its spaces as one standard, and the unknown-standard error is shown.
+  - Reason: there is one way to write it. A string in quotes looks like one value, not like two standards in a list.
+- The same standard written twice (`--std c17,c17`) counts as one.
+- Two different standards of one language (`--std c17,c23`) are an error (exit code 2), and nothing is created, since which one to use cannot be decided.
+- A space-separated list (`--std c17 c++20`) is not accepted. The last argument of `cuno new` is the path, so `c++20` could not be told apart from the path.
 
 A valid `--compiler` name is written as it is. Whether that compiler is on this machine is not checked (if it is not found, the first build reports it as a selection error; [Toolchain specification](toolchain.md)). An unknown name gives the same error as the build commands' `--compiler` (exit code 3), and nothing is created.
 
@@ -179,9 +186,9 @@ With `git`:
 
 | File | Contents |
 |---|---|
-| `Cuno.toml` | `name` / `version` (`0.1.0`) under `[package]`, and the key for `--std`'s language (`c-std` or `cxx-std`; `cxx-std = "c++20"` without `--std`). `compiler` under `[toolchain]` only when `--compiler` is given. Otherwise no compiler is written (left to automatic selection) |
-| `src/main.cpp` (`src/main.c` for C) | A `main` that calls a function in `src/calc.cpp` and prints the result. The output fits the standard: `std::cout << ... << '\n'` for C++17 / C++20, `std::println` for C++23, the sample itself switching with `#if` to `std::cout << std::format(...)` where the standard library has no `std::println` (no `__cpp_lib_print`, as with GCC 13's libstdc++), `printf` for C |
-| `src/calc.cpp` / `src/calc.h` (`.c` / `.h` for C) | A small function and its in-source tests ([Testing specification](testing.md)). Names that clash with standard headers (`math.h`, etc.) are avoided (since `src/` is on the include path, a clash would cause the standard library's `#include <math.h>` to pick up this file instead) |
+| `Cuno.toml` | `name` / `version` (`0.1.0`) under `[package]`, and the key for `--std`'s language (`c-std` or `cxx-std`, both when both are given; `cxx-std = "c++20"` without `--std`). `compiler` under `[toolchain]` only when `--compiler` is given. Otherwise no compiler is written (left to automatic selection) |
+| `src/main.cpp` (`src/main.c` for C) | A `main` that calls a function in `src/calc.cpp` (`src/calc.c` for C, and for both C and C++) and prints the result. The output fits the standard: `std::cout << ... << '\n'` for C++17 / C++20, `std::println` for C++23, the sample itself switching with `#if` to `std::cout << std::format(...)` where the standard library has no `std::println` (no `__cpp_lib_print`, as with GCC 13's libstdc++), `printf` for C |
+| `src/calc.cpp` / `src/calc.h` (`.c` / `.h` for C; `.c` / `.h` for both C and C++) | A small function and its in-source tests ([Testing specification](testing.md)). With both C and C++, it is a C function called by `src/main.cpp`, and the declaration in `src/calc.h` is enclosed in `extern "C"` under `#ifdef __cplusplus`. Names that clash with standard headers (`math.h`, etc.) are avoided (since `src/` is on the include path, a clash would cause the standard library's `#include <math.h>` to pick up this file instead) |
 | `.gitignore` | `target/`, `.cuno/`, `compile_commands.json`, `.clang-format`, `.clang-tidy`, `/*.sln` (the last four are generated by cuno; see [Development tools specification](dev-tools.md) and [`cuno ide vs`](#cuno-ide-vs)) |
 
 Empty `tests/` / `examples/` / `benches/` directories are not created.
@@ -194,6 +201,7 @@ Empty `tests/` / `examples/` / `benches/` directories are not created.
 | `include/<name>/<name>.h` (`.h` for C too) | The declaration of the public function, marked with `<NAME>_API` |
 | `src/<name>.cpp` (`.c` for C) | That function's implementation, and its in-source tests |
 | `tests/<name>.cpp` (`.c` for C) | An integration test that reads only the public header, with `#include <name/name.h>`, and calls the function |
+| `src/<name>-c.c` / `src/<name>-c.h` (only with both C and C++) | A C function called by the function in `src/<name>.cpp` (`my_lib_add` for `my-lib`), and its in-source tests. The header is not public (it is inside `src/`). The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus` |
 | `.gitignore` | The same as above |
 
 No `main` is created. Right after creation, `cuno build`, `cuno fmt --check`, `cuno lint` and `cuno test` pass without warnings on every compiler (MSVC, clang-cl, clang, GCC) and every standard.
@@ -227,6 +235,9 @@ The code is written the way its language writes a library.
     - Reason: C has no namespaces. When two libraries with a function of the same name are linked, one of them is used silently, by link order.
   - The declarations are enclosed in `extern "C"` under `#ifdef __cplusplus`.
     - Reason: so that a C++ package depending on this library does not fail to link because of how names are mangled.
+- Both C and C++: the public header, `src/<name>.cpp` and the integration test are those of C++. `add` in `src/<name>.cpp` calls the C function in `src/<name>-c.c`. The C function's name and the header's include guard (`<NAME>_C_<NAME>_H`; `MY_LIB_C_MY_LIB_H` for `my-lib`) follow the C style.
+  - Reason: the C function, though not public, goes into the library and is linked. So that its name does not collide with other libraries, it gets a prefix, as in C.
+  - Reason: the C files are not put in a directory under `src/`. `src/` is searched before the public headers on the include path, so a directory with the package's name (`src/c/c.h` for the name `c`) would hide the public header `<name>/<name>.h`. The include guard also differs from the public header's (`<NAME>_<NAME>_H`) for every name.
 
 As with `cuno new`, the tests are written with the `cuno/test.h` macros in every standard ([Testing specification](testing.md)). No `main` is written (`cuno test` provides it).
 
@@ -247,6 +258,7 @@ The errors in the table below are exit code 2. A file or directory that cannot b
 | The name is the name of a cuno directory | `` error: `<name>` cannot name a package: its executable would take the name of cuno's `<directory>` directory `` and `help: choose another name; bench, coverage, gen, lib, obj and test are cuno's`. If the name came from the directory name, `help: name the package with --name` is also printed |
 | The target already exists | `` error: `<path>` already exists `` |
 | `--std` is a standard cuno does not know | `` error: `<standard>` is not a standard cuno knows `` and `help: use one of c11, c17, c23, c++17, c++20, c++23` |
+| `--std` gives two different standards of one language | `` error: --std gives two <language> standards, `<standard>` and `<standard>` `` and `help: give at most one C standard and one C++ standard` (`<language>` is `C` or `C++`) |
 
 If git is not found, the following warning is printed.
 
@@ -274,7 +286,7 @@ What it writes depends on what the directory holds.
 
 - Reason: a source outside `src/` is not written into `[[bin]]` because cuno gathers the package body only from `src/`. Writing only the entry point would leave the other sources unbuilt, and the link would fail.
 
-Without `--std`, the language is decided from the sources in `src/`: C++ if there is any C++ source (`cxx-std = "c++20"`), C if there are only `.c` files (`c-std = "c17"`), and C++ when there are no sources (as for `cuno new`).
+The language is decided by `--std`, and is C++ when both C and C++ are given (as for `cuno new`). Without `--std`, it is decided from the sources in `src/`: C++ if there is any C++ source (`cxx-std = "c++20"`), C if there are only `.c` files (`c-std = "c17"`), and C++ when there are no sources (as for `cuno new`).
 
 `Cuno.toml` holds what `cuno new` writes (`name` / `version` of `[package]` and the language's key; `[toolchain]` only when `--compiler` is given).
 

@@ -129,7 +129,7 @@ cuno のコマンドと、その共通オプション・コマンド別オプシ
 
 | オプション | 説明 |
 |---|---|
-| `--std <規格>` | 規格。言語もこれで決まる（`c11` / `c17` / `c23` なら C、`c++17` / `c++20` / `c++23` なら C++）。既定 `c++20` |
+| `--std <規格>` | 規格。言語もこれで決まる（`c11` / `c17` / `c23` なら C、`c++17` / `c++20` / `c++23` なら C++）。C と C++ を 1 つずつ、`,` で区切って（`--std c17,c++20`）指定できる。既定 `c++20` |
 | `--compiler <名前>` | `Cuno.toml` の `[toolchain] compiler` に書くコンパイラ（値はビルド系コマンドの `--compiler` と同じ）。指定しなければ書かない |
 | `--name <名前>` | パッケージ名。既定はディレクトリ名 |
 | `--vcs <種類>` | バージョン管理（git / none）。既定 git |
@@ -153,7 +153,14 @@ help: write an absolute path, or a path relative to the current directory
 
 - 理由: どこに作るかが、そのときのドライブやドライブごとのカレントディレクトリで変わる。`--target-dir` などのパスと同じ扱い（[設定ファイルの仕様](manifest.md)）。
 
-`--std` の規格を、その言語のキー（C なら `c-std`、C++ なら `cxx-std`）として `Cuno.toml` に書く（[設定ファイルの仕様](manifest.md)）。
+`--std` の規格を、その言語のキー（C なら `c-std`、C++ なら `cxx-std`）として `Cuno.toml` に書く（[設定ファイルの仕様](manifest.md)）。C と C++ を両方指定すると両方のキーを書き、パッケージは C++ になる。生成するサンプルは、C++ のコードが C のコードを呼ぶ形にする（下の「生成するもの」）。
+
+- 理由: 両方を指定するのは、C++ のパッケージに C のソースを混ぜるため。C++ が C の関数を呼ぶには、宣言を `extern "C"` で囲む必要があり、サンプルがその書き方を示す。
+- 書き方は `,` で区切る 1 通りだけ。`--std` を繰り返すとエラー（終了コード 2）。`,` の前後に空白を入れると（`--std "c17, c++20"`）、`,` で区切った各項目を空白を含めて 1 つの規格として読み、知らない規格のエラーにする。
+  - 理由: 書き方を 1 通りにする。引用符で囲んだ文字列は 1 つの値に見え、2 つの規格を並べたものに見えない。
+- 同じ規格を 2 回書いても（`--std c17,c17`）1 つとして扱う。
+- 同じ言語の異なる規格（`--std c17,c23`）はエラー（終了コード 2）にし、何も作らない。どちらを使うか決められないため。
+- 空白で区切った並び（`--std c17 c++20`）は受け付けない。`cuno new` は最後の引数がパスなので、`c++20` がパスと区別できないため。
 
 `--compiler` は、名前が正しければそのまま書く。そのコンパイラがこのマシンにあるかは調べない（見つからなければ、最初のビルドが選択のエラーで示す。[ツールチェーンの仕様](toolchain.md)）。知らない名前は、ビルド系コマンドの `--compiler` と同じエラー（終了コード 3）で、何も作らない。
 
@@ -179,9 +186,9 @@ help: write an absolute path, or a path relative to the current directory
 
 | ファイル | 内容 |
 |---|---|
-| `Cuno.toml` | `[package]` の `name` / `version`（`0.1.0`）と、`--std` の言語のキー（`c-std` か `cxx-std`。`--std` がなければ `cxx-std = "c++20"`）。`--compiler` を指定したときだけ `[toolchain]` の `compiler`。指定しなければコンパイラは書かない（自動選択に任せる） |
-| `src/main.cpp`（C は `src/main.c`） | `src/calc.cpp` の関数を呼び、結果を出力する `main`。出力は規格に合わせる。C++17 / C++20 は `std::cout << ... << '\n'`、C++23 は `std::println`。ただし標準ライブラリが `std::println` を持たないとき（`__cpp_lib_print` がない。GCC 13 の libstdc++ など）は `std::cout << std::format(...)` を使うよう、サンプル自身が `#if` で分ける。C は `printf` |
-| `src/calc.cpp` / `src/calc.h`（C は `.c` / `.h`） | 小さな関数と、そのソース内テスト（[テストの仕様](testing.md)）。標準ヘッダ（`math.h` 等）と同じ名前を避ける（`src/` はインクルードパスに入るため、衝突すると標準ライブラリ側の `#include <math.h>` がこちらを読み込んでしまう） |
+| `Cuno.toml` | `[package]` の `name` / `version`（`0.1.0`）と、`--std` の言語のキー（`c-std` か `cxx-std`、両方を指定すれば両方。`--std` がなければ `cxx-std = "c++20"`）。`--compiler` を指定したときだけ `[toolchain]` の `compiler`。指定しなければコンパイラは書かない（自動選択に任せる） |
+| `src/main.cpp`（C は `src/main.c`） | `src/calc.cpp`（C と、C と C++ の両方では `src/calc.c`）の関数を呼び、結果を出力する `main`。出力は規格に合わせる。C++17 / C++20 は `std::cout << ... << '\n'`、C++23 は `std::println`。ただし標準ライブラリが `std::println` を持たないとき（`__cpp_lib_print` がない。GCC 13 の libstdc++ など）は `std::cout << std::format(...)` を使うよう、サンプル自身が `#if` で分ける。C は `printf` |
+| `src/calc.cpp` / `src/calc.h`（C は `.c` / `.h`。C と C++ の両方なら `.c` / `.h`） | 小さな関数と、そのソース内テスト（[テストの仕様](testing.md)）。C と C++ の両方では、`src/main.cpp` が呼ぶ C の関数で、`src/calc.h` の宣言を `#ifdef __cplusplus` の `extern "C"` で囲む。標準ヘッダ（`math.h` 等）と同じ名前を避ける（`src/` はインクルードパスに入るため、衝突すると標準ライブラリ側の `#include <math.h>` がこちらを読み込んでしまう） |
 | `.gitignore` | `target/`、`.cuno/`、`compile_commands.json`、`.clang-format`、`.clang-tidy`、`/*.sln`（後の 4 つは cuno の生成物。[開発ツールの仕様](dev-tools.md)、[`cuno ide vs`](#cuno-ide-vs)） |
 
 空の `tests/` / `examples/` / `benches/` は作らない。
@@ -194,6 +201,7 @@ help: write an absolute path, or a path relative to the current directory
 | `include/<名前>/<名前>.h`（C も `.h`） | 公開する関数の宣言。`<NAME>_API` を付ける |
 | `src/<名前>.cpp`（C は `.c`） | その関数の実装と、ソース内テスト |
 | `tests/<名前>.cpp`（C は `.c`） | 公開ヘッダだけを `#include <名前/名前.h>` で読んで呼ぶ結合テスト |
+| `src/<名前>-c.c` / `src/<名前>-c.h`（C と C++ の両方のときだけ） | `src/<名前>.cpp` の関数が呼ぶ C の関数（`my-lib` なら `my_lib_add`）と、そのソース内テスト。ヘッダは公開しない（`src/` の中に置く）。宣言を `#ifdef __cplusplus` の `extern "C"` で囲む |
 | `.gitignore` | 上と同じ |
 
 `main` は作らない。作った直後に、どのコンパイラ（MSVC・clang-cl・clang・GCC）と規格でも、`cuno build`・`cuno fmt --check`・`cuno lint`・`cuno test` が警告なしで通る。
@@ -227,6 +235,9 @@ help: name the package with --name
     - 理由: C には名前空間がない。同じ名前の関数を持つライブラリを 2 つリンクすると、リンクの順でどちらかが黙って使われる。
   - 宣言を `#ifdef __cplusplus` の `extern "C"` で囲む。
     - 理由: C++ のパッケージがこのライブラリに依存したとき、名前の付け方（マングリング）が合わずにリンクで失敗しないようにする。
+- C と C++ の両方: 公開ヘッダ、`src/<名前>.cpp`、結合テストは C++ と同じ。`src/<名前>.cpp` の `add` は、`src/<名前>-c.c` の C の関数を呼ぶ。C の関数名とヘッダのインクルードガード（`<NAME>_C_<NAME>_H`。`my-lib` なら `MY_LIB_C_MY_LIB_H`）は C の書き方にそろえる。
+  - 理由: C の関数も、公開しないがライブラリに入ってリンクされる。名前がほかのライブラリとぶつからないよう、C と同じく接頭辞を付ける。
+  - 理由: C のファイルを `src/` の下のディレクトリに置かない。`src/` はインクルードパスで公開ヘッダより先に探されるので、パッケージ名と同じ名前のディレクトリ（名前が `c` なら `src/c/c.h`）は、公開ヘッダ `<名前>/<名前>.h` を隠す。インクルードガードも、どの名前でも公開ヘッダのもの（`<NAME>_<NAME>_H`）と違う。
 
 テストは `cuno new` と同じく、どの規格でも `cuno/test.h` のマクロで書く（[テストの仕様](testing.md)）。`main` は書かない（`cuno test` が用意する）。
 
@@ -247,6 +258,7 @@ help: name the package with --name
 | 名前が cuno のディレクトリの名前 | `` error: `<名前>` cannot name a package: its executable would take the name of cuno's `<ディレクトリ>` directory `` と `help: choose another name; bench, coverage, gen, lib, obj and test are cuno's`。名前がディレクトリ名から来た場合は `help: name the package with --name` も出す |
 | 作成先がある | `` error: `<パス>` already exists `` |
 | `--std` が知らない規格 | `` error: `<規格>` is not a standard cuno knows `` と `help: use one of c11, c17, c23, c++17, c++20, c++23` |
+| `--std` が同じ言語の異なる規格を 2 つ指定した | `` error: --std gives two <言語> standards, `<規格>` and `<規格>` `` と `help: give at most one C standard and one C++ standard`（`<言語>` は `C` か `C++`） |
 
 git が見つからない場合は、次の警告を出す。
 
@@ -274,7 +286,7 @@ warning: git init failed: <git の出力>
 
 - 理由: `src/` の外のソースを `[[bin]]` に書かないのは、cuno はパッケージ本体を `src/` からしか集めないので、入口だけを書いても、ほかのソースはビルドされずにリンクで失敗するため。
 
-言語は、`--std` がなければ、`src/` のソースから決める。C++ のソースが 1 つでもあれば C++（`cxx-std = "c++20"`）、`.c` だけなら C（`c-std = "c17"`）、ソースがなければ C++（`cuno new` と同じ）。
+言語は `--std` で決まり、C と C++ の両方を指定すれば C++（`cuno new` と同じ）。`--std` がなければ、`src/` のソースから決める。C++ のソースが 1 つでもあれば C++（`cxx-std = "c++20"`）、`.c` だけなら C（`c-std = "c17"`）、ソースがなければ C++（`cuno new` と同じ）。
 
 `Cuno.toml` の中身は `cuno new` と同じ（`[package]` の `name` / `version` と、言語のキー。`--compiler` を指定したときだけ `[toolchain]`）。
 

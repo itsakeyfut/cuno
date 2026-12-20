@@ -38,7 +38,7 @@ cuno run          # ビルドして実行
 ```
 
 - コマンドの全体は [コマンドの仕様](commands.md) にある。
-- C と C++ の両方を扱う（`cuno new --std c17`、既定は C++）。
+- C と C++ の両方を扱う（`cuno new --std c17`、両方を混ぜるなら `--std c17,c++20`。既定は C++）。
 - Debug / Release を切り替えられる（`--release`）。
 
 ## 未実装のもの

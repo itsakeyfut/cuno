@@ -129,6 +129,45 @@ fn the_language_comes_from_the_sources_unless_given() {
     }
 }
 
+/// `--std` with a C and a C++ standard writes both keys, C++'s first:
+/// over sources, the manifest alone, and in an empty directory, the sample
+/// of C++ calling C that `cuno new` writes (`commands.md`, "`cuno init
+/// [path]`").
+///
+/// Mutation: write only the key of the package's language, or give the
+/// empty directory the C++ sample; this test fails.
+#[test]
+fn a_c_and_a_cxx_standard_are_both_written() {
+    let both = "cxx-std = \"c++20\"\nc-std = \"c17\"\n";
+    let p = Project::new()
+        .file("src/bin/app.cpp", "int main() { return 0; }\n")
+        .file("src/more.c", "int more(void) { return 0; }\n");
+    let run = init(
+        &p,
+        &["--vcs", "none", "--name", "app", "--std", "c17,c++20"],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let manifest = read(&p.path().join("Cuno.toml"));
+    assert!(manifest.ends_with(both), "{manifest}");
+    assert_eq!(
+        files(p.path()),
+        ["Cuno.toml", "src/bin/app.cpp", "src/more.c"]
+    );
+
+    let p = Project::new();
+    let run = init(
+        &p,
+        &["--vcs", "none", "--name", "app", "--std", "c++20,c17"],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let manifest = read(&p.path().join("Cuno.toml"));
+    assert!(manifest.ends_with(both), "{manifest}");
+    assert_eq!(
+        files(p.path()),
+        ["Cuno.toml", "src/calc.c", "src/calc.h", "src/main.cpp"]
+    );
+}
+
 /// Programs in `src/bin/` alone are entry files too: the package is made
 /// and builds. A capitalised `Src/` is `src/` on Windows, as for the build;
 /// elsewhere it is another directory, and only `src/bin/` is tried.

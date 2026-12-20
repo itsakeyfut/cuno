@@ -1,0 +1,9 @@
+#include <@name@/@name@.h>
+
+#include "@name@-c.h"
+
+namespace @ident@ {
+
+int add(int a, int b) { return @ident@_add(a, b); }
+
+} // namespace @ident@
