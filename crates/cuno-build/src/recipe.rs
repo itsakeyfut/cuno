@@ -1046,6 +1046,7 @@ mod tests {
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
+            bundled_include: None,
             identity: vec![OsString::from("22.1.8")],
         };
         let target = Target::native(HostOs::current()).unwrap();
@@ -1104,6 +1105,7 @@ mod tests {
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, None),
                 include: Vec::new(),
+                bundled_include: None,
                 identity: vec![OsString::from("22.1.8")],
             };
             let mut shell = Shell::new(Box::new(std::io::sink()), None, &env, false);
@@ -1160,6 +1162,7 @@ mod tests {
             env: Box::leak(Box::new(env.clone())),
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
+            bundled_include: None,
             identity: vec![OsString::from(identity)],
         };
         let base = clang(Version::find_in("22.1.8").unwrap());

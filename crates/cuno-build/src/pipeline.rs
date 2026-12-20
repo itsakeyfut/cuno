@@ -539,11 +539,18 @@ struct GraphRun<'a, 't> {
 /// fails is [`BuildError::Failed`], naming its package.
 fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result<(), BuildError> {
     let tool = run.tool;
+    // The compiler's own directories, which the records do not look in
+    // for headers appearing (`docs/en/specs/build.md`, "Deciding what
+    // changed").
+    let own: Vec<PathBuf> = (tool.include.iter().cloned())
+        .chain(tool.bundled_include.clone())
+        .collect();
     let records = Records::new(
         tool.identity.iter().map(OsString::as_os_str),
-        &tool.include,
+        &own,
         run.host.name_case(),
-    );
+    )
+    .installed_in(tool.selected.installed());
     let _recipes = hold_recipe_homes(run.packages, tool, run.profile, run.target, shell)?;
     let mut lines = PackageLines::new(run);
     let mut progress = cuno_core::progress::Progress::default();
@@ -2428,6 +2435,7 @@ pub(crate) mod tests {
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, None),
                 include: Vec::new(),
+                bundled_include: None,
                 identity: Vec::new(),
             },
             spawner: &fake,
@@ -2626,6 +2634,7 @@ pub(crate) mod tests {
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
+            bundled_include: None,
             identity: vec![OsString::from("22.1.8")],
         };
         let screen = Screen::default();
@@ -2837,6 +2846,7 @@ pub(crate) mod tests {
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, None),
                 include: Vec::new(),
+                bundled_include: None,
                 identity: vec![OsString::from("22.1.8")],
             },
             spawner: fake,
@@ -2879,6 +2889,7 @@ pub(crate) mod tests {
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, None),
                 include: Vec::new(),
+                bundled_include: None,
                 identity: vec![OsString::from("22.1.8")],
             },
             spawner: &fake,
@@ -2946,6 +2957,7 @@ pub(crate) mod tests {
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, Some(user_dir.as_os_str())),
                 include: Vec::new(),
+                bundled_include: None,
                 identity: vec![OsString::from("22.1.8")],
             },
             spawner: &spawner,
@@ -3216,6 +3228,7 @@ pub(crate) mod tests {
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, None),
                 include: Vec::new(),
+                bundled_include: None,
                 identity: Vec::new(),
             },
             spawner: &fake,
@@ -3607,6 +3620,7 @@ pub(crate) mod tests {
                 PathBuf::from("/usr/include/c++/13"),
                 PathBuf::from("/usr/include"),
             ],
+            bundled_include: None,
             identity: Vec::new(),
         };
         write_compile_commands_of(
@@ -4126,6 +4140,7 @@ defines = [\"X=1\"]
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
+            bundled_include: None,
             identity: vec![OsString::from("22.1.8")],
         };
         let write = |root: &Path, manifest: &Manifest| {
@@ -4167,6 +4182,7 @@ defines = [\"X=1\"]
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
+            bundled_include: None,
             identity: vec![OsString::from("22.1.8")],
         };
         for (host, names) in [(HostOs::Macos, true), (HostOs::Linux, false)] {
@@ -4208,6 +4224,7 @@ defines = [\"X=1\"]
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
             include: Vec::new(),
+            bundled_include: None,
             identity: vec![OsString::from("22.1.8")],
         };
         let returned = write_compile_commands_of(

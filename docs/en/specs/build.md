@@ -63,13 +63,18 @@ The next build runs only the steps for which one of these holds.
 
 **Same-named files appearing**: when a file with the same name appears in a place the search reaches earlier, the next compile reads that one instead. Recording only the files read would miss this and report success with the old code. So for each step, cuno checks the following.
 
-**Where it looks**: for a compile, `include-dirs`, the default include paths (below), and the directories holding the source and the headers it read (because `#include "..."` searches from the directory of the including file). The compiler's own directories (`INCLUDE` and where the compiler is installed) are not included. For a link, `lib-dirs`.
+**Where it looks**: for a compile, `include-dirs`, the default include paths (below), and the directories holding the source and the headers it read (because `#include "..."` searches from the directory of the including file). The compiler's own directories (`INCLUDE`, and the directory of the headers bundled with Clang and clang-cl on Windows, `lib/clang/<major version>/include`) are not included. For a link, `lib-dirs`.
+
+The directory of the bundled headers is `lib/clang/<major version>/include` beside the `bin` that holds the compiler; when it is not there, cuno asks Clang (`-print-resource-dir`).
+
+- Reason: on Windows, asking takes tens of milliseconds each time, and it would be paid on every build. The LLVM distributions of the Clang versions cuno supports (17 and later; [Toolchain specification](toolchain.md#minimum-compiler-versions)) use this layout, and asking only when it does not match means the location is never mistaken.
 
 **Which names**: for each file read, the following names.
 
 - Its path relative to the directory of `include-dirs`, of the default include paths or of `INCLUDE` that holds it (`sub/cfg.h` for `#include "sub/cfg.h"`).
 - On GCC, GCC's own include directories ([Toolchain specification](toolchain.md#mingw-gcc)) are used in place of `INCLUDE`. On Linux Clang too, Clang's own include directories (those Clang lists for `-E -v -x c++`, as GCC does) are used.
-- For a file where the compiler is installed but outside all of these (such as a header that ships with Clang), its file name.
+- For a file in the directory of the headers bundled with Clang and clang-cl on Windows, its path relative to that directory.
+- For a file where the compiler is installed (the parent of the `bin` that holds the compiler) and under none of these (libc++'s headers for a Linux Clang given `-stdlib=libc++`, for example), its file name. Where the compiler is installed is not left out of the places checked: `include-dirs` under it are checked too.
 - A header found only in the including file's directory is not checked. `#include "..."` searches there first, so no place is searched ahead of it.
 - For a link, the library file names above for every name in `links` (including one not found in `lib-dirs` and read from the system).
 

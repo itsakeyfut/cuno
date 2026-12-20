@@ -485,6 +485,41 @@ fn a_header_created_to_shadow_a_system_one_is_compiled_in() {
     }
 }
 
+/// A header created in `include-dirs` under the name of one Clang ships
+/// with (`cpuid.h`, in `lib/clang/<major>/include`, which is in no
+/// `INCLUDE`) is compiled in: here it stops the build. The build gives the
+/// records that directory as the compiler's own, and a header there is
+/// looked for by its path from it (`docs/en/specs/build.md`, "Deciding
+/// what changed").
+///
+/// Mutation: leave the bundled headers out of the directories the build
+/// gives its records; this test fails.
+#[cfg(windows)]
+#[test]
+fn a_header_created_to_shadow_one_clang_ships_with_is_compiled_in() {
+    for (name, compiler) in [("clang", Compiler::Clang), ("clang-cl", Compiler::ClangCl)] {
+        if !here(compiler) {
+            continue;
+        }
+        let project = Project::new()
+            .file(
+                "Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[build]\ninclude-dirs = [\"inc\"]\n",
+            )
+            .file(
+                "src/main.cpp",
+                "#include <cpuid.h>\nint main() { return 0; }\n",
+            );
+        build(&project, name);
+        let shadow = project.path().join("inc/cpuid.h");
+        std::fs::create_dir_all(shadow.parent().unwrap()).unwrap();
+        std::fs::write(&shadow, "#error shadowed\n").unwrap();
+        set_time(&shadow, SystemTime::now() - Duration::from_secs(60));
+        let run = project.cuno(&["build", "--compiler", name]);
+        assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
+    }
+}
+
 /// Changing `--color` rebuilds nothing: the color flags are not part of
 /// the command a step is judged by (docs/en/specs/commands.md, "Format").
 ///

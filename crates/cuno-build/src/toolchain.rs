@@ -1028,6 +1028,11 @@ pub struct Toolchain<'a> {
     /// (`cuno_toolchain::prepare::Prepared::include_dirs`), for
     /// compile_commands.json and the build records.
     pub include: Vec<PathBuf>,
+    /// The headers the compiler ships with outside `include`
+    /// (`cuno_toolchain::prepare::Prepared::bundled_include`): the build
+    /// records' alone, as compile_commands.json names no compiler's own
+    /// headers.
+    pub bundled_include: Option<PathBuf>,
     /// What besides a step's arguments identifies its command: the
     /// compiler's version and the environment cuno builds for it.
     pub identity: Vec<OsString>,
@@ -1048,6 +1053,7 @@ impl<'a> Toolchain<'a> {
             env: &prepared.env,
             rule_env: RuleEnv::new(&prepared.env, prepared.user_path.as_deref()),
             include: prepared.include_dirs(),
+            bundled_include: prepared.bundled_include.clone(),
             identity: prepared.identity(&version),
             sanitizer_runtime: prepared.sanitizer_runtime.as_deref(),
         }
@@ -1186,6 +1192,7 @@ mod tests {
             ignored: Vec::new(),
             gcc: None,
             driver_include: Vec::new(),
+            bundled_include: None,
             macos_identity: Vec::new(),
         }
     }
