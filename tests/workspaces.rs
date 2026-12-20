@@ -244,10 +244,13 @@ fn what_choosing_members_refuses() {
 
 /// Members built together that disagree on `runtime` for a dependency
 /// they share, or both make an executable of one name, are refused before
-/// anything is built (`docs/en/specs/manifest.md`, "What is shared").
+/// anything is built (`docs/en/specs/manifest.md`, "What is shared"). The
+/// workspace's compile_commands.json is still written first
+/// (`docs/en/specs/build.md`, "Output").
 ///
-/// Mutation: skip comparing the members' settings, or keep the first of
-/// two steps making one output; this test fails.
+/// Mutation: skip comparing the members' settings, keep the first of two
+/// steps making one output, or return the members' refusal before
+/// compile_commands.json is written; this test fails.
 #[test]
 fn members_that_cannot_share_a_build_are_refused() {
     let Some(name) = compiler() else { return };
@@ -264,6 +267,7 @@ fn members_that_cannot_share_a_build_are_refused() {
         "{}",
         differ.stderr
     );
+    assert!(p.path().join("compile_commands.json").is_file());
     let p = three().file(
         "editor/Cuno.toml",
         "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"game\"\npath = \"src/main.cpp\"\n\n[dependencies]\nengine = { path = \"../engine\" }\n",
