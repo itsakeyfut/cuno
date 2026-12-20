@@ -432,6 +432,17 @@ The environment variables `CL` / `_CL_` are not passed to it then.
 
 A toolset whose cl.exe does not tell its version is left out as unusable, and detecting the other toolsets continues. If no usable toolset remains, it is an error.
 
+**Build commands (`build` / `run` / `check` / `test` / `bench`) remember what cl.exe printed in the output directory, and do not run it again on the next build if that cl.exe has not changed.** Only the output of cl.exe run without arguments and succeeding is remembered, and it is written to `.cuno-msvc` directly in the output directory.
+
+- The remembered output is used only when the path, size and modification time of that cl.exe are all the same as when it was remembered.
+- When the cuno version differs from the one that remembered the output, none of it is used. A file that does not exist, cannot be read or is corrupt is treated as if nothing had been remembered.
+- It is written only when the build has started using the output directory as cuno's own (when `.cuno-target` exists; [Build specification](build.md#output-directory)). It is written even when the build fails. Failing to write it is not an error.
+- Other commands (`cuno toolchain`, `cuno metadata`, `fmt`, `lint`, `ide`, and so on) do not use the remembered output and run the tools every time.
+- Reason: running cl.exe takes 15 to 24 ms of a build that has nothing to do. The cl.exe version is used to decide what changed ([Build specification](build.md#deciding-what-changed)), so using stale output would treat old objects as up to date even after the compiler was updated. cl.exe sits at a fixed place inside Visual Studio, and updating it changes its size or modification time, so comparing those alone is enough.
+- vswhere's output is not remembered. Reason: vswhere's answer depends on things cuno cannot fully tell apart, such as the installer's record files, the registry entry that shows a pending reboot, and the policy that moves where those records are kept. Using a stale answer would keep treating Visual Studio as incomplete even after the reboot is done, or keep using a different installation.
+- clang's `--version` is not remembered. Reason: a forwarding program (shim), such as scoop's, does not change itself when the compiler behind it is updated, so there is nothing to compare.
+- When the remembered output is in doubt, `cuno clean` deletes it along with the whole output directory.
+
 Preview installations and incomplete installations (those vswhere does not report as complete and launchable: an error in setup, or a reboot pending) are detected too (so `cuno doctor` can show them). Whether to choose one is decided by "Selection", which chooses neither. When vswhere does not report this information, the installation is treated as a preview and incomplete.
 
 If there is no installation with the C++ x64 tools, or no vswhere, it is an error (exit code 3) with guidance on installing the "Desktop development with C++" workload of Build Tools.

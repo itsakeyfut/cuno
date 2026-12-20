@@ -125,6 +125,61 @@ fn release_and_quiet() {
         .assert(0, "", "");
 }
 
+/// A build on Windows remembers cl.exe's output in its output directory,
+/// and the next build answers from it without writing it again; a build
+/// that fails to compile still keeps it. `cuno metadata`, which does not
+/// build, leaves none, and neither does a build into an output directory
+/// it did not make, which it does not claim (`toolchain.md`, "Visual
+/// Studio / Build Tools").
+///
+/// Mutations:
+/// - never save what the build remembered
+/// - never load it, or save it under a version the next build does not read
+/// - save it whether or not the build learned anything
+/// - save it only when the build succeeded
+/// - save it into an output directory the build has not claimed
+///
+/// Each makes this test fail.
+#[test]
+#[cfg(windows)]
+fn a_build_remembers_cl_in_its_output_directory() {
+    if !here(Compiler::Msvc) {
+        return;
+    }
+    let project = package("");
+    let remembered = project.path().join("target").join(".cuno-msvc");
+    let run = project.cuno(&["metadata"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!remembered.exists());
+    let run = project.cuno(&["build", "--compiler", "msvc"]);
+    assert_built(&run, "msvc", "dev", "unoptimized + debuginfo");
+    // Dated back, so a build that writes the file again moves its time.
+    let back = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&remembered)
+        .unwrap()
+        .set_modified(back)
+        .unwrap();
+    std::fs::remove_dir_all(project.path().join("target").join("debug")).unwrap();
+    let run = project.cuno(&["build", "--compiler", "msvc"]);
+    assert_built(&run, "msvc", "dev", "unoptimized + debuginfo");
+    let modified = std::fs::metadata(&remembered).unwrap().modified().unwrap();
+    assert_eq!(modified, back, "the second build wrote the memory again");
+
+    let broken = Project::new()
+        .file("Cuno.toml", MANIFEST)
+        .file("src/main.cpp", "int main( {\n");
+    let run = broken.cuno(&["build", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(broken.path().join("target").join(".cuno-msvc").is_file());
+
+    let unclaimed = package("").file("target/keep.txt", "");
+    let run = unclaimed.cuno(&["build", "--compiler", "msvc"]);
+    assert_built(&run, "msvc", "dev", "unoptimized + debuginfo");
+    assert!(!unclaimed.path().join("target").join(".cuno-msvc").exists());
+}
+
 /// A compile error shows the compiler's message, then `could not compile`,
 /// and exits 1; a missing definition fails the link, `could not link`.
 ///

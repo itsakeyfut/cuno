@@ -4,8 +4,10 @@
 
 mod detect;
 mod environment;
+mod remembered;
 
 pub use detect::{MsvcToolset, VsInstallation, find_installations};
 pub use environment::{
     MsvcEnvironment, Registry, SystemRegistry, WindowsSdk, find_windows_sdk, resolve,
 };
+pub use remembered::{Remembered, Remembering};

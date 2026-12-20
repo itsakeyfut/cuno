@@ -83,6 +83,11 @@ fn ascii_path(path: &Path) -> PathBuf {
 /// directory").
 pub const MARKER: &str = ".cuno-target";
 
+/// The file in the output directory where a build on Windows remembers
+/// vswhere's and cl.exe's output (`docs/en/specs/toolchain.md`, "Visual
+/// Studio / Build Tools").
+pub const MSVC_MEMORY: &str = ".cuno-msvc";
+
 /// The output directory, claimed: marked as cuno's when it could be
 /// (`docs/en/specs/build.md`, "Output directory"). Only [`claim`] makes
 /// one, so a function that takes a `Claimed` cannot be called before the
