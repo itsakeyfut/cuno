@@ -6,7 +6,7 @@ use std::path::Path;
 
 use cuno_core::{Env, Shell};
 use cuno_manifest::{ConfigError, ResolvedPackage, Settings};
-use cuno_toolchain::compiler::CompilerKind;
+use cuno_toolchain::compiler::{CompilerKind, DiagnosticForm};
 use cuno_toolchain::{HostOs, Target};
 use serde_json::{Value, json};
 
@@ -32,9 +32,35 @@ fn from_folder(path: &Path, root: &Path) -> String {
     }
 }
 
-/// Whether `kind` reports errors as MSVC does, which `$msCompile` reads.
-fn msvc_errors(kind: Option<CompilerKind>) -> bool {
-    kind.is_some_and(CompilerKind::reports_like_msvc)
+/// The problem matcher that reads `kind`'s errors into VS Code's Problems
+/// list (`docs/en/specs/commands.md`, "`cuno ide vscode`"). Every form is
+/// listed, so a new one must choose a matcher; with no compiler, `$gcc`.
+fn matcher(kind: Option<CompilerKind>) -> Value {
+    match kind.map(CompilerKind::diagnostic_form) {
+        Some(DiagnosticForm::Cl) => json!("$msCompile"),
+        Some(DiagnosticForm::ClangCl) => clang_cl_matcher(),
+        Some(DiagnosticForm::Gnu) | None => json!("$gcc"),
+    }
+}
+
+/// A matcher for clang-cl's `file(line,col): error: message`, which neither
+/// `$msCompile` nor `$gcc` reads. The regex is JavaScript's, as VS Code
+/// runs it; `fatal error` is reported as an error, as `$gcc` does.
+/// `autoDetect` takes the absolute paths clang-cl prints as they are.
+fn clang_cl_matcher() -> Value {
+    json!({
+        "owner": "cuno",
+        "source": "clang-cl",
+        "fileLocation": ["autoDetect", "${workspaceFolder}"],
+        "pattern": {
+            "regexp": r"^(.*)\((\d+),(\d+)\):\s+(?:fatal\s+)?(warning|error):\s+(.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "severity": 4,
+            "message": 5,
+        },
+    })
 }
 
 /// A program a run task and a launch setting are for: its package, when
@@ -49,11 +75,7 @@ pub(crate) struct Program {
 /// of `programs`, through cuno from the folder, with the compiler's errors
 /// in the Problems list.
 pub(crate) fn tasks(kind: Option<CompilerKind>, programs: &[Program]) -> Value {
-    let matcher = if msvc_errors(kind) {
-        "$msCompile"
-    } else {
-        "$gcc"
-    };
+    let matcher = matcher(kind);
     let task = |label: String, args: Vec<String>, default: bool| {
         let mut task = json!({
             "label": label,
@@ -286,16 +308,18 @@ mod tests {
 
     /// The build task is the default build. There is a run task per
     /// program, with `-p` in a workspace. Each task runs `cuno` from the
-    /// folder. Errors are parsed in MSVC's format for MSVC and clang-cl,
-    /// and in GCC's format for the other compilers and when there is no
-    /// compiler.
+    /// folder. Errors are read by `$msCompile` for MSVC, by cuno's matcher
+    /// for clang-cl, and by `$gcc` for the other compilers and when there
+    /// is no compiler. (That the matcher reads clang-cl's real output is
+    /// held by `ide_vscode_reads_clang_cl_s_errors` in `tests/ide.rs`.)
     ///
     /// Mutations:
     /// - drop the default
     /// - call another program
     /// - leave out a program's run task
     /// - drop `--bin` or `-p`
-    /// - parse clang-cl's errors as GCC's
+    /// - give clang-cl `$gcc` or `$msCompile`
+    /// - give MSVC cuno's matcher
     ///
     /// Each makes this test fail.
     #[test]
@@ -336,7 +360,7 @@ mod tests {
         for task in all {
             assert_eq!(task["command"], "cuno");
             assert_eq!(task["options"]["cwd"], "${workspaceFolder}");
-            assert_eq!(task["problemMatcher"], json!(["$msCompile"]));
+            assert_eq!(task["problemMatcher"], json!([clang_cl_matcher()]));
         }
         assert_eq!(all[0]["group"]["isDefault"], true);
         assert!(all[1].get("group").is_none());

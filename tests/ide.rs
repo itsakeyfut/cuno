@@ -520,15 +520,12 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
         ]
     );
     // The selected compiler's errors reach the Problems list.
-    let matcher = if debugger == "cppvsdbg" {
-        "$msCompile"
-    } else {
-        "$gcc"
-    };
-    assert_eq!(
-        tasks["tasks"][0]["problemMatcher"][0], matcher,
-        "{compiler}"
-    );
+    let matcher = &tasks["tasks"][0]["problemMatcher"][0];
+    match compiler {
+        "msvc" => assert_eq!(matcher, "$msCompile"),
+        "clang-cl" => assert_eq!(matcher["source"], "clang-cl", "{matcher}"),
+        _ => assert_eq!(matcher, "$gcc", "{compiler}"),
+    }
     let launch = vscode_file(&p, "ws", "launch.json");
     let configurations = launch["configurations"].as_array().unwrap();
     let exe = |name: &str| {
@@ -558,6 +555,94 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
 /// other is still written.
 ///
 /// Mutation: overwrite a file without cuno's mark; this test fails.
+/// The matcher `tasks.json` gives clang-cl, run by node (JavaScript's
+/// regex engine, which VS Code uses), reads each error, warning and fatal
+/// error clang-cl prints under `cuno build`, with its file, line, column
+/// and severity (`docs/en/specs/commands.md`, "`cuno ide vscode`").
+/// Skipped where node is missing, as a missing compiler is.
+///
+/// Mutations:
+/// - drop the column, `,(\d+)`, from the regex
+/// - drop `(?:fatal\s+)?`
+/// - read only `error` as the severity
+///
+/// Each of these makes this test fail.
+#[cfg(windows)]
+#[test]
+fn ide_vscode_reads_clang_cl_s_errors() {
+    use support::compilers::{Compiler, Language, require};
+    if require(Compiler::ClangCl, Language::Cxx, "x.cpp", "x.exe").is_none() {
+        return;
+    }
+    if Command::new("node").arg("--version").output().is_err() {
+        assert!(
+            std::env::var_os("CI").is_none_or(|v| v != "true"),
+            "node is needed on CI to run the matcher's regex"
+        );
+        eprintln!("skipped: node was not found");
+        return;
+    }
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\ncompiler = \"clang-cl\"\n",
+        )
+        .file(
+            "app/src/main.cpp",
+            "#warning look here\nint main() {\n    return x;\n}\n",
+        );
+    let run = cuno_in(&p, "app", &["ide", "vscode"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let tasks = vscode_file(&p, "app", "tasks.json");
+    let regexp = tasks["tasks"][0]["problemMatcher"][0]["pattern"]["regexp"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{tasks}"))
+        .to_owned();
+    // A build stops at its first failing file, and a fatal error stops its
+    // own: one build for the warning and the error, one for the fatal error.
+    let first = cuno_in(&p, "app", &["build"]);
+    assert_eq!(first.code, Some(1), "{}", first.stderr);
+    let app = p.path().join("app");
+    std::fs::write(app.join("src/main.cpp"), "int main() { return 0; }\n").unwrap();
+    std::fs::write(app.join("src/fatal.c"), "#include \"nope.h\"\n").unwrap();
+    let second = cuno_in(&p, "app", &["build"]);
+    assert_eq!(second.code, Some(1), "{}", second.stderr);
+    let stderr = format!("{}{}", first.stderr, second.stderr);
+    // Each line the regex matches, as `severity|file|line|column|message`.
+    let script = "const re = new RegExp(process.argv[1]);\
+        for (const line of require('fs').readFileSync(0, 'utf8').split(/\\r?\\n/)) {\
+          const m = re.exec(line);\
+          if (m) console.log([m[4], m[1], m[2], m[3], m[5]].join('|'));\
+        }";
+    let mut node = Command::new("node");
+    node.args(["-e", script, &regexp])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    let mut child = node.spawn().unwrap();
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stderr.as_bytes())
+            .unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    let matched = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+    let src = windows(&p.path().join("app").join("src"));
+    for expected in [
+        format!("warning|{src}\\main.cpp|1|2|look here [-W#warnings]"),
+        format!("error|{src}\\main.cpp|3|12|use of undeclared identifier 'x'"),
+        format!("error|{src}\\fatal.c|1|10|'nope.h' file not found"),
+    ] {
+        assert!(
+            matched.lines().any(|line| line == expected),
+            "{expected}\nmatched:\n{matched}\nstderr:\n{stderr}"
+        );
+    }
+}
+
 #[test]
 fn ide_vscode_keeps_a_hand_written_file() {
     let p = Project::new()

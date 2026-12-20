@@ -35,6 +35,20 @@ pub enum Syntax {
     Gnu,
 }
 
+/// How a compiler writes a diagnostic's place and severity, which decides
+/// what can read it (`docs/en/specs/commands.md`, "`cuno ide vscode`").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticForm {
+    /// cl's: `file(line): error C2065: message`, with a code after the
+    /// severity.
+    Cl,
+    /// clang-cl's: `file(line,col): error: message`, the place as cl
+    /// writes it and no code.
+    ClangCl,
+    /// GCC's and Clang's: `file:line:col: error: message`.
+    Gnu,
+}
+
 /// How a compiler makes and reads a precompiled header
 /// (`docs/en/specs/build.md`, "Build settings").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,13 +120,14 @@ impl CompilerKind {
         }
     }
 
-    /// Whether it gives a diagnostic's place as cl does, `file(line)` or
-    /// `file(line,col)`, rather than `file:line:col`. Only cl adds a code
-    /// such as `C2065` after the severity.
-    pub fn reports_like_msvc(self) -> bool {
+    /// How it writes a diagnostic.
+    pub fn diagnostic_form(self) -> DiagnosticForm {
         match self {
-            CompilerKind::Msvc | CompilerKind::ClangCl => true,
-            CompilerKind::Clang | CompilerKind::Gcc | CompilerKind::AppleClang => false,
+            CompilerKind::Msvc => DiagnosticForm::Cl,
+            CompilerKind::ClangCl => DiagnosticForm::ClangCl,
+            CompilerKind::Clang | CompilerKind::Gcc | CompilerKind::AppleClang => {
+                DiagnosticForm::Gnu
+            }
         }
     }
 
@@ -476,20 +491,20 @@ impl CompilerKind {
 mod tests {
     use super::*;
 
-    /// cl and clang-cl give a diagnostic's place in parentheses; clang, GCC
-    /// and Apple Clang after colons.
+    /// cl writes a code after the severity, clang-cl the place as cl does
+    /// with no code, and clang, GCC and Apple Clang the place after colons.
     ///
-    /// Mutation: answer any kind the other way; this test fails.
+    /// Mutation: give any kind another form; this test fails.
     #[test]
-    fn the_kinds_that_give_a_place_as_cl_does() {
-        for (kind, like_cl) in [
-            (CompilerKind::Msvc, true),
-            (CompilerKind::ClangCl, true),
-            (CompilerKind::Clang, false),
-            (CompilerKind::Gcc, false),
-            (CompilerKind::AppleClang, false),
+    fn each_kind_writes_its_diagnostic_form() {
+        for (kind, form) in [
+            (CompilerKind::Msvc, DiagnosticForm::Cl),
+            (CompilerKind::ClangCl, DiagnosticForm::ClangCl),
+            (CompilerKind::Clang, DiagnosticForm::Gnu),
+            (CompilerKind::Gcc, DiagnosticForm::Gnu),
+            (CompilerKind::AppleClang, DiagnosticForm::Gnu),
         ] {
-            assert_eq!(kind.reports_like_msvc(), like_cl, "{kind:?}");
+            assert_eq!(kind.diagnostic_form(), form, "{kind:?}");
         }
     }
 
