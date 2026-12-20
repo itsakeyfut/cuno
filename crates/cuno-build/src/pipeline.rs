@@ -1685,7 +1685,9 @@ pub fn build(request: &Request<'_>, shell: &mut Shell) -> Result<Built, BuildErr
 /// "What is shared"). Every request shares the output directory, the
 /// profile, the toolchain and where its steps run. compile_commands.json
 /// describes `described`: every member of the workspace, whatever is built.
-/// Returns what each one built, in the order of `requests`.
+/// It is written whether the build succeeds, fails, or cannot be planned
+/// (`docs/en/specs/build.md`, "Output"). Returns what each one built, in the
+/// order of `requests`.
 pub fn build_members(
     requests: &[Request<'_>],
     described: &[&ResolvedPackage],
@@ -1701,8 +1703,11 @@ pub fn build_members(
         ..
     } = *first;
     let tool = &first.toolchain;
-    // compile_commands.json, built from the plans of the editors' own,
-    // with the warnings that building it gave.
+    // compile_commands.json, built from plans of the editors' own (the dev
+    // build's), with the warnings that building it gave. The dev build's
+    // rules may fail to plan where this build's did not; the file is the
+    // editors', so that failure is only a warning. Used below both when
+    // planning fails and on the thread that runs alongside the graph.
     let describe = || {
         let mut warnings = Vec::new();
         let written = compile_commands(
@@ -1717,9 +1722,10 @@ pub fn build_members(
         );
         (written, warnings)
     };
-    // A build that cannot be planned still leaves the editors a current
-    // compile_commands.json, written before the error is reported
-    // (`docs/en/specs/build.md`, "Output").
+    // A planning error comes after the compiler is decided, so the editors'
+    // file can still be written. Nothing else runs then, so it is written
+    // here, before the error is reported (`docs/en/specs/build.md`,
+    // "Output").
     let planned = same_compatibility(requests).and_then(|()| {
         (requests.iter())
             .map(|request| plan(request, shell))
@@ -1754,12 +1760,10 @@ pub fn build_members(
             }
         }
     }
-    // compile_commands.json depends on the plans only, so it is built and
-    // written on a thread of its own while the graph runs, and joined
-    // before the build reports, whether the build failed or not
-    // (`docs/en/specs/build.md`, "Output").
-    // The dev build's rules may fail to plan where this build's did not;
-    // compile_commands.json is the editors', so this build goes on.
+    // Once the build is planned, compile_commands.json is written on a
+    // thread of its own while the graph runs, and joined before the build
+    // reports, whether the build failed or not (`docs/en/specs/build.md`,
+    // "Output").
     let (ran, written) = std::thread::scope(|scope| {
         let written = scope.spawn(describe);
         let ran = (|| -> Result<_, BuildError> {
@@ -3710,8 +3714,9 @@ pub(crate) mod tests {
 
     /// A planning error the editors' plan stops on too, a precompiled
     /// header that is not there, is still the build's error, with the
-    /// warning that compile_commands.json could not be written
-    /// (`build.md`, "Output").
+    /// warning that compile_commands.json could not be written; no file is
+    /// written, as the editors' plan fails the same way (`build.md`,
+    /// "Output").
     ///
     /// Mutation: drop what writing compile_commands.json warned of when the
     /// build cannot be planned; this test fails.
@@ -3722,6 +3727,7 @@ pub(crate) mod tests {
             &[],
         );
         let fake = Fake::default();
+        // Warnings are shown only when the build is not quiet.
         let options = Options {
             quiet: false,
             ..Options::default()
@@ -3810,11 +3816,13 @@ pub(crate) mod tests {
         ));
     }
 
-    /// `--bin` is chosen before anything is written or run, and the build
-    /// for `cuno run` names the executable it chose.
+    /// `--bin` is chosen before anything runs or the output directory is
+    /// written, compile_commands.json aside, and the build for `cuno run`
+    /// names the executable it chose.
     ///
-    /// Mutation: choose the executable after building, or return none for a
-    /// run; this test fails.
+    /// Mutation: choose the executable after building, return none for a
+    /// run, or skip compile_commands.json when the choice fails; this test
+    /// fails.
     #[test]
     fn the_executable_to_run_is_chosen_before_anything_runs() {
         let (root, manifest) = package();
@@ -3833,6 +3841,7 @@ pub(crate) mod tests {
         // The output directory is not written; compile_commands.json, the
         // editors', is (`build.md`, "Output").
         assert!(!root.path().join("target").exists());
+        assert!(root.path().join(compdb::FILE).is_file());
         let built = run(root.path(), &manifest, Goal::Run { bin: None }, &fake).unwrap();
         assert_eq!(
             built.exe.as_deref(),
@@ -4208,10 +4217,12 @@ defines = [\"X=1\"]
     }
 
     /// Two test executables with the same name stop the build before anything
-    /// runs or is written (`build.md`, "Output directory").
+    /// runs or the output directory is written (`build.md`, "Output
+    /// directory"); compile_commands.json is still written.
     ///
     /// Mutation: name the test executables after the build has run, or not
-    /// at all; this test fails.
+    /// at all, or skip compile_commands.json when two share a name; this
+    /// test fails.
     #[test]
     fn two_test_executables_of_one_name_stop_the_build_first() {
         let (root, manifest) = package();
@@ -4227,6 +4238,7 @@ defines = [\"X=1\"]
         // The output directory is not written; compile_commands.json, the
         // editors', is (`build.md`, "Output").
         assert!(!root.path().join("target").exists());
+        assert!(root.path().join(compdb::FILE).is_file());
     }
 
     /// `dir` and a file `name` in it whose `.cuno-output` record is
