@@ -117,10 +117,11 @@ enum Command {
         #[arg(value_name = "PATH")]
         path: PathBuf,
         /// The standard, which also chooses the language: c11 / c17 / c23,
-        /// written as c-std, or c++17 / c++20 / c++23, written as cxx-std
-        /// (default c++20)
+        /// written as c-std, or c++17 / c++20 / c++23, written as cxx-std;
+        /// one of each, comma-separated or repeated, mixes C into a C++
+        /// package (default c++20)
         #[arg(long, value_name = "STANDARD")]
-        std: Option<String>,
+        std: Vec<String>,
         /// The compiler to write into Cuno.toml's [toolchain] (msvc / clang /
         /// clang-cl / gcc / apple-clang); none is written when not given
         #[arg(long, value_name = "NAME")]
@@ -141,10 +142,11 @@ enum Command {
         #[arg(value_name = "PATH")]
         path: Option<PathBuf>,
         /// The standard, which also chooses the language: c11 / c17 / c23,
-        /// written as c-std, or c++17 / c++20 / c++23, written as cxx-std
-        /// (default: the sources' language, else c++20)
+        /// written as c-std, or c++17 / c++20 / c++23, written as cxx-std;
+        /// one of each, comma-separated or repeated, mixes C into a C++
+        /// package (default: the sources' language, else c++20)
         #[arg(long, value_name = "STANDARD")]
-        std: Option<String>,
+        std: Vec<String>,
         /// The compiler to write into Cuno.toml's [toolchain] (msvc / clang /
         /// clang-cl / gcc / apple-clang); none is written when not given
         #[arg(long, value_name = "NAME")]
@@ -1393,8 +1395,7 @@ fn dispatch(
             // message and help (`commands.md`, "`cuno new <path>`").
             let args = new::NewArgs {
                 path,
-                std: new::standard_option(std.as_deref())
-                    .map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
+                std: new::standard_option(&std).map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
                 name,
                 vcs: if vcs == "none" {
                     new::Vcs::None
@@ -1422,8 +1423,7 @@ fn dispatch(
             // message and help (`commands.md`, "`cuno new <path>`").
             let args = new::InitArgs {
                 path: path.unwrap_or_else(|| PathBuf::from(".")),
-                std: new::standard_option(std.as_deref())
-                    .map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
+                std: new::standard_option(&std).map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
                 name,
                 vcs: if vcs == "none" {
                     new::Vcs::None

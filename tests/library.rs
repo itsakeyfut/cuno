@@ -257,9 +257,10 @@ support::per_compiler! {
     ///
     /// A package named `test` builds and tests too.
     ///
-    /// Mutation: put an unused variable in a template, or have the
+    /// Mutation: put an unused variable in a template, have the
     /// integration test include the public header by a name it does not
-    /// have; a test here fails. (What the files hold is held by the unit
+    /// have, or drop `extern "C"` from the C helper's header of a C++
+    /// library that calls C; a test here fails. (What the files hold is held by the unit
     /// test `a_library_package_has_a_public_header_and_no_main`.)
     every_generated_library_builds_tests_and_lints = generated_library,
     [msvc = Msvc, clang = Clang, clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
@@ -288,6 +289,12 @@ fn generated_library(name: &str, compiler: Compiler) {
         ("c11", ["test add adds ... ok", "test add is public ... ok"]),
         ("c17", ["test add adds ... ok", "test add is public ... ok"]),
         ("c23", ["test add adds ... ok", "test add is public ... ok"]),
+        // C++ whose `add` calls C (`commands.md`, "Files generated with
+        // `--lib`").
+        (
+            "c17,c++20",
+            ["test add adds ... ok", "test add is public ... ok"],
+        ),
     ] {
         let at = format!("{standard} {name}");
         let p = Project::new();
@@ -297,7 +304,7 @@ fn generated_library(name: &str, compiler: Compiler) {
         let manifest = std::fs::read_to_string(lib.join("Cuno.toml")).unwrap();
         // As strict as a user may make it: C++ without exceptions or RTTI
         // too, which neither the samples nor cuno's test runtime need.
-        let strict = if standard.starts_with("c++") {
+        let strict = if standard.contains("c++") {
             "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nexceptions = false\nrtti = false\n"
         } else {
             "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n"

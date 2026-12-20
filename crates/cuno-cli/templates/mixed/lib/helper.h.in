@@ -1,0 +1,16 @@
+#ifndef @C_GUARD@
+#define @C_GUARD@
+
+/* @ident@_add is compiled as C and called from C++ (src/@name@.cpp):
+ * extern "C" keeps C++ from mangling its name, so the two sides link. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+int @ident@_add(int a, int b);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
