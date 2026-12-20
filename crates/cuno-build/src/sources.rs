@@ -4,6 +4,7 @@
 //! (`docs/en/specs/project-layout.md`, "Source collection and linking"), and
 //! the test executables made from them.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -208,6 +209,7 @@ pub fn code_files(
         if !dir.is_dir() || another_package {
             continue;
         }
+        let place = Place::of(dir, case);
         let mut walk = Walk {
             root: &root,
             target_dir: Place::of(target_dir.as_path(), case),
@@ -218,20 +220,18 @@ pub fn code_files(
             keep: Keep::Code,
         };
         if below {
-            walk.dir(dir)?;
+            walk.dir(dir, place)?;
         } else {
-            walk.files(dir)?;
+            walk.files(dir, place)?;
         }
     }
-    found.sort_by_cached_key(|p| case.fold(p.as_os_str()));
+    found.sort_by_cached_key(|(p, _)| case.fold(p.as_os_str()));
     let mut files: Vec<CodeFile> = Vec::new();
-    let mut seen: Vec<Place> = Vec::new();
-    for path in found {
-        let place = Place::of(&path, case);
-        if seen.iter().any(|p| p.same(&place)) {
+    let mut seen: HashSet<Place> = HashSet::new();
+    for (path, place) in found {
+        if !seen.insert(place) {
             continue;
         }
-        seen.push(place);
         let lang = code_language(&path, manifest.package.lang)
             .expect("the walk keeps C and C++ code only");
         files.push(CodeFile { path, lang });
@@ -265,17 +265,19 @@ pub fn sources_in_src(
     let case = host.name_case();
     let root = paths::lexical(root);
     code_dir_is_package(&root, case)?;
-    Ok(walk_src(&root, manifest, target_dir, case)?.0)
+    let (found, _) = walk_src(&root, manifest, target_dir, case)?;
+    Ok(found.into_iter().map(|(path, _)| path).collect())
 }
 
-/// The sources under `root`'s `src/`, and what is not built there, by the
-/// one walk [`classify`] and [`sources_in_src`] share.
+/// The sources under `root`'s `src/`, each with where it leads, and what is
+/// not built there, by the one walk [`classify`] and [`sources_in_src`]
+/// share.
 fn walk_src(
     root: &Path,
     manifest: &Manifest,
     target_dir: &cuno_manifest::OutputDir,
     case: NameCase,
-) -> Result<(Vec<PathBuf>, Vec<SourceWarning>), BuildError> {
+) -> Result<(Vec<Found>, Vec<SourceWarning>), BuildError> {
     let src = root.join(SRC_DIR);
     let dependencies = path_dependencies(manifest, case);
     let mut found = Vec::new();
@@ -290,7 +292,7 @@ fn walk_src(
             warnings: &mut warnings,
             keep: Keep::Sources,
         }
-        .dir(&src)?;
+        .dir(&src, Place::of(&src, case))?;
     }
     Ok((found, warnings))
 }
@@ -329,16 +331,15 @@ pub fn classify(
             warnings: &mut warnings,
             keep: Keep::Sources,
         }
-        .dir(&tests_dir)?;
+        .dir(&tests_dir, Place::of(&tests_dir, case))?;
     }
-    found_tests.sort_by_cached_key(|p| case.fold(p.as_os_str()));
+    found_tests.sort_by_cached_key(|(p, _)| case.fold(p.as_os_str()));
     let tests_place = Place::of(&tests_dir, case);
     let (integration_tests, test_helpers): (Vec<Source>, Vec<Source>) = {
         let mut direct = Vec::new();
         let mut helpers = Vec::new();
-        for path in found_tests {
+        for (path, place) in found_tests {
             let lang = language(&path).expect("the walk keeps C and C++ sources only");
-            let place = Place::of(&path, case);
             let source = Source { path, lang };
             if place
                 .parent()
@@ -352,15 +353,7 @@ pub fn classify(
         (direct, helpers)
     };
 
-    // Each path is resolved once: resolving queries the file system.
-    found.sort_by_cached_key(|p| case.fold(p.as_os_str()));
-    let found: Vec<(PathBuf, Place)> = found
-        .into_iter()
-        .map(|p| {
-            let place = Place::of(&p, case);
-            (p, place)
-        })
-        .collect();
+    found.sort_by_cached_key(|(p, _)| case.fold(p.as_os_str()));
     let in_dir = |p: &Place, dir: &Place| p.parent().is_some_and(|parent| parent.same(dir));
     // A source the file system finds as `src/main.*`, compared as a place
     // so that a name spelled in another case still matches where the file
@@ -685,6 +678,9 @@ pub fn bench_executables(root: &Path, host: HostOs) -> Result<Vec<BenchExecutabl
     Ok(exes)
 }
 
+/// A file a [`Walk`] kept, with where it leads.
+type Found = (PathBuf, Place);
+
 /// The search of `src/` for sources.
 struct Walk<'a> {
     root: &'a Path,
@@ -694,7 +690,7 @@ struct Walk<'a> {
     /// a dependency.
     dependencies: &'a [Place],
     case: NameCase,
-    found: &'a mut Vec<PathBuf>,
+    found: &'a mut Vec<Found>,
     warnings: &'a mut Vec<SourceWarning>,
     keep: Keep,
 }
@@ -760,22 +756,37 @@ enum Keep {
 }
 
 impl Walk<'_> {
-    /// The files directly in `dir`, none below it.
-    fn files(&mut self, dir: &Path) -> Result<(), BuildError> {
-        if Place::of(dir, self.case).same(&self.target_dir) {
+    /// The files directly in `dir`, none below it. `place` is where `dir`
+    /// leads.
+    fn files(&mut self, dir: &Path, place: Place) -> Result<(), BuildError> {
+        if place.same(&self.target_dir) {
             return Ok(());
         }
-        let unreadable = |e: std::io::Error| BuildError::Unreadable {
-            dir: shown(self.root, dir),
-            reason: e.to_string(),
-        };
-        for entry in std::fs::read_dir(dir).map_err(unreadable)? {
-            let path = entry.map_err(unreadable)?.path();
-            if path.is_file() && self.keeps(&path) {
-                self.found.push(path);
-            }
+        for (path, kind) in listing(self.root, dir)? {
+            self.file(path, kind, &place);
         }
         Ok(())
+    }
+
+    /// Keeps the entry `path` of the directory at `dir`, of type `kind`, if
+    /// it is a file this walk collects. A plain file's place is taken from
+    /// the listing, which spells it as the file system does, so it is what
+    /// [`Place::of`] would give without asking the file system again. A
+    /// link's place is where the link leads, which its directory's place
+    /// joined with its name is not, so a link is resolved whole.
+    fn file(&mut self, path: PathBuf, kind: std::fs::FileType, dir: &Place) {
+        if !self.keeps(&path) {
+            return;
+        }
+        let place = if kind.is_file() {
+            path.file_name().and_then(|name| dir.listed_child(name))
+        } else if kind.is_symlink() && path.is_file() {
+            None
+        } else {
+            return;
+        };
+        let place = place.unwrap_or_else(|| Place::of(&path, self.case));
+        self.found.push((path, place));
     }
 
     /// Whether a file is one this walk collects.
@@ -794,20 +805,13 @@ impl Walk<'_> {
     /// joins the build unannounced. A directory with its own Cuno.toml is
     /// another package and not walked; one that cannot be read is an
     /// error. Hidden directories are walked like any other.
-    fn dir(&mut self, dir: &Path) -> Result<(), BuildError> {
-        if Place::of(dir, self.case).same(&self.target_dir) {
+    ///
+    /// `place` is where `dir` leads.
+    fn dir(&mut self, dir: &Path, place: Place) -> Result<(), BuildError> {
+        if place.same(&self.target_dir) {
             return Ok(());
         }
-        let unreadable = |e: std::io::Error| BuildError::Unreadable {
-            dir: shown(self.root, dir),
-            reason: e.to_string(),
-        };
-        let mut entries = Vec::new();
-        for entry in std::fs::read_dir(dir).map_err(unreadable)? {
-            let entry = entry.map_err(unreadable)?;
-            entries.push((entry.path(), entry.file_type().map_err(unreadable)?));
-        }
-        for (path, kind) in entries {
+        for (path, kind) in listing(self.root, dir)? {
             if kind.is_symlink() && path.is_dir() {
                 self.warnings.push(SourceWarning {
                     path: shown(self.root, &path),
@@ -819,8 +823,11 @@ impl Walk<'_> {
                 // the others, its code would ship unformatted and unanalysed
                 // while both report success (`docs/en/specs/project-layout.md`,
                 // "Source collection and linking").
+                // Not a link, so its listed name joined to `dir`'s place is
+                // where it leads.
+                let below = (path.file_name().and_then(|name| place.listed_child(name)))
+                    .unwrap_or_else(|| Place::of(&path, self.case));
                 if let Some(manifest) = manifest_name(&path, self.case) {
-                    let place = Place::of(&path, self.case);
                     // One the package names as a `path` dependency is built
                     // as that: no warning, and still not walked, as this
                     // branch never walks it (`project-layout.md`, "Entry
@@ -829,11 +836,11 @@ impl Walk<'_> {
                     // package as before. An entry file inside a dependency
                     // stays an error (`another_package`), since the package's
                     // own code never comes from it.
-                    let dependency = self.dependencies.iter().any(|d| d.same(&place));
+                    let dependency = self.dependencies.iter().any(|d| d.same(&below));
                     if !dependency
                         && [SRC_DIR, TESTS_DIR]
                             .iter()
-                            .any(|d| place.within(&Place::of(&self.root.join(d), self.case)))
+                            .any(|d| below.within(&Place::of(&self.root.join(d), self.case)))
                     {
                         self.warnings.push(SourceWarning {
                             path: shown(self.root, &path),
@@ -841,14 +848,29 @@ impl Walk<'_> {
                         });
                     }
                 } else {
-                    self.dir(&path)?;
+                    self.dir(&path, below)?;
                 }
-            } else if path.is_file() && self.keeps(&path) {
-                self.found.push(path);
+            } else {
+                self.file(path, kind, &place);
             }
         }
         Ok(())
     }
+}
+
+/// The entries of `dir` with their types, as its listing gives them; an
+/// error names `dir` relative to `root`.
+fn listing(root: &Path, dir: &Path) -> Result<Vec<(PathBuf, std::fs::FileType)>, BuildError> {
+    let unreadable = |e: std::io::Error| BuildError::Unreadable {
+        dir: shown(root, dir),
+        reason: e.to_string(),
+    };
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        entries.push((entry.path(), entry.file_type().map_err(unreadable)?));
+    }
+    Ok(entries)
 }
 
 /// The name of the manifest in `dir`, as on disk, when `dir` is a package.
@@ -1886,6 +1908,81 @@ path = \"tools/b.cpp\"
         assert_eq!(code.warnings.len(), 1, "{:?}", code.warnings);
         std::fs::remove_dir(root.join("examples")).unwrap();
         std::fs::remove_dir(shared.path().join("inner").join("deep")).unwrap();
+    }
+
+    /// Every file a walk finds carries the place its path leads to: a plain
+    /// file, one in a subdirectory, one under a code directory that is a
+    /// link, and on Unix a link to a file, which leads elsewhere.
+    ///
+    /// Mutations:
+    /// - give a plain file its directory's place, without its name
+    /// - give a link to a file the place of where it is listed
+    ///
+    /// Each makes this test fail (the second on Unix only).
+    #[test]
+    fn the_walk_gives_each_file_the_place_its_path_leads_to() {
+        let (_d, root, _m) = project("c++", "", &["src/main.cpp", "src/sub/a.cpp", "src/Upper.H"]);
+        let shared = tempfile::tempdir().unwrap();
+        std::fs::write(shared.path().join("e.cpp"), "").unwrap();
+        #[cfg(windows)]
+        junction(&root.join("examples"), shared.path());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(shared.path(), root.join("examples")).unwrap();
+            std::os::unix::fs::symlink(
+                shared.path().join("e.cpp"),
+                root.join("src").join("linked.cpp"),
+            )
+            .unwrap();
+        }
+        let case = if cfg!(windows) {
+            NameCase::Insensitive
+        } else {
+            NameCase::Sensitive
+        };
+        let (mut found, mut warnings) = (Vec::new(), Vec::new());
+        for dir in ["src", "examples"] {
+            let dir = root.join(dir);
+            Walk {
+                root: &root,
+                target_dir: Place::of(&root.join("target"), case),
+                dependencies: &[],
+                case,
+                found: &mut found,
+                warnings: &mut warnings,
+                keep: Keep::Code,
+            }
+            .dir(&dir, Place::of(&dir, case))
+            .unwrap();
+        }
+        assert_eq!(found.len(), if cfg!(windows) { 4 } else { 5 }, "{found:?}");
+        for (path, place) in &found {
+            assert_eq!(place, &Place::of(path, case), "{path:?}");
+        }
+        #[cfg(windows)]
+        std::fs::remove_dir(root.join("examples")).unwrap();
+    }
+
+    /// A code directory that is a junction to another lists the files of
+    /// both once, under the spelling found first.
+    ///
+    /// Mutation: keep the first of each path as written instead of each
+    /// place; this test fails.
+    #[cfg(windows)]
+    #[test]
+    fn a_directory_reached_twice_lists_its_files_once() {
+        let (_d, root, m) = project("c++", "", &["src/main.cpp", "src/util.cpp"]);
+        junction(&root.join("examples"), &root.join("src"));
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
+        let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
+        assert_eq!(got, ["examples/main.cpp", "examples/util.cpp"]);
+        std::fs::remove_dir(root.join("examples")).unwrap();
     }
 
     /// The target directory named through a junction to it is still not read
