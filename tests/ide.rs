@@ -520,15 +520,12 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
         ]
     );
     // The selected compiler's errors reach the Problems list.
-    let matcher = if debugger == "cppvsdbg" {
-        "$msCompile"
-    } else {
-        "$gcc"
-    };
-    assert_eq!(
-        tasks["tasks"][0]["problemMatcher"][0], matcher,
-        "{compiler}"
-    );
+    let matcher = &tasks["tasks"][0]["problemMatcher"][0];
+    match compiler {
+        "msvc" => assert_eq!(matcher, "$msCompile"),
+        "clang-cl" => assert_eq!(matcher["source"], "clang-cl", "{matcher}"),
+        _ => assert_eq!(matcher, "$gcc", "{compiler}"),
+    }
     let launch = vscode_file(&p, "ws", "launch.json");
     let configurations = launch["configurations"].as_array().unwrap();
     let exe = |name: &str| {
@@ -552,6 +549,112 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
     }
     assert_eq!(configurations.len(), 2);
     assert!(!p.path().join("ws/game/.vscode").exists());
+}
+
+/// The matcher `tasks.json` gives clang-cl, run by node (JavaScript's
+/// regex engine, which VS Code uses), reads each error, warning and fatal
+/// error clang-cl prints under `cuno build`, with its file, line, column
+/// (none under `/diagnostics:classic`) and severity, and nothing else: not
+/// a note, not the quoted source line, and not a place written inside a
+/// message (`docs/en/specs/commands.md`, "`cuno ide vscode`"). Skipped
+/// where node is missing, as a missing compiler is, except on CI.
+///
+/// Mutations:
+/// - require the column (`(\d+),(\d+)` in the regex)
+/// - drop `(?:fatal\s+)?`
+/// - read only `error` as the severity
+/// - read `note` as a severity too
+/// - make the file group greedy, or let it start with a space
+///
+/// Each of these makes this test fail.
+#[cfg(windows)]
+#[test]
+fn ide_vscode_reads_clang_cl_s_errors() {
+    use support::compilers::{Compiler, Language, require};
+    if require(Compiler::ClangCl, Language::Cxx, "x.cpp", "x.exe").is_none() {
+        return;
+    }
+    if Command::new("node").arg("--version").output().is_err() {
+        assert!(
+            std::env::var_os("CI").is_none_or(|v| v != "true"),
+            "node is needed on CI to run the matcher's regex"
+        );
+        eprintln!("skipped: node was not found");
+        return;
+    }
+    let manifest =
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\ncompiler = \"clang-cl\"\n";
+    // A warning whose text holds a place and a severity, which clang-cl
+    // also quotes in the source line below it; a redefinition, whose note
+    // points at the first definition; and an error.
+    let p = Project::new().file("app/Cuno.toml", manifest).file(
+        "app/src/main.cpp",
+        "#warning see other.cpp(7,3): error: was here\n#define A 1\n#define A 2\nint main() {\n    return x;\n}\n",
+    );
+    let run = cuno_in(&p, "app", &["ide", "vscode"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let tasks = vscode_file(&p, "app", "tasks.json");
+    let regexp = tasks["tasks"][0]["problemMatcher"][0]["pattern"]["regexp"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{tasks}"))
+        .to_owned();
+    // A build stops at its first failing file, and a fatal error stops its
+    // own, so each case is its own build.
+    let app = p.path().join("app");
+    let mut stderr = String::new();
+    let mut build = || {
+        let run = cuno_in(&p, "app", &["build"]);
+        assert_eq!(run.code, Some(1), "{}", run.stderr);
+        stderr.push_str(&run.stderr);
+    };
+    build();
+    std::fs::write(app.join("src/main.cpp"), "int main() { return 0; }\n").unwrap();
+    std::fs::write(app.join("src/fatal.c"), "#include \"nope.h\"\n").unwrap();
+    build();
+    // cl's own flag, which clang-cl takes too, drops the column.
+    std::fs::remove_file(app.join("src/fatal.c")).unwrap();
+    std::fs::write(app.join("src/main.cpp"), "int main() {\n    return x;\n}\n").unwrap();
+    std::fs::write(
+        app.join("Cuno.toml"),
+        format!("{manifest}\n[build.clang-cl]\nflags = [\"/diagnostics:classic\"]\n"),
+    )
+    .unwrap();
+    build();
+    // Each line the regex matches, as `severity|file|line|column|message`.
+    let script = "const re = new RegExp(process.argv[1]);\
+        for (const line of require('fs').readFileSync(0, 'utf8').split(/\\r?\\n/)) {\
+          const m = re.exec(line);\
+          if (m) console.log([m[4], m[1], m[2], m[3] ?? '', m[5]].join('|'));\
+        }";
+    let mut node = Command::new("node");
+    node.args(["-e", script, &regexp])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    let mut child = node.spawn().unwrap();
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stderr.as_bytes())
+            .unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    let matched = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+    let src = windows(&app.join("src"));
+    let expected = [
+        format!("warning|{src}\\main.cpp|1|2|see other.cpp(7,3): error: was here [-W#warnings]"),
+        format!("warning|{src}\\main.cpp|3|9|'A' macro redefined [-Wmacro-redefined]"),
+        format!("error|{src}\\main.cpp|5|12|use of undeclared identifier 'x'"),
+        format!("error|{src}\\fatal.c|1|10|'nope.h' file not found"),
+        format!("error|{src}\\main.cpp|2||use of undeclared identifier 'x'"),
+    ];
+    assert_eq!(
+        matched.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr:\n{stderr}"
+    );
 }
 
 /// A file in `.vscode/` that cuno did not write is kept and reported; the
