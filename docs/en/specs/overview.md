@@ -38,7 +38,7 @@ cuno run          # build and run
 ```
 
 - The full set of commands is in the [Commands specification](commands.md).
-- Both C and C++ are supported (`cuno new --std c17`; the default is C++).
+- Both C and C++ are supported (`cuno new --std c17`, or `--std c17,c++20` to mix both; the default is C++).
 - Debug / Release can be switched (`--release`).
 
 ## Not implemented
