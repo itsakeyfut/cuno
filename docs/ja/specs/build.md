@@ -736,6 +736,8 @@ error: two test executables are named `tests-foo`: src/ and tests/foo.cpp
 
 - 理由: 出力先がプロジェクトの中を指していても、`src` や `.git` のように cuno が作ったのではないディレクトリかもしれない。名前の決まりでは防ぎきれないため、cuno が自分で作ったと分かるものだけを削除する。
 
+Windows では、ビルドは出力先の直下に、Visual Studio を探した結果の `.cuno-msvc` も置く（[ツールチェーンの仕様](toolchain.md#visual-studio--build-tools)）。
+
 出力先は利用者が変更できる。優先順位:
 
 1. コマンド引数 `--target-dir`

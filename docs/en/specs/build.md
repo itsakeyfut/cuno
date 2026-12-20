@@ -736,6 +736,8 @@ A build (`build` / `run` / `check`) puts a marker file `.cuno-target` directly i
 
 - Reason: even when the output directory points inside the project, it may be a directory cuno did not create, such as `src` or `.git`. Naming rules cannot fully guard against this, so cuno deletes only what it knows it created itself.
 
+On Windows, a build also puts `.cuno-msvc`, the result of looking for Visual Studio, directly in the output directory ([Toolchain specification](toolchain.md#visual-studio--build-tools)).
+
 Users can change the output directory. Precedence:
 
 1. Command-line argument `--target-dir`

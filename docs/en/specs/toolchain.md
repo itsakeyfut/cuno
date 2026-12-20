@@ -432,6 +432,17 @@ The environment variables `CL` / `_CL_` are not passed to it then.
 
 A toolset whose cl.exe does not tell its version is left out as unusable, and detecting the other toolsets continues. If no usable toolset remains, it is an error.
 
+**Build commands (`build` / `run` / `check` / `test`) remember what vswhere and cl.exe printed in the output directory, and do not run them again on the next build if nothing has changed.** Only the output of a successful run is remembered, and it is written to `.cuno-msvc` directly in the output directory.
+
+- vswhere's output is used only when the size and modification time of vswhere.exe, the list of directories in `%ProgramData%\Microsoft\VisualStudio\Packages\_Instances`, and the size and modification time of each of their `state.json` files are all the same as when it was remembered. When that location does not exist or cannot be read, nothing is remembered and vswhere is run every time.
+- cl.exe's output is used only when the path, size and modification time of that cl.exe are the same as when it was remembered.
+- When the cuno version differs from the one that remembered the output, none of it is used. A file that does not exist, cannot be read or is corrupt is treated as if nothing had been remembered.
+- It is written only when the build has started using the output directory as cuno's own (when `.cuno-target` exists; [Build specification](build.md#output-directory)). Failing to write it is not an error.
+- Other commands (`cuno toolchain`, `cuno metadata`, `fmt`, `lint`, `ide`, and so on) do not use the remembered output and run the tools every time.
+- Reason: running these two takes about 50 ms of a build that has nothing to do. The cl.exe version is used to decide what changed ([Build specification](build.md#deciding-what-changed)), so using stale output would treat old objects as up to date even after the compiler was updated. Therefore only things that are certain to change when Visual Studio is added, updated or removed, or when a cl.exe is replaced, are compared. `_Instances` is where the Visual Studio installer writes and is not documented, so when it is not found, cuno errs on the side of not remembering.
+- clang's `--version` is not remembered. Reason: a forwarding program (shim), such as scoop's, does not change itself when the compiler behind it is updated, so there is nothing to compare.
+- When the remembered output is in doubt, `cuno clean` deletes it along with the whole output directory.
+
 Preview installations and incomplete installations (those vswhere does not report as complete and launchable: an error in setup, or a reboot pending) are detected too (so `cuno doctor` can show them). Whether to choose one is decided by "Selection", which chooses neither. When vswhere does not report this information, the installation is treated as a preview and incomplete.
 
 If there is no installation with the C++ x64 tools, or no vswhere, it is an error (exit code 3) with guidance on installing the "Desktop development with C++" workload of Build Tools.
