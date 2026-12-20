@@ -638,7 +638,7 @@ It is placed **at the project root** (`<project>/compile_commands.json`). `cuno 
 - Reason: clangd only searches automatically in "the parent directories of the source" and their `build/` subdirectories, not inside `target/`. Placing it at the root lets clangd work with no configuration. It is a generated artifact, not a configuration file users write, so it does not conflict with the "don't add configuration files" policy.
 - Other approaches considered: placing it inside `target/` and having cuno generate `.clangd` (adds a configuration file); having users configure the location in their editor (shifts the effort to users).
 
-**Generation is independent of compilation**: cuno generates it from the build graph (the compile commands scheduled to run). Regardless of whether compilation succeeds, running any of `build` / `run` / `check` / `test` / `bench` / `lint` updates it to the latest content. The sources in `benches/` are listed too, with the `dev` settings. `fmt` does not generate it (because it works without a compiler; [Development tools specification](dev-tools.md#target-files)). `cuno lint` works even if nothing has been built yet.
+**Generation is independent of compilation**: cuno generates it from the build graph (the compile commands scheduled to run). Regardless of whether compilation succeeds, running any of `build` / `run` / `check` / `test` / `bench` / `lint` updates it to the latest content. Once the compiler to use is decided, it is written even when the build's planning fails (a rule's program not found, a path too long, and so on), before the error is reported, because editors open sources while the project cannot be built. The sources in `benches/` are listed too, with the `dev` settings. `fmt` does not generate it (because it works without a compiler; [Development tools specification](dev-tools.md#target-files)). `cuno lint` works even if nothing has been built yet.
 
 **Self-contained content**: the MSVC / Windows SDK include paths and the MSVC version in use (`-fms-compatibility-version=<cl version>`) are written explicitly.
 
@@ -682,7 +682,7 @@ The header dependency arguments ([Always-on flags](#always-on-flags)) are left o
 
 It is written to a new file beside it, named after the cuno process (`compile_commands.json.<process id>.partial`), then renamed. Two builds running at once never use the same one. Whatever is already at that name (such as a link the project put there) is removed first; if it cannot be, nothing is written and the warning below is given. Either way, nothing is written through it.
 
-If the file cannot be written, cuno prints a warning and the build continues.
+If the file cannot be written, cuno prints a warning. Failing to write it never stops the build.
 
 ```text
 warning: could not write compile_commands.json: <reason>
