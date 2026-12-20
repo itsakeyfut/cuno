@@ -254,12 +254,13 @@ pub struct Records {
     /// How many times a file was read to hash it, for the tests to count.
     reads: AtomicUsize,
     /// The names each file read is looked for by, for a set of searched
-    /// directories and the compiler's directory: the same for every step
-    /// of a package, so worked out once per file rather than per step
-    /// (#868). Keyed by the hash of what they depend on and the file.
+    /// directories: the same for every step of a package, so worked out
+    /// once per file rather than per step (#868). Keyed by the hash of what
+    /// they depend on and the file.
     names: Mutex<HashMap<(u64, PathId), Arc<Named>>>,
-    /// The compiler's own include directories (`INCLUDE`), where a header
-    /// found is named relative to its directory but no file is looked for.
+    /// The compiler's own include directories (`INCLUDE` or the ones it
+    /// lists, and the headers it ships with), where a header found is
+    /// named relative to its directory but no file is looked for.
     system: Vec<Place>,
     /// How the host compares names.
     case: NameCase,
@@ -634,28 +635,20 @@ impl Records {
             StepKind::Rule { .. } | StepKind::Recipe { .. } => return found,
             StepKind::Compile { .. } | StepKind::Check { .. } => {}
         }
-        // The compiler's own directories: `INCLUDE`, and where it is
-        // installed (Clang's own headers are under it).
-        let installed = step
-            .program
-            .parent()
-            .and_then(Path::parent)
-            .map(|dir| self.place(dir));
-        let own = |place: &Place| {
-            self.system.iter().any(|s| place.within(s))
-                || installed.as_ref().is_some_and(|i| place.within(i))
-        };
+        // The compiler's own directories are those the planner gave, the
+        // same for every step: `INCLUDE` or the compiler's listed ones, and
+        // the headers it ships with (`docs/en/specs/build.md`, "Deciding
+        // what changed").
+        let own = |place: &Place| self.system.iter().any(|s| place.within(s));
         // What the names of a file depend on besides the file: the
-        // directories searched by name, and the compiler, whose directory
-        // decides which places are its own. A hash, as for `names` since
-        // #868: two searches with one hash would share what they find,
-        // which 64 bits make unlikely enough to accept.
+        // directories searched by name. A hash, as for `names` since #868:
+        // two searches with one hash would share what they find, which 64
+        // bits make unlikely enough to accept.
         let key = {
             let mut bytes = Vec::new();
             for dir in &step.searched {
                 framed(&mut bytes, dir.as_os_str().as_encoded_bytes());
             }
-            framed(&mut bytes, step.program.as_os_str().as_encoded_bytes());
             fnv(&bytes)
         };
         // Sorted, so compiles that read files in the same directories share
@@ -688,7 +681,7 @@ impl Records {
         }
         let mut worked_out = Vec::new();
         for file in missing {
-            let candidates = self.found_for(key, &looked_in, &own, file);
+            let candidates = self.found_for(key, &looked_in, file);
             found.extend(candidates.iter().cloned());
             worked_out.push((file, candidates));
         }
@@ -750,13 +743,7 @@ impl Records {
     /// `looked_in`, could find for the file numbered `id`, which it read,
     /// other than that file itself. It depends on `key`, `looked_in` and the
     /// file alone, so `found` keeps it for every compile that shares them.
-    fn found_for(
-        &self,
-        key: u64,
-        looked_in: &LookedIn,
-        own: &dyn Fn(&Place) -> bool,
-        id: PathId,
-    ) -> Arc<[PathBuf]> {
+    fn found_for(&self, key: u64, looked_in: &LookedIn, id: PathId) -> Arc<[PathBuf]> {
         let file = self.path_of(id);
         let known = self
             .names
@@ -769,17 +756,11 @@ impl Records {
             // Named relative to the directories searched by name: a
             // header found beside its includer was found in the first
             // place searched, so nothing comes before it there.
-            let mut names: BTreeSet<PathBuf> = (looked_in.searched.iter().map(|p| &**p))
+            let names: BTreeSet<PathBuf> = (looked_in.searched.iter().map(|p| &**p))
                 .chain(&self.system)
                 .filter_map(|base| file_place.relative(base))
                 .filter(|rel| rel.file_name().is_some())
                 .collect();
-            // One of the compiler's own outside `INCLUDE`, such as a
-            // header that ships with Clang, is searched for by its
-            // file name.
-            if names.is_empty() && own(&file_place) {
-                names.extend(file.file_name().map(PathBuf::from));
-            }
             let entry = Arc::new((file_place, names.into_iter().collect::<Vec<_>>()));
             self.names
                 .lock()
@@ -2026,33 +2007,33 @@ mod tests {
         );
     }
 
-    /// The names a file is looked for by depend on the step's compiler too:
-    /// a header under one compiler's directory is that compiler's own,
-    /// looked for by its file name, and not the other's.
+    /// A user's include directory under the compiler's prefix, such as a
+    /// Homebrew library's beside Homebrew's GCC, is looked in like any
+    /// other: a header newly placed there, earlier on the search path than
+    /// the one read, makes the compile run again. Only the directories the
+    /// planner gives are the compiler's own (`docs/en/specs/build.md`,
+    /// "Deciding what changed").
     ///
-    /// Mutation: leave the program out of the remembered names' key; this
-    /// test fails.
+    /// Mutation: take everything under the program's grandparent as the
+    /// compiler's own again; this test fails.
     #[test]
-    fn a_file_s_names_follow_each_step_s_compiler() {
+    fn an_include_directory_under_the_compiler_s_prefix_is_looked_in() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let compile = || StepKind::Compile {
-            source: root.join("src/a.cpp"),
-        };
-        let mut owner = searching(compile(), root, &["tools/include/x.h"], &["early"]);
-        owner.program = root.join("tools/bin/cc.exe");
-        let mut other = owner.clone();
-        other.program = root.join("elsewhere/bin/cc.exe");
-        fs::write(root.join("early/x.h"), "earlier").unwrap();
-        let read = [root.join("tools/include/x.h")];
-        let records = fresh();
-        // The compiler's own header, looked for by its name.
-        assert_eq!(
-            records.found_elsewhere(&owner, &read),
-            BTreeSet::from([root.join("early").join("x.h")])
+        let mut step = searching(
+            StepKind::Compile {
+                source: root.join("src/a.cpp"),
+            },
+            root,
+            &["src/a.cpp", "lib/include/x.h"],
+            &["brew/opt/sdl/include", "lib/include"],
         );
-        // Another compiler's: under no directory searched, so no name.
-        assert!(records.found_elsewhere(&other, &read).is_empty());
+        step.program = root.join("brew/bin/gcc-14");
+        let read = [root.join("src/a.cpp"), root.join("lib/include/x.h")];
+        fresh().record(&step, &read, &[], later()).unwrap();
+        assert!(fresh().up_to_date(&step));
+        fs::write(root.join("brew/opt/sdl/include/x.h"), "earlier").unwrap();
+        assert!(!fresh().up_to_date(&step));
     }
 
     /// An edit during a build that keeps the file's size but not its time
@@ -2264,14 +2245,14 @@ mod tests {
     /// A header created beside a file the compile read, in a directory it
     /// does not search by name, can be found first by an `#include "..."`
     /// there, so the step runs again; nothing is looked for in the
-    /// compiler's own directories, and a header that ships with the
-    /// compiler is looked for by its file name. A check is judged the same
-    /// way as a compile.
+    /// compiler's own directories, which the planner gives, and a header
+    /// that ships with the compiler is looked for by its path from them. A
+    /// check is judged the same way as a compile.
     ///
     /// Mutations:
     /// - leave the directories of the files read out of the places looked in
     /// - look in the compiler's own directories
-    /// - drop the file name for a header of the compiler's own
+    /// - name no header from the compiler's own directories
     /// - judge a check without looking
     ///
     /// Each makes this test fail.
@@ -2298,15 +2279,23 @@ mod tests {
                 root.join("lib/y.h"),
                 root.join("llvm/lib/clang/stddef.h"),
             ];
-            fresh().record(&step, &read, &[], later()).unwrap();
-            assert!(fresh().up_to_date(&step), "{kind}");
+            // The headers Clang ships with, as the planner gives them.
+            let records = || {
+                Records::new(
+                    [OsStr::new("22.1.8")],
+                    &[root.join("llvm/lib/clang")],
+                    NameCase::Insensitive,
+                )
+            };
+            records().record(&step, &read, &[], later()).unwrap();
+            assert!(records().up_to_date(&step), "{kind}");
             fs::write(root.join("llvm/lib/clang/x.h"), "own").unwrap();
-            assert!(fresh().up_to_date(&step), "{kind}");
+            assert!(records().up_to_date(&step), "{kind}");
             fs::write(root.join("lib/x.h"), "beside").unwrap();
-            assert!(!fresh().up_to_date(&step), "{kind}");
+            assert!(!records().up_to_date(&step), "{kind}");
             fs::remove_file(root.join("lib/x.h")).unwrap();
             fs::write(root.join("inc/stddef.h"), "shadow").unwrap();
-            assert!(!fresh().up_to_date(&step), "{kind}");
+            assert!(!records().up_to_date(&step), "{kind}");
         }
     }
 
