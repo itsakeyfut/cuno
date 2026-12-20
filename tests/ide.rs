@@ -551,20 +551,20 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
     assert!(!p.path().join("ws/game/.vscode").exists());
 }
 
-/// A file in `.vscode/` that cuno did not write is kept and reported; the
-/// other is still written.
-///
-/// Mutation: overwrite a file without cuno's mark; this test fails.
 /// The matcher `tasks.json` gives clang-cl, run by node (JavaScript's
 /// regex engine, which VS Code uses), reads each error, warning and fatal
 /// error clang-cl prints under `cuno build`, with its file, line, column
-/// and severity (`docs/en/specs/commands.md`, "`cuno ide vscode`").
-/// Skipped where node is missing, as a missing compiler is.
+/// (none under `/diagnostics:classic`) and severity, and nothing else: not
+/// a note, not the quoted source line, and not a place written inside a
+/// message (`docs/en/specs/commands.md`, "`cuno ide vscode`"). Skipped
+/// where node is missing, as a missing compiler is, except on CI.
 ///
 /// Mutations:
-/// - drop the column, `,(\d+)`, from the regex
+/// - require the column (`(\d+),(\d+)` in the regex)
 /// - drop `(?:fatal\s+)?`
 /// - read only `error` as the severity
+/// - read `note` as a severity too
+/// - make the file group greedy, or let it start with a space
 ///
 /// Each of these makes this test fail.
 #[cfg(windows)]
@@ -582,15 +582,15 @@ fn ide_vscode_reads_clang_cl_s_errors() {
         eprintln!("skipped: node was not found");
         return;
     }
-    let p = Project::new()
-        .file(
-            "app/Cuno.toml",
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\ncompiler = \"clang-cl\"\n",
-        )
-        .file(
-            "app/src/main.cpp",
-            "#warning look here\nint main() {\n    return x;\n}\n",
-        );
+    let manifest =
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[toolchain]\ncompiler = \"clang-cl\"\n";
+    // A warning whose text holds a place and a severity, which clang-cl
+    // also quotes in the source line below it; a redefinition, whose note
+    // points at the first definition; and an error.
+    let p = Project::new().file("app/Cuno.toml", manifest).file(
+        "app/src/main.cpp",
+        "#warning see other.cpp(7,3): error: was here\n#define A 1\n#define A 2\nint main() {\n    return x;\n}\n",
+    );
     let run = cuno_in(&p, "app", &["ide", "vscode"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let tasks = vscode_file(&p, "app", "tasks.json");
@@ -599,20 +599,32 @@ fn ide_vscode_reads_clang_cl_s_errors() {
         .unwrap_or_else(|| panic!("{tasks}"))
         .to_owned();
     // A build stops at its first failing file, and a fatal error stops its
-    // own: one build for the warning and the error, one for the fatal error.
-    let first = cuno_in(&p, "app", &["build"]);
-    assert_eq!(first.code, Some(1), "{}", first.stderr);
+    // own, so each case is its own build.
     let app = p.path().join("app");
+    let mut stderr = String::new();
+    let mut build = || {
+        let run = cuno_in(&p, "app", &["build"]);
+        assert_eq!(run.code, Some(1), "{}", run.stderr);
+        stderr.push_str(&run.stderr);
+    };
+    build();
     std::fs::write(app.join("src/main.cpp"), "int main() { return 0; }\n").unwrap();
     std::fs::write(app.join("src/fatal.c"), "#include \"nope.h\"\n").unwrap();
-    let second = cuno_in(&p, "app", &["build"]);
-    assert_eq!(second.code, Some(1), "{}", second.stderr);
-    let stderr = format!("{}{}", first.stderr, second.stderr);
+    build();
+    // cl's own flag, which clang-cl takes too, drops the column.
+    std::fs::remove_file(app.join("src/fatal.c")).unwrap();
+    std::fs::write(app.join("src/main.cpp"), "int main() {\n    return x;\n}\n").unwrap();
+    std::fs::write(
+        app.join("Cuno.toml"),
+        format!("{manifest}\n[build.clang-cl]\nflags = [\"/diagnostics:classic\"]\n"),
+    )
+    .unwrap();
+    build();
     // Each line the regex matches, as `severity|file|line|column|message`.
     let script = "const re = new RegExp(process.argv[1]);\
         for (const line of require('fs').readFileSync(0, 'utf8').split(/\\r?\\n/)) {\
           const m = re.exec(line);\
-          if (m) console.log([m[4], m[1], m[2], m[3], m[5]].join('|'));\
+          if (m) console.log([m[4], m[1], m[2], m[3] ?? '', m[5]].join('|'));\
         }";
     let mut node = Command::new("node");
     node.args(["-e", script, &regexp])
@@ -630,19 +642,25 @@ fn ide_vscode_reads_clang_cl_s_errors() {
     }
     let out = child.wait_with_output().unwrap();
     let matched = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
-    let src = windows(&p.path().join("app").join("src"));
-    for expected in [
-        format!("warning|{src}\\main.cpp|1|2|look here [-W#warnings]"),
-        format!("error|{src}\\main.cpp|3|12|use of undeclared identifier 'x'"),
+    let src = windows(&app.join("src"));
+    let expected = [
+        format!("warning|{src}\\main.cpp|1|2|see other.cpp(7,3): error: was here [-W#warnings]"),
+        format!("warning|{src}\\main.cpp|3|9|'A' macro redefined [-Wmacro-redefined]"),
+        format!("error|{src}\\main.cpp|5|12|use of undeclared identifier 'x'"),
         format!("error|{src}\\fatal.c|1|10|'nope.h' file not found"),
-    ] {
-        assert!(
-            matched.lines().any(|line| line == expected),
-            "{expected}\nmatched:\n{matched}\nstderr:\n{stderr}"
-        );
-    }
+        format!("error|{src}\\main.cpp|2||use of undeclared identifier 'x'"),
+    ];
+    assert_eq!(
+        matched.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr:\n{stderr}"
+    );
 }
 
+/// A file in `.vscode/` that cuno did not write is kept and reported; the
+/// other is still written.
+///
+/// Mutation: overwrite a file without cuno's mark; this test fails.
 #[test]
 fn ide_vscode_keeps_a_hand_written_file() {
     let p = Project::new()

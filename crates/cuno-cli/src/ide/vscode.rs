@@ -34,8 +34,9 @@ fn from_folder(path: &Path, root: &Path) -> String {
 
 /// The problem matcher that reads `kind`'s errors into VS Code's Problems
 /// list (`docs/en/specs/commands.md`, "`cuno ide vscode`"). Every form is
-/// listed, so a new one must choose a matcher; with no compiler, `$gcc`.
-fn matcher(kind: Option<CompilerKind>) -> Value {
+/// listed, so a new one must choose a matcher. With no compiler found,
+/// `$gcc`, as before cuno knew any compiler's form.
+fn problem_matcher(kind: Option<CompilerKind>) -> Value {
     match kind.map(CompilerKind::diagnostic_form) {
         Some(DiagnosticForm::Cl) => json!("$msCompile"),
         Some(DiagnosticForm::ClangCl) => clang_cl_matcher(),
@@ -43,17 +44,27 @@ fn matcher(kind: Option<CompilerKind>) -> Value {
     }
 }
 
-/// A matcher for clang-cl's `file(line,col): error: message`, which neither
-/// `$msCompile` nor `$gcc` reads. The regex is JavaScript's, as VS Code
-/// runs it; `fatal error` is reported as an error, as `$gcc` does.
-/// `autoDetect` takes the absolute paths clang-cl prints as they are.
+/// A matcher for clang-cl's `file(line,col): error: message`, and
+/// `file(line): ...` under `/diagnostics:classic`. Why neither
+/// `$msCompile` nor `$gcc` serves is in `docs/en/specs/commands.md`,
+/// "`cuno ide vscode`". The regex is JavaScript's, as VS Code runs it:
+/// - the file starts with no space, so the quoted source line below a
+///   diagnostic is not read, and is the shortest match, so a place inside
+///   the message is not taken for the file's;
+/// - `fatal error` is reported as an error, as `$gcc` does, and `note:` is
+///   not read, as `$gcc` does not.
+///
+/// `autoDetect` reads an absolute path, which cuno's command lines make
+/// clang-cl print, as it is, and a relative one from the folder. `owner`
+/// names the matcher's diagnostics in VS Code, which replaces them all when
+/// the task runs again; `source` is shown beside each one.
 fn clang_cl_matcher() -> Value {
     json!({
         "owner": "cuno",
         "source": "clang-cl",
         "fileLocation": ["autoDetect", "${workspaceFolder}"],
         "pattern": {
-            "regexp": r"^(.*)\((\d+),(\d+)\):\s+(?:fatal\s+)?(warning|error):\s+(.*)$",
+            "regexp": r"^(\S.*?)\((\d+)(?:,(\d+))?\):\s+(?:fatal\s+)?(warning|error):\s+(.*)$",
             "file": 1,
             "line": 2,
             "column": 3,
@@ -75,7 +86,7 @@ pub(crate) struct Program {
 /// of `programs`, through cuno from the folder, with the compiler's errors
 /// in the Problems list.
 pub(crate) fn tasks(kind: Option<CompilerKind>, programs: &[Program]) -> Value {
-    let matcher = matcher(kind);
+    let matcher = problem_matcher(kind);
     let task = |label: String, args: Vec<String>, default: bool| {
         let mut task = json!({
             "label": label,
@@ -360,7 +371,22 @@ mod tests {
         for task in all {
             assert_eq!(task["command"], "cuno");
             assert_eq!(task["options"]["cwd"], "${workspaceFolder}");
-            assert_eq!(task["problemMatcher"], json!([clang_cl_matcher()]));
+            assert_eq!(
+                task["problemMatcher"],
+                json!([{
+                    "owner": "cuno",
+                    "source": "clang-cl",
+                    "fileLocation": ["autoDetect", "${workspaceFolder}"],
+                    "pattern": {
+                        "regexp": r"^(\S.*?)\((\d+)(?:,(\d+))?\):\s+(?:fatal\s+)?(warning|error):\s+(.*)$",
+                        "file": 1,
+                        "line": 2,
+                        "column": 3,
+                        "severity": 4,
+                        "message": 5,
+                    },
+                }])
+            );
         }
         assert_eq!(all[0]["group"]["isDefault"], true);
         assert!(all[1].get("group").is_none());

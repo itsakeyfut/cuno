@@ -1236,7 +1236,7 @@ VS Code の `.vscode/tasks.json` と `.vscode/launch.json` を、プロジェク
 ```
 
 - `tasks.json` は、`cuno build`（既定のビルドのタスク）・`cuno test` と、実行ファイルごとに `cuno run` を呼ぶタスク（`cuno: run <実行ファイル>`。`--bin <実行ファイル>` を付け、ワークスペースでは `-p <パッケージ>` も付ける。実行ファイルが複数あると、`cuno run` だけではどれを実行するか決まらないため）。コンパイラのエラーを VS Code の問題の一覧に出す設定（MSVC は `$msCompile`、clang-cl は cuno のマッチャー、それ以外は `$gcc`）を付ける。
-  - clang-cl のマッチャーは、`<ファイル>(<行>,<列>): error: <メッセージ>` の形の行（`warning:`、`fatal error:` も）を読む。
+  - clang-cl のマッチャーは、`<ファイル>(<行>,<列>): error: <メッセージ>` の形の行（`warning:`、`fatal error:` も。`/diagnostics:classic` での列のない `<ファイル>(<行>): error: <メッセージ>` も）を読む。`note:` は、`$gcc` と同じく読まない。
   - 理由: clang-cl は場所を cl の形で書くが、`error` の後に空白とエラー番号を書かない。`$msCompile` はその空白を求め、`$gcc` は `<ファイル>:<行>:<列>:` を求めるので、どちらも読めない。clang-cl の出力の形を変える（`/clang:-fdiagnostics-format=clang`）と、すべてのコマンドの出力と、MSVC の形を読む Visual Studio のエラー一覧に影響する。
 - `launch.json` は、実行ファイルごとに、`cuno build` してから `dev` のプロファイルの実行ファイルをデバッガで起動する設定。作業ディレクトリはパッケージのルート。デバッガは、MSVC・clang-cl と Windows の Clang では `cppvsdbg`、それ以外では `cppdbg`（macOS では lldb、ほかでは gdb）。どちらも VS Code の C/C++ 拡張のもの。
   - 理由: Windows の Clang は MSVC のターゲットでビルドし、デバッグ情報を PDB に書く。gdb は PDB を読めない。
