@@ -126,15 +126,16 @@ fn release_and_quiet() {
 }
 
 /// A build on Windows remembers vswhere's and cl.exe's output in its
-/// output directory and builds again from it, while `cuno metadata`, which
-/// does not build, leaves none (`toolchain.md`, "Visual Studio / Build
-/// Tools").
+/// output directory and builds again from it. `cuno metadata`, which does
+/// not build, leaves none, and neither does a build into an output
+/// directory it did not make, which it does not claim (`toolchain.md`,
+/// "Visual Studio / Build Tools").
 ///
 /// Mutations:
 /// - never save what the build remembered
 /// - save it into an output directory the build has not claimed
 ///
-/// Each makes this test fail (the second through the `metadata` check).
+/// Each makes this test fail.
 #[test]
 #[cfg(windows)]
 fn a_build_remembers_visual_studio_in_its_output_directory() {
@@ -152,6 +153,11 @@ fn a_build_remembers_visual_studio_in_its_output_directory() {
     std::fs::remove_dir_all(project.path().join("target").join("debug")).unwrap();
     let run = project.cuno(&["build", "--compiler", "msvc"]);
     assert_built(&run, "msvc", "dev", "unoptimized + debuginfo");
+
+    let unclaimed = package("").file("target/keep.txt", "");
+    let run = unclaimed.cuno(&["build", "--compiler", "msvc"]);
+    assert_built(&run, "msvc", "dev", "unoptimized + debuginfo");
+    assert!(!unclaimed.path().join("target").join(".cuno-msvc").exists());
 }
 
 /// A compile error shows the compiler's message, then `could not compile`,

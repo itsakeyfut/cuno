@@ -442,7 +442,7 @@ mod tests {
     /// Each makes this test fail.
     #[test]
     fn each_part_of_the_key_runs_the_program_again() {
-        let changes: [(&str, Change); 5] = [
+        let changes: [(&str, Change); 6] = [
             ("vswhere.exe resized", |m| {
                 std::fs::write(m.vswhere(), "xy").unwrap()
             }),
@@ -454,6 +454,12 @@ mod tests {
             }),
             ("state.json rewritten", |m| touch_back(&m.state("one"))),
             ("cl.exe replaced", |m| touch_back(&m.cl())),
+            ("cl.exe resized at the same time", |m| {
+                let modified = std::fs::metadata(m.cl()).unwrap().modified().unwrap();
+                std::fs::write(m.cl(), "xy").unwrap();
+                let file = std::fs::File::options().write(true).open(m.cl()).unwrap();
+                file.set_modified(modified).unwrap();
+            }),
         ];
         for (what, change) in changes {
             let machine = Machine::new();
