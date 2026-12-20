@@ -1179,6 +1179,15 @@ fn a_test_past_its_time_limit_is_stopped() {
             .file("Cuno.toml", &manifest(""))
             .file("src/main.c", "int main(void) { return 0; }\n")
             .file("tests/slow.c", test);
+        // Built first, running only the quick test, so the time below is
+        // the time limit's and not the compile's, which a slow runner can
+        // stretch past the bound.
+        let built = p.cuno(&["test", "--compiler", name, "quick"]);
+        assert!(
+            built.code == Some(0) && built.stderr.contains("test quick ... ok"),
+            "{name}:\n{}",
+            built.stderr
+        );
         let started = std::time::Instant::now();
         let run = p.cuno(&["test", "--compiler", name, "--timeout", "1"]);
         let took = started.elapsed();
