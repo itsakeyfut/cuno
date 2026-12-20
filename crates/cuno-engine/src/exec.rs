@@ -305,11 +305,16 @@ pub fn execute(
                     // system and the records' locks (#868). A check that
                     // panics runs the step, as a check that fails would.
                     if let Some(records) = records
-                        && std::panic::catch_unwind(AssertUnwindSafe(|| records.up_to_date(step)))
-                            .unwrap_or(false)
+                        && let Some(fresh) =
+                            std::panic::catch_unwind(AssertUnwindSafe(|| records.fresh(step)))
+                                .unwrap_or(None)
                     {
                         state[i] = State::Done;
-                        replay(step, records.saved_output(step), on);
+                        // A step that printed nothing saved nothing to open
+                        // (#1054).
+                        if fresh.printed {
+                            replay(step, records.saved_output(step), on);
+                        }
                         checked = true;
                         continue;
                     }
@@ -1997,6 +2002,39 @@ mod tests {
         spawner.fail.store(false, Ordering::SeqCst);
         assert_eq!(build(root, &graph, &spawner), Ok(()));
         assert_eq!(spawner.runs.load(Ordering::SeqCst), 5);
+    }
+
+    /// An up-to-date step that printed nothing when it ran shows nothing,
+    /// and its saved output is not read: a file left where it would be is
+    /// not shown (#1054).
+    ///
+    /// Mutation: read and show the saved output whatever the record says;
+    /// this test fails.
+    #[test]
+    fn a_quiet_step_reads_no_saved_output() {
+        let (root, graph, spawner) = compile_case(Box::new(|| {}));
+        let root = root.path();
+        assert_eq!(build(root, &graph, &spawner), Ok(()));
+        let [_, printed, _] = crate::state::kept_beside(&graph.steps[0].output);
+        std::fs::write(&printed, "not the step's").unwrap();
+        let records = Records::new([OsStr::new("v1")], &[], cuno_core::NameCase::Insensitive);
+        let mut replayed = 0;
+        let result = execute(
+            &graph,
+            (&Env::default(), &Env::default()),
+            root,
+            1,
+            &spawner,
+            Some(&records),
+            &mut |event| {
+                if let Event::Replayed(..) = event {
+                    replayed += 1;
+                }
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(spawner.runs.load(Ordering::SeqCst), 1, "it was up to date");
+        assert_eq!(replayed, 0);
     }
 
     /// A source saved while its compile runs leaves the step unrecorded, so
