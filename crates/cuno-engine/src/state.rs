@@ -262,6 +262,12 @@ pub struct Records {
     /// lists, and the headers it ships with), where a header found is
     /// named relative to its directory but no file is looked for.
     system: Vec<Place>,
+    /// Where the compiler is installed, as the planner gives it: a header
+    /// read under it and outside every named directory, such as libc++'s
+    /// for a Linux Clang given `-stdlib=libc++`, is looked for by its file
+    /// name. It is not one of the compiler's own directories: a user's
+    /// include directory under it is still looked in.
+    installed: Option<Place>,
     /// How the host compares names.
     case: NameCase,
     /// Where each path leads, worked out once for the build.
@@ -307,6 +313,7 @@ impl Records {
             reads: AtomicUsize::new(0),
             names: Mutex::new(HashMap::new()),
             system: system.iter().map(|dir| Place::of(dir, case)).collect(),
+            installed: None,
             case,
             places: Mutex::new(HashMap::new()),
             looked_in: Mutex::new(HashMap::new()),
@@ -315,6 +322,13 @@ impl Records {
             listings: Mutex::new(HashMap::new()),
             holders: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// These records with `dir` as where the compiler is installed
+    /// (`docs/en/specs/build.md`, "Deciding what changed").
+    pub fn installed_in(mut self, dir: Option<&Path>) -> Records {
+        self.installed = dir.map(|dir| Place::of(dir, self.case));
+        self
     }
 
     /// Whether `step` need not run: its output is there, its record says
@@ -756,11 +770,19 @@ impl Records {
             // Named relative to the directories searched by name: a
             // header found beside its includer was found in the first
             // place searched, so nothing comes before it there.
-            let names: BTreeSet<PathBuf> = (looked_in.searched.iter().map(|p| &**p))
+            let mut names: BTreeSet<PathBuf> = (looked_in.searched.iter().map(|p| &**p))
                 .chain(&self.system)
                 .filter_map(|base| file_place.relative(base))
                 .filter(|rel| rel.file_name().is_some())
                 .collect();
+            // A header the compiler found by a search of its own, outside
+            // every named directory but where it is installed, is looked
+            // for by its file name.
+            if names.is_empty()
+                && (self.installed.as_ref()).is_some_and(|dir| file_place.within(dir))
+            {
+                names.extend(file.file_name().map(PathBuf::from));
+            }
             let entry = Arc::new((file_place, names.into_iter().collect::<Vec<_>>()));
             self.names
                 .lock()
@@ -2014,7 +2036,7 @@ mod tests {
     /// planner gives are the compiler's own (`docs/en/specs/build.md`,
     /// "Deciding what changed").
     ///
-    /// Mutation: take everything under the program's grandparent as the
+    /// Mutation: take everything where the compiler is installed as the
     /// compiler's own again; this test fails.
     #[test]
     fn an_include_directory_under_the_compiler_s_prefix_is_looked_in() {
@@ -2030,10 +2052,51 @@ mod tests {
         );
         step.program = root.join("brew/bin/gcc-14");
         let read = [root.join("src/a.cpp"), root.join("lib/include/x.h")];
-        fresh().record(&step, &read, &[], later()).unwrap();
-        assert!(fresh().up_to_date(&step));
+        let records = || fresh().installed_in(Some(&root.join("brew")));
+        records().record(&step, &read, &[], later()).unwrap();
+        assert!(records().up_to_date(&step));
         fs::write(root.join("brew/opt/sdl/include/x.h"), "earlier").unwrap();
-        assert!(!fresh().up_to_date(&step));
+        assert!(!records().up_to_date(&step));
+    }
+
+    /// A header the compiler found by a search of its own, outside every
+    /// directory named and the compiler's listed ones but where it is
+    /// installed, such as libc++'s for a Linux Clang given
+    /// `-stdlib=libc++`, is looked for by its file name: one created in
+    /// `include-dirs` makes the compile run again (`docs/en/specs/build.md`,
+    /// "Deciding what changed").
+    ///
+    /// Mutation: give no name to a header under where the compiler is
+    /// installed; this test fails.
+    #[test]
+    fn a_header_the_compiler_found_where_it_is_installed_is_looked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut step = searching(
+            StepKind::Compile {
+                source: root.join("src/a.cpp"),
+            },
+            root,
+            &["src/a.cpp", "llvm/include/c++/v1/vector"],
+            &["inc"],
+        );
+        step.program = root.join("llvm/bin/clang");
+        let read = [
+            root.join("src/a.cpp"),
+            root.join("llvm/include/c++/v1/vector"),
+        ];
+        let records = || {
+            Records::new(
+                [OsStr::new("18.1.3")],
+                &[root.join("llvm/lib/clang/18/include")],
+                NameCase::Insensitive,
+            )
+            .installed_in(Some(&root.join("llvm")))
+        };
+        records().record(&step, &read, &[], later()).unwrap();
+        assert!(records().up_to_date(&step));
+        fs::write(root.join("inc/vector"), "shadow").unwrap();
+        assert!(!records().up_to_date(&step));
     }
 
     /// An edit during a build that keeps the file's size but not its time

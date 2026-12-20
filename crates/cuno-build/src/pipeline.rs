@@ -549,7 +549,8 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
         tool.identity.iter().map(OsString::as_os_str),
         &own,
         run.host.name_case(),
-    );
+    )
+    .installed_in(tool.selected.installed());
     let _recipes = hold_recipe_homes(run.packages, tool, run.profile, run.target, shell)?;
     let mut lines = PackageLines::new(run);
     let mut progress = cuno_core::progress::Progress::default();

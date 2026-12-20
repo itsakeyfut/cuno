@@ -74,6 +74,7 @@ The directory of the bundled headers is `lib/clang/<major version>/include` besi
 - Its path relative to the directory of `include-dirs`, of the default include paths or of `INCLUDE` that holds it (`sub/cfg.h` for `#include "sub/cfg.h"`).
 - On GCC, GCC's own include directories ([Toolchain specification](toolchain.md#mingw-gcc)) are used in place of `INCLUDE`. On Linux Clang too, Clang's own include directories (those Clang lists for `-E -v -x c++`, as GCC does) are used.
 - For a file in the directory of the headers bundled with Clang and clang-cl on Windows, its path relative to that directory.
+- For a file where the compiler is installed (the parent of the `bin` that holds the compiler) and under none of these (libc++'s headers for a Linux Clang given `-stdlib=libc++`, for example), its file name. Where the compiler is installed is not left out of the places checked: `include-dirs` under it are checked too.
 - A header found only in the including file's directory is not checked. `#include "..."` searches there first, so no place is searched ahead of it.
 - For a link, the library file names above for every name in `links` (including one not found in `lib-dirs` and read from the system).
 

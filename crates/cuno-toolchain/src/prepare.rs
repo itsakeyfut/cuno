@@ -519,23 +519,27 @@ pub fn prepare(
 /// LLVM release cuno supports, else the directory it names with
 /// `-print-resource-dir`, asked only then, as asking costs tens of
 /// milliseconds on every build (`docs/en/specs/build.md`, "Deciding what
-/// changed"). `None` when neither is a directory.
+/// changed"). `None` when neither is a directory. An answer is taken only
+/// when it is an absolute path: an empty or relative one would name a
+/// directory under wherever cuno runs, such as the project's own
+/// `include`, which the records would then skip.
 fn bundled_include(selected: &Selected, env: &Env, run: &dyn Runner) -> Option<PathBuf> {
     let driver = &selected.executable;
-    let derived = (driver.parent()?.parent()?)
-        .join("lib")
-        .join("clang")
-        .join(selected.version.major.to_string())
-        .join("include");
-    if derived.is_dir() {
+    let derived = selected.installed().map(|dir| {
+        dir.join("lib")
+            .join("clang")
+            .join(selected.version.major.to_string())
+            .join("include")
+    });
+    if let Some(derived) = derived.filter(|dir| dir.is_dir()) {
         return Some(derived);
     }
     let cwd = driver.parent().unwrap_or(Path::new("."));
     let args = ["-print-resource-dir"].map(std::ffi::OsStr::new);
     let output = run.run_in(driver, &args, env, cwd).ok()?;
-    let resource = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let asked = PathBuf::from(resource).join("include");
-    (output.success && asked.is_dir()).then_some(asked)
+    let resource = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    let asked = resource.join("include");
+    (output.success && resource.is_absolute() && asked.is_dir()).then_some(asked)
 }
 
 /// The directory `driver` names with `-print-runtime-dir`, when it holds
@@ -783,11 +787,22 @@ mod tests {
         Env::from_pairs([("KEEP".into(), "1".into())], NameCase::Insensitive)
     }
 
-    /// Answers `-print-resource-dir` with `dir`, counting how often it is
-    /// asked.
+    /// Answers `-print-resource-dir` with `dir`, exiting as `success`
+    /// says, counting how often it is asked.
     struct Resource {
         dir: PathBuf,
+        success: bool,
         asked: std::cell::Cell<usize>,
+    }
+
+    impl Resource {
+        fn answering(dir: PathBuf) -> Resource {
+            Resource {
+                dir,
+                success: true,
+                asked: std::cell::Cell::new(0),
+            }
+        }
     }
 
     impl Runner for Resource {
@@ -805,7 +820,7 @@ mod tests {
             assert_eq!(args, [OsStr::new("-print-resource-dir")]);
             self.asked.set(self.asked.get() + 1);
             Ok(crate::Output {
-                success: true,
+                success: self.success,
                 stdout: format!("{}\r\n", self.dir.display()).into_bytes(),
                 stderr: Vec::new(),
             })
@@ -815,14 +830,17 @@ mod tests {
     /// A Clang or clang-cl building for Windows has the headers it ships
     /// with beside its `bin`, in `lib/clang/<major>/include`, found without
     /// asking it; elsewhere it is asked with `-print-resource-dir`, and an
-    /// answer that is no directory gives none. MSVC has none, whatever is
-    /// beside it (`docs/en/specs/build.md`, "Deciding what changed").
+    /// answer that is no directory, that comes with a failure, or that is
+    /// a relative path gives none. MSVC has none, whatever is beside it
+    /// (`docs/en/specs/build.md`, "Deciding what changed").
     ///
     /// Mutations:
     /// - always ask
     /// - never ask
     /// - name the directory by the full version instead of the major
     /// - give MSVC one
+    /// - take the answer of a driver that failed
+    /// - take a relative answer
     ///
     /// Each makes this test fail.
     #[test]
@@ -844,10 +862,7 @@ mod tests {
         std::fs::create_dir_all(&beside).unwrap();
         let asked_dir = root.path().join("resource");
         std::fs::create_dir_all(asked_dir.join("include")).unwrap();
-        let runner = Resource {
-            dir: asked_dir.clone(),
-            asked: std::cell::Cell::new(0),
-        };
+        let runner = Resource::answering(asked_dir.clone());
         let prepared = |kind, executable: PathBuf, runner: &dyn Runner| {
             let selected = Selected {
                 kind,
@@ -877,11 +892,24 @@ mod tests {
             Some(asked_dir.join("include"))
         );
         assert_eq!(runner.asked.get(), 1);
-        let nothing = Resource {
-            dir: root.path().join("missing"),
-            asked: std::cell::Cell::new(0),
+        let nothing = Resource::answering(root.path().join("missing"));
+        assert_eq!(
+            prepared(CompilerKind::Clang, elsewhere.clone(), &nothing),
+            None
+        );
+        let failed = Resource {
+            success: false,
+            ..Resource::answering(asked_dir.clone())
         };
-        assert_eq!(prepared(CompilerKind::Clang, elsewhere, &nothing), None);
+        assert_eq!(
+            prepared(CompilerKind::Clang, elsewhere.clone(), &failed),
+            None
+        );
+        // A relative answer names a directory under wherever cuno runs.
+        let here = tempfile::tempdir_in(".").unwrap();
+        std::fs::create_dir(here.path().join("include")).unwrap();
+        let relative = Resource::answering(here.path().file_name().unwrap().into());
+        assert_eq!(prepared(CompilerKind::Clang, elsewhere, &relative), None);
         let cl = llvm.join("bin/cl.exe");
         assert_eq!(prepared(CompilerKind::Msvc, cl, &Nothing), None);
     }

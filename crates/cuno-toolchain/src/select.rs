@@ -303,6 +303,17 @@ pub struct Selected {
     pub source: Source,
 }
 
+impl Selected {
+    /// Where the compiler is installed: the directory above the one its
+    /// driver is in (`/usr/lib/llvm-18` for `/usr/lib/llvm-18/bin/clang`).
+    /// The build records look for a header read under it, outside every
+    /// directory they name, by its file name (`docs/en/specs/build.md`,
+    /// "Deciding what changed").
+    pub fn installed(&self) -> Option<&Path> {
+        self.executable.parent()?.parent()
+    }
+}
+
 /// Chooses the compiler: the highest-precedence name given, else the
 /// platform's default, then its newest installed copy that satisfies cuno's
 /// minimum and `[toolchain.version]`, never a preview.
