@@ -1962,6 +1962,8 @@ path = \"tools/b.cpp\"
             .dir(&dir, Place::of(&dir, case))
             .unwrap();
         }
+        // main.cpp, sub/a.cpp, Upper.H and examples/e.cpp, and on Unix
+        // src/linked.cpp too.
         assert_eq!(found.len(), if cfg!(windows) { 4 } else { 5 }, "{found:?}");
         for (path, place) in &found {
             assert_eq!(place, &Place::of(path, case), "{path:?}");
@@ -1970,11 +1972,12 @@ path = \"tools/b.cpp\"
         std::fs::remove_dir(root.join("examples")).unwrap();
     }
 
-    /// A code directory that is a junction to another lists the files of
-    /// both once, under the spelling found first.
+    /// A code directory that is a junction to another lists each file the
+    /// two share once, under the spelling first in path order (`examples/`
+    /// sorts before `src/`).
     ///
-    /// Mutation: keep the first of each path as written instead of each
-    /// place; this test fails.
+    /// Mutation: drop a file only when its path as written was seen, not
+    /// its place; this test fails.
     #[cfg(windows)]
     #[test]
     fn a_directory_reached_twice_lists_its_files_once() {
@@ -1990,6 +1993,95 @@ path = \"tools/b.cpp\"
         let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
         assert_eq!(got, ["examples/main.cpp", "examples/util.cpp"]);
         std::fs::remove_dir(root.join("examples")).unwrap();
+    }
+
+    /// The directory of a `[[bin]] path` outside the code directories gives
+    /// its own files, each under its own place, and nothing that is not a
+    /// file: two entry files of one name in two such directories are both
+    /// listed, and a directory, or a link to one, named like a source is
+    /// not.
+    ///
+    /// Mutations:
+    /// - hand the files of such a directory the root's place
+    /// - keep any entry that is not a link, directories included
+    /// - keep a link without asking whether it leads to a file
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn the_files_beside_an_outside_entry_are_files_in_their_own_place() {
+        let (_d, root, m) = project(
+            "c++",
+            "[[bin]]
+name = \"a\"
+path = \"tools/a/main.cpp\"
+             [[bin]]
+name = \"b\"
+path = \"tools/b/main.cpp\"
+",
+            &[
+                "tools/a/main.cpp",
+                "tools/b/main.cpp",
+                "tools/a/dir.cpp/x.cpp",
+            ],
+        );
+        #[cfg(windows)]
+        junction(
+            &root.join("tools").join("a").join("link.cpp"),
+            &root.join("tools").join("b"),
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("tools/b"), root.join("tools/a/link.cpp")).unwrap();
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("target")),
+            HostOs::Windows,
+        )
+        .unwrap();
+        let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
+        assert_eq!(got, ["tools/a/main.cpp", "tools/b/main.cpp"]);
+        #[cfg(windows)]
+        std::fs::remove_dir(root.join("tools").join("a").join("link.cpp")).unwrap();
+    }
+
+    /// The directory of a `[[bin]] path` that is the target directory gives
+    /// no files: what the build writes there is not the package's code.
+    ///
+    /// Mutation: skip the target directory only when it is walked below;
+    /// this test fails.
+    #[test]
+    fn an_outside_entry_in_the_target_directory_brings_no_neighbours() {
+        let (_d, root, m) = project(
+            "c++",
+            "[[bin]]
+name = \"tool\"
+path = \"out/tool.cpp\"
+",
+            &["out/tool.cpp", "out/stale.cpp", "src/a.cpp"],
+        );
+        let code = code_files(
+            &root,
+            &m,
+            &cuno_manifest::OutputDir::for_tests(root.join("out")),
+            HostOs::Windows,
+        )
+        .unwrap();
+        let got: Vec<String> = code.files.iter().map(|f| shown(&root, &f.path)).collect();
+        assert_eq!(got, ["src/a.cpp"]);
+    }
+
+    /// A directory that cannot be listed is an error naming it as messages
+    /// show paths, relative to the root.
+    ///
+    /// Mutation: name the directory by its full path; this test fails.
+    #[test]
+    fn a_directory_that_cannot_be_listed_is_named_from_the_root() {
+        let (_d, root, _m) = project("c++", "", &["src/main.cpp"]);
+        let err = listing(&root, &root.join("src").join("main.cpp")).unwrap_err();
+        assert!(
+            matches!(&err, BuildError::Unreadable { dir, .. } if dir == "src/main.cpp"),
+            "{err:?}"
+        );
     }
 
     /// The target directory named through a junction to it is still not read
