@@ -125,6 +125,35 @@ fn release_and_quiet() {
         .assert(0, "", "");
 }
 
+/// A build on Windows remembers vswhere's and cl.exe's output in its
+/// output directory and builds again from it, while `cuno metadata`, which
+/// does not build, leaves none (`toolchain.md`, "Visual Studio / Build
+/// Tools").
+///
+/// Mutations:
+/// - never save what the build remembered
+/// - save it into an output directory the build has not claimed
+///
+/// Each makes this test fail (the second through the `metadata` check).
+#[test]
+#[cfg(windows)]
+fn a_build_remembers_visual_studio_in_its_output_directory() {
+    if !here(Compiler::Msvc) {
+        return;
+    }
+    let project = package("");
+    let remembered = project.path().join("target").join(".cuno-msvc");
+    let run = project.cuno(&["metadata"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(!remembered.exists());
+    let run = project.cuno(&["build", "--compiler", "msvc"]);
+    assert_built(&run, "msvc", "dev", "unoptimized + debuginfo");
+    assert!(remembered.is_file());
+    std::fs::remove_dir_all(project.path().join("target").join("debug")).unwrap();
+    let run = project.cuno(&["build", "--compiler", "msvc"]);
+    assert_built(&run, "msvc", "dev", "unoptimized + debuginfo");
+}
+
 /// A compile error shows the compiler's message, then `could not compile`,
 /// and exits 1; a missing definition fails the link, `could not link`.
 ///

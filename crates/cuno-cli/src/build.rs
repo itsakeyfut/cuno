@@ -14,7 +14,8 @@ use cuno_build::{bundled, toolchain};
 use cuno_core::{CunoError, Env, ExitClass, Shell};
 use cuno_manifest::{ConfigError, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::msvc::SystemRegistry;
-use cuno_toolchain::{HostOs, SystemRunner, Target};
+use cuno_toolchain::msvc::{Remembered, Remembering};
+use cuno_toolchain::{HostOs, Runner, SystemRunner, Target};
 
 /// The options of `cuno build` (`commands.md`, "Available for build commands
 /// (`build` / `run` / `check` / `test` / `bench`)").
@@ -206,7 +207,7 @@ pub(crate) fn ready_members(
     host: HostOs,
     target: Target,
     temp: &Path,
-    runner: &SystemRunner,
+    runner: &dyn Runner,
     shell: &mut Shell,
 ) -> Result<toolchain::Ready, Box<dyn CunoError>> {
     let mut readied: Vec<(String, toolchain::Ready)> = Vec::new();
@@ -371,7 +372,16 @@ pub fn build(
     // The compiler, its environment, and its pairing with the standard
     // library are checked for every member built, before anything is built
     // (toolchain.md); members built together share one compiler.
-    let runner = SystemRunner::new();
+    let system = SystemRunner::new();
+    // On Windows, vswhere's and cl.exe's output is answered from what the
+    // output directory remembers while their files are unchanged
+    // (`docs/en/specs/toolchain.md`, "Visual Studio / Build Tools").
+    let remembered_at = (settings.target_dir.as_path()).join(cuno_build::layout::MSVC_MEMORY);
+    let remembered = match host {
+        HostOs::Windows => Remembered::load(&remembered_at, env!("CARGO_PKG_VERSION")),
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => Remembered::default(),
+    };
+    let runner = Remembering::new(&system, remembered);
     let toolchain::Ready {
         selected, prepared, ..
     } = ready_members(
@@ -517,7 +527,17 @@ pub fn build(
         }
         None => {}
     }
-    let built = pipeline::build_members(&requests, &described, shell).map_err(boxed)?;
+    let built = pipeline::build_members(&requests, &described, shell);
+    // Written only into an output directory the build has claimed, never
+    // claiming it for this; a write that fails only costs the next build
+    // the programs' runs.
+    if matches!(host, HostOs::Windows)
+        && runner.learned()
+        && cuno_build::layout::is_claimed(&settings.target_dir)
+    {
+        let _ = (runner.memory()).save(&remembered_at, env!("CARGO_PKG_VERSION"));
+    }
+    let built = built.map_err(boxed)?;
     if let Goal::Test {
         filter,
         nocapture,
