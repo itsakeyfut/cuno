@@ -1150,3 +1150,68 @@ fn cuno_clean_removes_a_first_unity_or_pch_build() {
         }
     }
 }
+
+/// A header a rule rewrites with the same time and size, as `tar` does when
+/// it keeps a member's stored time, is still seen as changed by the compile
+/// that reads it, on each compiler. MSVC reports the header in lowercase,
+/// so the generated `Data.H` is read as `data.h`: the two spellings must be
+/// one path for the rule's new hash to reach the compile (#1061).
+///
+/// Mutation: number paths by their components without folding case; this
+/// test fails on MSVC.
+#[test]
+#[cfg(windows)]
+fn a_header_a_rule_rewrites_unchanged_in_time_is_recompiled() {
+    for (name, compiler) in [("msvc", Compiler::Msvc), ("clang", Compiler::Clang)] {
+        if !here(compiler) {
+            continue;
+        }
+        let project = Project::new()
+            .file(
+                "Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[[build.rule]]\n\
+                 inputs = [\"assets/*.tar\"]\n\
+                 command = [\"tar\", \"-xf\", \"{in}\", \"-C\", \"{gendir}\"]\n\
+                 outputs = [\"Data.H\"]\n",
+            )
+            .file(
+                "src/main.cpp",
+                "#include <cstdio>\n#include \"Data.H\"\nint main() { std::printf(\"%d\\n\", LEVEL); }\n",
+            );
+        // Two archives whose one member has the same size and stored time.
+        let stored = SystemTime::UNIX_EPOCH + Duration::from_secs(1_577_836_800);
+        for level in [1, 2] {
+            let dir = project.path().join(format!("v{level}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let header = dir.join("Data.H");
+            std::fs::write(&header, format!("#define LEVEL {level}\n")).unwrap();
+            let file = std::fs::File::options().write(true).open(&header).unwrap();
+            file.set_modified(stored).unwrap();
+            drop(file);
+            let made = Command::new("tar")
+                .args(["-cf", &format!("../v{level}.tar"), "Data.H"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        let use_level = |level: u32| {
+            std::fs::create_dir_all(project.path().join("assets")).unwrap();
+            std::fs::copy(
+                project.path().join(format!("v{level}.tar")),
+                project.path().join("assets/data.tar"),
+            )
+            .unwrap();
+        };
+        use_level(1);
+        build(&project, name);
+        assert_eq!(output(&project), "1\n", "{name}");
+        use_level(2);
+        build(&project, name);
+        assert_eq!(
+            output(&project),
+            "2\n",
+            "{name}: the compile kept the old header"
+        );
+    }
+}

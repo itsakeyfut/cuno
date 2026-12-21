@@ -158,11 +158,19 @@ struct PathId(u32);
 /// a new one is put in `Path`'s own form, its components, to find the
 /// path it spells. Hashed with XXH3, which reads long paths faster than the
 /// standard library's hasher.
-#[derive(Default)]
+///
+/// The components are compared as the host compares names. MSVC's
+/// `/sourceDependencies` reports every path it read in lowercase
+/// (`d:\proj\gen\data.h` for `D:\Proj\Gen\Data.H`), so on a host that
+/// ignores case, a compile would otherwise judge a header a rule rewrote by
+/// its old record (#1061).
 struct Interner {
+    /// How the host compares names.
+    case: NameCase,
     /// Each spelling seen, by its bytes.
     spelled: HashMap<Box<[u8]>, PathId, Xxh3DefaultBuilder>,
-    /// Each path, by the bytes of its components joined.
+    /// Each path, by the bytes of its components joined, folded as the
+    /// host compares names.
     components: HashMap<Box<[u8]>, PathId, Xxh3DefaultBuilder>,
     /// Each path as first spelled, by number.
     paths: Vec<Arc<Path>>,
@@ -172,6 +180,16 @@ struct Interner {
 }
 
 impl Interner {
+    fn new(case: NameCase) -> Interner {
+        Interner {
+            case,
+            spelled: HashMap::default(),
+            components: HashMap::default(),
+            paths: Vec::new(),
+            parents: Vec::new(),
+        }
+    }
+
     /// `path`'s number, given it the first time the path is seen in any
     /// spelling.
     fn id(&mut self, path: &Path) -> PathId {
@@ -180,7 +198,8 @@ impl Interner {
             return id;
         }
         let joined: PathBuf = path.components().collect();
-        let id = match self.components.get(joined.as_os_str().as_encoded_bytes()) {
+        let joined = self.case.fold(joined.as_os_str());
+        let id = match self.components.get(joined.as_encoded_bytes()) {
             Some(&id) => id,
             None => {
                 let parent = path
@@ -190,8 +209,7 @@ impl Interner {
                 let id = PathId(u32::try_from(self.paths.len()).expect("a build sees fewer paths"));
                 self.paths.push(Arc::from(path));
                 self.parents.push(parent);
-                self.components
-                    .insert(joined.as_os_str().as_encoded_bytes().into(), id);
+                self.components.insert(joined.as_encoded_bytes().into(), id);
                 id
             }
         };
@@ -323,7 +341,7 @@ impl Records {
         }
         Records {
             identity: bytes,
-            paths: Mutex::new(Interner::default()),
+            paths: Mutex::new(Interner::new(case)),
             known: Mutex::new(Vec::new()),
             seen: Mutex::new(Vec::new()),
             stats: AtomicUsize::new(0),
@@ -2716,6 +2734,26 @@ mod tests {
         assert!(made.status.success(), "{made:?}");
         let placed = fresh().file_place(&root.join("inc").join("x.h"));
         assert!(placed.same(&Place::of(&root.join("real"), NameCase::Insensitive)));
+    }
+
+    /// Paths are numbered as the host compares names: on a host that ignores
+    /// case, a spelling that differs only in case is the same path, as MSVC
+    /// reports every header it read in lowercase; the first spelling is the
+    /// one kept. On a host that does not ignore case, it is another path.
+    ///
+    /// Mutation: key the components without folding case; this test fails.
+    #[test]
+    fn paths_are_numbered_as_the_host_compares_names() {
+        let mut insensitive = Interner::new(NameCase::Insensitive);
+        let first = insensitive.id(Path::new("D:/Proj/Gen/Data.H"));
+        assert_eq!(insensitive.id(Path::new("d:/proj/gen/data.h")), first);
+        assert_eq!(
+            insensitive.path(first).as_ref(),
+            Path::new("D:/Proj/Gen/Data.H")
+        );
+        let mut sensitive = Interner::new(NameCase::Sensitive);
+        let upper = sensitive.id(Path::new("/proj/Data.H"));
+        assert_ne!(sensitive.id(Path::new("/proj/data.h")), upper);
     }
 
     /// A file written by a step of this build and read by a later step under
