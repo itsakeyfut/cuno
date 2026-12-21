@@ -1150,3 +1150,112 @@ fn cuno_clean_removes_a_first_unity_or_pch_build() {
         }
     }
 }
+
+/// A header a rule rewrites with the same time and size, as `tar` does when
+/// it keeps a member's stored time, is still seen as changed by the compile
+/// that reads it, on each compiler. The rule's output is `Data.H` and the
+/// source includes `data.h`: MSVC reports the header in lowercase and the
+/// Clangs as the `#include` spells it, so on every compiler the compile's
+/// spelling differs from the rule's, and the two must be one path for the
+/// rule's new hash to reach the compile (#1061). Windows only: it needs a
+/// file system that ignores case, and `tar` (`C:\Windows\System32\tar.exe`
+/// ships with Windows).
+///
+/// Mutation: never join spellings that differ in their bytes; this test
+/// fails.
+#[test]
+#[cfg(windows)]
+fn a_header_a_rule_rewrites_unchanged_in_time_is_recompiled() {
+    for (name, compiler) in [
+        ("msvc", Compiler::Msvc),
+        ("clang", Compiler::Clang),
+        ("clang-cl", Compiler::ClangCl),
+    ] {
+        if !here(compiler) {
+            continue;
+        }
+        let project = Project::new()
+            .file(
+                "Cuno.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[[build.rule]]\n\
+                 inputs = [\"assets/*.tar\"]\n\
+                 command = [\"tar\", \"-xf\", \"{in}\", \"-C\", \"{gendir}\"]\n\
+                 outputs = [\"Data.H\"]\n",
+            )
+            .file(
+                "src/main.cpp",
+                "#include <cstdio>\n#include \"data.h\"\nint main() { std::printf(\"%d\\n\", LEVEL); }\n",
+            );
+        // Two archives whose one member has the same size and stored time,
+        // so the extracted header's time and size do not tell them apart.
+        let stored = SystemTime::UNIX_EPOCH + Duration::from_secs(1_577_836_800);
+        for level in [1, 2] {
+            let dir = project.path().join(format!("v{level}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let header = dir.join("Data.H");
+            std::fs::write(&header, format!("#define LEVEL {level}\n")).unwrap();
+            let file = std::fs::File::options().write(true).open(&header).unwrap();
+            file.set_modified(stored).unwrap();
+            drop(file);
+            let made = Command::new("tar")
+                .args(["-cf", &format!("../v{level}.tar"), "Data.H"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        let use_level = |level: u32| {
+            std::fs::create_dir_all(project.path().join("assets")).unwrap();
+            std::fs::copy(
+                project.path().join(format!("v{level}.tar")),
+                project.path().join("assets/data.tar"),
+            )
+            .unwrap();
+        };
+        // Built from the project's path as written and from its short name:
+        // MSVC reports long names, so a project reached through a short one
+        // (as a temporary directory on CI is) spells every directory
+        // differently from cuno.
+        for dir in [project.path().to_owned(), short_name(project.path())] {
+            let _ = std::fs::remove_dir_all(project.path().join("target"));
+            let build_in = || {
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+                cmd.args(["build", "--compiler", name]).current_dir(&dir);
+                let run = project.run_command(cmd);
+                assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+            };
+            use_level(1);
+            build_in();
+            assert_eq!(output(&project), "1\n", "{name} in {}", dir.display());
+            use_level(2);
+            build_in();
+            assert_eq!(
+                output(&project),
+                "2\n",
+                "{name} in {}: the compile kept the old header",
+                dir.display()
+            );
+        }
+    }
+}
+
+/// `path` with each directory that has a short (8.3) name written by it,
+/// as `cmd`'s `%~s` gives it; `path` itself when none has one.
+#[cfg(windows)]
+fn short_name(path: &Path) -> std::path::PathBuf {
+    use std::os::windows::process::CommandExt;
+    // `cmd` reads its own quoting, which `arg` would escape.
+    let out = Command::new("cmd")
+        .raw_arg(format!(
+            "/C for %I in (\"{}\") do @echo %~sI",
+            path.display()
+        ))
+        .output()
+        .unwrap();
+    let short = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if out.status.success() && !short.is_empty() {
+        std::path::PathBuf::from(short)
+    } else {
+        path.to_owned()
+    }
+}
