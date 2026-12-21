@@ -2025,6 +2025,38 @@ mod tests {
         assert!(!fresh().up_to_date(&case.step));
     }
 
+    /// A file a step must write besides its output (a rule's second output,
+    /// a shared library's import library) is needed for the step to count
+    /// as done: missing, or a directory in its place, the step runs.
+    ///
+    /// Mutation: leave `also_required` out of the check in `Records::check`;
+    /// this test fails.
+    #[test]
+    fn what_a_step_also_writes_is_needed_for_it_to_be_done() {
+        let (case, _) = recorded();
+        let also = case.input.with_file_name("a.lib");
+        fs::write(&also, "lib").unwrap();
+        let step = Step {
+            kind: StepKind::Rule {
+                input: case.input.clone(),
+                also: vec![also.clone()],
+                then: Vec::new(),
+                beside: false,
+                dir: case.input.clone(),
+            },
+            ..case.step.clone()
+        };
+        let records = fresh();
+        records
+            .record(&step, std::slice::from_ref(&case.input), &[], later())
+            .unwrap();
+        assert!(fresh().up_to_date(&step));
+        fs::remove_file(&also).unwrap();
+        assert!(!fresh().up_to_date(&step));
+        fs::create_dir(&also).unwrap();
+        assert!(!fresh().up_to_date(&step));
+    }
+
     /// An input path containing a space, and an input recorded twice, are
     /// read back as they were written.
     ///
