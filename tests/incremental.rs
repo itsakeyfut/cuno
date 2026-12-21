@@ -1153,16 +1153,24 @@ fn cuno_clean_removes_a_first_unity_or_pch_build() {
 
 /// A header a rule rewrites with the same time and size, as `tar` does when
 /// it keeps a member's stored time, is still seen as changed by the compile
-/// that reads it, on each compiler. MSVC reports the header in lowercase,
-/// so the generated `Data.H` is read as `data.h`: the two spellings must be
-/// one path for the rule's new hash to reach the compile (#1061).
+/// that reads it, on each compiler. The rule's output is `Data.H` and the
+/// source includes `data.h`: MSVC reports the header in lowercase and the
+/// Clangs as the `#include` spells it, so on every compiler the compile's
+/// spelling differs from the rule's, and the two must be one path for the
+/// rule's new hash to reach the compile (#1061). Windows only: it needs a
+/// file system that ignores case, and `tar` (`C:\Windows\System32\tar.exe`
+/// ships with Windows).
 ///
-/// Mutation: number paths by their components without folding case; this
-/// test fails on MSVC.
+/// Mutation: never join spellings that differ in their bytes; this test
+/// fails.
 #[test]
 #[cfg(windows)]
 fn a_header_a_rule_rewrites_unchanged_in_time_is_recompiled() {
-    for (name, compiler) in [("msvc", Compiler::Msvc), ("clang", Compiler::Clang)] {
+    for (name, compiler) in [
+        ("msvc", Compiler::Msvc),
+        ("clang", Compiler::Clang),
+        ("clang-cl", Compiler::ClangCl),
+    ] {
         if !here(compiler) {
             continue;
         }
@@ -1176,9 +1184,10 @@ fn a_header_a_rule_rewrites_unchanged_in_time_is_recompiled() {
             )
             .file(
                 "src/main.cpp",
-                "#include <cstdio>\n#include \"Data.H\"\nint main() { std::printf(\"%d\\n\", LEVEL); }\n",
+                "#include <cstdio>\n#include \"data.h\"\nint main() { std::printf(\"%d\\n\", LEVEL); }\n",
             );
-        // Two archives whose one member has the same size and stored time.
+        // Two archives whose one member has the same size and stored time,
+        // so the extracted header's time and size do not tell them apart.
         let stored = SystemTime::UNIX_EPOCH + Duration::from_secs(1_577_836_800);
         for level in [1, 2] {
             let dir = project.path().join(format!("v{level}"));

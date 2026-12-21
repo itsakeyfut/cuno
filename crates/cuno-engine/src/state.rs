@@ -159,19 +159,28 @@ struct PathId(u32);
 /// path it spells. Hashed with XXH3, which reads long paths faster than the
 /// standard library's hasher.
 ///
-/// The components are compared as the host compares names. MSVC's
-/// `/sourceDependencies` reports every path it read in lowercase
-/// (`d:\proj\gen\data.h` for `D:\Proj\Gen\Data.H`), so on a host that
-/// ignores case, a compile would otherwise judge a header a rule rewrote by
-/// its old record (#1061).
+/// A spelling that differs from a known one only in case is one path when
+/// the file system says so. A compile reports the files it read in its own
+/// spelling: MSVC's `/sourceDependencies` in lowercase (`d:\proj\gen\data.h`
+/// for `D:\Proj\Gen\Data.H`), and clang as the `#include` and `-I` were
+/// written. A rule's output is known by the spelling cuno gave it. With two
+/// numbers for one file, the stamp [`Records::produced`] takes after the rule
+/// runs never reaches the compile's check, which trusts its old record by
+/// time and size (#1061). The host's case folding alone is not enough to
+/// join them: `char::to_uppercase` folds pairs NTFS keeps apart (`i` and
+/// `ı`, `σ` and `ς`), and a directory or volume may be case-sensitive on a
+/// host that is not, so two files would share one record entry.
 struct Interner {
-    /// How the host compares names.
+    /// How the host compares names, which decides which spellings are
+    /// worth asking the file system about.
     case: NameCase,
     /// Each spelling seen, by its bytes.
     spelled: HashMap<Box<[u8]>, PathId, Xxh3DefaultBuilder>,
-    /// Each path, by the bytes of its components joined, folded as the
-    /// host compares names.
+    /// Each path, by the bytes of its components joined.
     components: HashMap<Box<[u8]>, PathId, Xxh3DefaultBuilder>,
+    /// The paths whose components, joined and folded as the host compares
+    /// names, are these bytes: the candidates a new spelling may be.
+    folded: HashMap<Box<[u8]>, Vec<PathId>, Xxh3DefaultBuilder>,
     /// Each path as first spelled, by number.
     paths: Vec<Arc<Path>>,
     /// The number of each path's directory, by number; `None` for a path
@@ -185,6 +194,7 @@ impl Interner {
             case,
             spelled: HashMap::default(),
             components: HashMap::default(),
+            folded: HashMap::default(),
             paths: Vec::new(),
             parents: Vec::new(),
         }
@@ -198,23 +208,46 @@ impl Interner {
             return id;
         }
         let joined: PathBuf = path.components().collect();
-        let joined = self.case.fold(joined.as_os_str());
-        let id = match self.components.get(joined.as_encoded_bytes()) {
+        let folded = self.case.fold(joined.as_os_str());
+        let (joined, folded) = (
+            joined.as_os_str().as_encoded_bytes(),
+            folded.as_encoded_bytes(),
+        );
+        let id = match self.components.get(joined) {
             Some(&id) => id,
-            None => {
-                let parent = path
-                    .parent()
-                    .filter(|dir| !dir.as_os_str().is_empty())
-                    .map(|dir| self.id(dir));
-                let id = PathId(u32::try_from(self.paths.len()).expect("a build sees fewer paths"));
-                self.paths.push(Arc::from(path));
-                self.parents.push(parent);
-                self.components.insert(joined.as_encoded_bytes().into(), id);
-                id
-            }
+            None => match self.same_file_as(path, folded) {
+                Some(id) => id,
+                None => {
+                    let parent = path
+                        .parent()
+                        .filter(|dir| !dir.as_os_str().is_empty())
+                        .map(|dir| self.id(dir));
+                    let id =
+                        PathId(u32::try_from(self.paths.len()).expect("a build sees fewer paths"));
+                    self.paths.push(Arc::from(path));
+                    self.parents.push(parent);
+                    self.components.insert(joined.into(), id);
+                    self.folded.entry(folded.into()).or_default().push(id);
+                    id
+                }
+            },
         };
         self.spelled.insert(bytes.into(), id);
         id
+    }
+
+    /// The known path that `path`, a spelling folding to `folded`, is the
+    /// same file as, asked of the file system: both resolved to the names it
+    /// stores. `None` when no known path folds the same, or when either
+    /// cannot be resolved (a file that is not there yet), which keeps the
+    /// two apart as they were before folding was considered.
+    fn same_file_as(&self, path: &Path, folded: &[u8]) -> Option<PathId> {
+        let candidates = self.folded.get(folded)?;
+        let real = std::fs::canonicalize(path).ok()?;
+        candidates
+            .iter()
+            .copied()
+            .find(|&id| std::fs::canonicalize(self.path(id)).is_ok_and(|other| other == real))
     }
 
     /// The path numbered `id`, as first spelled.
@@ -2736,24 +2769,54 @@ mod tests {
         assert!(placed.same(&Place::of(&root.join("real"), NameCase::Insensitive)));
     }
 
-    /// Paths are numbered as the host compares names: on a host that ignores
-    /// case, a spelling that differs only in case is the same path, as MSVC
-    /// reports every header it read in lowercase; the first spelling is the
-    /// one kept. On a host that does not ignore case, it is another path.
+    /// Two spellings that fold alike as the host compares names are one path
+    /// only when the file system resolves them to one file: `Gen/Data.H`
+    /// and `gen/data.h` on Windows, as MSVC reports a header it read. `i.h`
+    /// and `ı.h`, which `char::to_uppercase` folds alike, are two files on
+    /// every file system and stay two paths, as does a spelling of a file
+    /// that is not there. The first spelling is the one kept.
     ///
-    /// Mutation: key the components without folding case; this test fails.
+    /// Mutations:
+    /// - join every spelling that folds alike without asking the file system
+    /// - never join spellings that differ in their bytes
+    ///
+    /// Each makes this test fail (the second on Windows).
     #[test]
-    fn paths_are_numbered_as_the_host_compares_names() {
-        let mut insensitive = Interner::new(NameCase::Insensitive);
-        let first = insensitive.id(Path::new("D:/Proj/Gen/Data.H"));
-        assert_eq!(insensitive.id(Path::new("d:/proj/gen/data.h")), first);
-        assert_eq!(
-            insensitive.path(first).as_ref(),
-            Path::new("D:/Proj/Gen/Data.H")
-        );
-        let mut sensitive = Interner::new(NameCase::Sensitive);
-        let upper = sensitive.id(Path::new("/proj/Data.H"));
-        assert_ne!(sensitive.id(Path::new("/proj/data.h")), upper);
+    fn spellings_are_one_path_when_the_file_system_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("Gen")).unwrap();
+        for name in ["Gen/Data.H", "i.h", "\u{131}.h"] {
+            std::fs::write(root.join(name), name).unwrap();
+        }
+        let mut paths = Interner::new(NameCase::Insensitive);
+        let first = paths.id(&root.join("Gen").join("Data.H"));
+        assert_eq!(paths.path(first).as_ref(), root.join("Gen").join("Data.H"));
+        #[cfg(windows)]
+        assert_eq!(paths.id(&root.join("gen").join("data.h")), first);
+        let dotted = paths.id(&root.join("i.h"));
+        assert_ne!(paths.id(&root.join("\u{131}.h")), dotted);
+        let missing = paths.id(&root.join("Gen").join("Gone.H"));
+        assert_ne!(paths.id(&root.join("gen").join("gone.h")), missing);
+    }
+
+    /// A build's records number paths as its host compares names: on a host
+    /// that ignores case a compile's lowercase spelling is the file cuno
+    /// wrote, and on one that does not it is another path.
+    ///
+    /// Mutation: give the records' interner a fixed `NameCase` rather than
+    /// the one the build was given; this test fails.
+    #[cfg(windows)]
+    #[test]
+    fn records_number_paths_as_their_host_compares_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let header = dir.path().join("Data.H");
+        std::fs::write(&header, "").unwrap();
+        let lower = dir.path().join("data.h");
+        let insensitive = fresh();
+        assert_eq!(insensitive.id(&header), insensitive.id(&lower));
+        let sensitive = Records::new([OsStr::new("19.52")], &[], NameCase::Sensitive);
+        assert_ne!(sensitive.id(&header), sensitive.id(&lower));
     }
 
     /// A file written by a step of this build and read by a later step under
