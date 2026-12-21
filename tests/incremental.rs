@@ -1321,3 +1321,35 @@ fn a_build_answers_from_the_gathered_records() {
     drop(file);
     assert_eq!(ran(&build(&project, name)), (vec![], false));
 }
+
+/// A header edited through another of its names (a hard link outside the
+/// project's sources), keeping its size, is recompiled into what reads it,
+/// with the gathered records file in use. A directory listing reports the
+/// link's old time and size; the records' stat must not.
+///
+/// Mutation: compare an input by its size alone in `read_meta` (time 0);
+/// this test fails.
+#[test]
+fn a_header_edited_through_a_hard_link_is_recompiled() {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
+        return;
+    }
+    let project = package("");
+    let header = project.path().join("src/inc dir/内側.h");
+    let shared = project.path().join("shared.h");
+    std::fs::rename(&header, &shared).unwrap();
+    std::fs::hard_link(&shared, &header).unwrap();
+    build(&project, name);
+    let debug = project.path().join("target").join("debug");
+    // Dated an hour back, so they are settled when the next build reads them.
+    let back = SystemTime::now() - Duration::from_secs(3600);
+    for record in records_under(&debug) {
+        set_time(&record, back);
+    }
+    assert_eq!(ran(&build(&project, name)), (vec![], false));
+    assert!(debug.join(".cuno-records").is_file());
+    std::fs::write(&shared, "#pragma once\n#define INNER 7\n").unwrap();
+    assert_eq!(ran(&build(&project, name)), (vec!["main", "one"], true));
+    assert_eq!(output(&project), "7 7 2\n");
+}
