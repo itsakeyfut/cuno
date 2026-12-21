@@ -53,8 +53,9 @@ pub(super) struct Memory {
     loaded: Mutex<HashMap<PathBuf, Entry>>,
     /// The entries this build used or read, to be saved.
     kept: Mutex<HashMap<PathBuf, Entry>>,
-    /// Whether the file would hold something other than it does.
-    changed: AtomicBool,
+    /// Whether this build read an entry a later build can use that the
+    /// file does not hold usable: only then is the file worth writing.
+    useful: AtomicBool,
 }
 
 impl Memory {
@@ -84,7 +85,7 @@ impl Memory {
             start,
             loaded: Mutex::new(loaded),
             kept: Mutex::new(HashMap::new()),
-            changed: AtomicBool::new(false),
+            useful: AtomicBool::new(false),
         })
     }
 
@@ -98,9 +99,6 @@ impl Memory {
             .unwrap_or_else(|e| e.into_inner())
             .remove(output);
         let usable = entry.filter(|e| e.witness == now && e.witness.modified + SETTLED <= e.read);
-        if usable.is_none() {
-            self.changed.store(true, Ordering::Relaxed);
-        }
         usable.map(|e| (e.record, e.read))
     }
 
@@ -113,8 +111,8 @@ impl Memory {
         witness: Meta,
         read: Option<u128>,
     ) {
-        if read.is_none() {
-            self.changed.store(true, Ordering::Relaxed);
+        if read.is_none() && self.settled(witness) {
+            self.useful.store(true, Ordering::Relaxed);
         }
         let entry = Entry {
             record,
@@ -124,22 +122,25 @@ impl Memory {
         (self.kept.lock().unwrap_or_else(|e| e.into_inner())).insert(output.to_owned(), entry);
     }
 
-    /// Notes that the per-step record of `output` was rewritten during the
-    /// check, so the save reads it back.
-    pub(super) fn rewritten(&self) {
-        self.changed.store(true, Ordering::Relaxed);
+    /// Whether an entry whose record has `witness`, read by this build, can
+    /// be used by a later one. A record written within two seconds of this
+    /// build's start cannot: until then a later build reads it.
+    fn settled(&self, witness: Meta) -> bool {
+        witness.modified + SETTLED <= self.start
     }
 
     /// Writes the file: the entries this build kept; for each of `outputs`
-    /// not kept (a step that ran), its per-step record, stat'ed then read;
-    /// and every loaded entry not asked for whose per-step record still has
-    /// its witness. Nothing is written when nothing would change; a write
-    /// that fails only costs the next build reading the per-step records.
+    /// not kept whose per-step record is already settled, that record,
+    /// stat'ed then read; and every loaded entry not asked for whose
+    /// per-step record still has its witness. It is written only when it
+    /// gains an entry a later build can use: right after steps ran, no new
+    /// entry is settled, and the build costs no more than reading the
+    /// records. A write that fails only costs the next build reading them.
     pub(super) fn save(&self, outputs: &[&Path], paths: &Mutex<Interner>) {
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
         let loaded = std::mem::take(&mut *self.loaded.lock().unwrap_or_else(|e| e.into_inner()));
         let mut paths = paths.lock().unwrap_or_else(|e| e.into_inner());
-        let mut changed = self.changed.load(Ordering::Relaxed);
+        let mut useful = self.useful.load(Ordering::Relaxed);
         for &output in outputs {
             if kept.contains_key(output) {
                 continue;
@@ -150,13 +151,16 @@ impl Memory {
             let Ok(witness) = read_meta(&state) else {
                 continue;
             };
+            if !self.settled(witness) {
+                continue;
+            }
             let Ok(text) = fs::read_to_string(&state) else {
                 continue;
             };
             let Some(record) = parse(&text, &mut |path| paths.id(Path::new(path))) else {
                 continue;
             };
-            changed = true;
+            useful = true;
             let entry = Entry {
                 record,
                 witness,
@@ -170,11 +174,9 @@ impl Memory {
             }
             if read_meta(&state_path(&output)).is_ok_and(|now| now == entry.witness) {
                 kept.insert(output, entry);
-            } else {
-                changed = true;
             }
         }
-        if !changed {
+        if !useful {
             return;
         }
         let Some(text) = to_text(&kept, &paths) else {

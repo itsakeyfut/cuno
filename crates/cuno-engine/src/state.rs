@@ -525,9 +525,9 @@ impl Records {
         }
         let printed = !record.no_output;
         match (&self.memory, witness) {
-            // Rewritten above, so what the memory would keep is not what
-            // the file holds: the save reads it back.
-            (Some(memory), Some(_)) if moved => memory.rewritten(),
+            // Rewritten above, so the record is no longer what was read:
+            // nothing is kept, and a later build reads it once it settles.
+            (Some(_), Some(_)) if moved => {}
             (Some(memory), Some(witness)) => memory.keep(&step.output, record, witness, read_at),
             _ => {}
         }
@@ -1718,6 +1718,23 @@ mod tests {
         assert_eq!(remembered_build(memory.path(), &[&case.step]), [false]);
     }
 
+    /// A build right after its record was written gains nothing a later
+    /// build could use, so it writes no file: its checks cost what they did
+    /// without the memory.
+    ///
+    /// Mutations:
+    /// - keep an entry read before its record settled
+    /// - save whether or not an entry was gained
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn nothing_is_saved_before_a_record_settles() {
+        let (case, _) = recorded();
+        let memory = tempfile::tempdir().unwrap();
+        assert_eq!(remembered_build(memory.path(), &[&case.step]), [true]);
+        assert!(!memory.path().join(memory::FILE).exists());
+    }
+
     /// A save keeps another graph's entries while their record is
     /// unchanged and drops them once it changed; a build whose checks all
     /// used entries unchanged writes nothing.
@@ -1752,7 +1769,10 @@ mod tests {
         garble(&state_path(&b.step.output));
         assert_eq!(remembered_build(memory.path(), &[&b.step]), [true]);
         // `b`'s record changes while a build of `a` alone saves: dropped.
+        // A save drops it: one happens when the build of `a` reads a's
+        // record again, settled.
         set_time(&state_path(&b.step.output), 2_000);
+        set_time(&state_path(&a.step.output), 1_500);
         assert_eq!(remembered_build(memory.path(), &[&a.step]), [true]);
         let saved = fs::read_to_string(&file).unwrap();
         assert!(!saved.contains(b.step.output.to_str().unwrap()), "{saved}");
