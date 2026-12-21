@@ -20,6 +20,7 @@ pub mod quoting;
 pub mod rewrite;
 pub mod scratch;
 mod shell;
+pub mod stat;
 
 pub use env::{Env, NameCase};
 pub use error::{CunoError, ExitClass};

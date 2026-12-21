@@ -480,8 +480,12 @@ impl Records {
         // A DLL's import library too (`docs/en/specs/build.md`, "Building a
         // library").
         if record.command != self.command(step)
-            || !step.output.is_file()
-            || step.kind.also_required().iter().any(|f| !f.is_file())
+            || !cuno_core::stat::is_file(&step.output)
+            || step
+                .kind
+                .also_required()
+                .iter()
+                .any(|f| !cuno_core::stat::is_file(f))
         {
             return None;
         }
@@ -1252,13 +1256,10 @@ pub fn start_probe(output: &Path) -> Option<u128> {
 
 /// `path`'s modification time and size, from the file system.
 fn read_meta(path: &Path) -> io::Result<Meta> {
-    let meta = fs::metadata(path)?;
+    let stat = cuno_core::stat::file_stat(path)?;
     Ok(Meta {
-        modified: meta
-            .modified()?
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos()),
-        size: meta.len(),
+        modified: stat.modified,
+        size: stat.size,
     })
 }
 
