@@ -1754,6 +1754,8 @@ mod tests {
         // `b`'s record changes while a build of `a` alone saves: dropped.
         set_time(&state_path(&b.step.output), 2_000);
         assert_eq!(remembered_build(memory.path(), &[&a.step]), [true]);
+        let saved = fs::read_to_string(&file).unwrap();
+        assert!(!saved.contains(b.step.output.to_str().unwrap()), "{saved}");
         assert_eq!(remembered_build(memory.path(), &[&b.step]), [false]);
     }
 
