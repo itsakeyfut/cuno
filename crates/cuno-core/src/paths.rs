@@ -92,18 +92,14 @@ pub fn lexical(path: &Path) -> PathBuf {
 pub struct Place {
     /// The path as the file system names it: see [`Place::of`].
     real: PathBuf,
-    /// Each part of `real` as compared when both sides were spelled by the
-    /// file system: as spelled for the leading `spelled` parts, folded for
-    /// the rest.
+    /// Each part of `real`: as the file system spells it for the leading
+    /// `spelled` parts, folded as the host compares names for the rest.
     parts: Vec<String>,
-    /// Each part of `real` folded as the host compares names, compared
-    /// when either side holds the part only as written.
-    folded: Vec<String>,
     /// How many leading parts of `real` exist, and so are spelled as the
     /// file system spells them.
     spelled: usize,
-    /// How the host compares names, for a part [`Place::listed_child`]
-    /// adds.
+    /// How the host compares names, to fold a spelled part when it is
+    /// compared with one held only as written.
     case: NameCase,
 }
 
@@ -125,15 +121,10 @@ impl Place {
             .enumerate()
             .map(|(i, component)| part(component, if i < spelled { None } else { Some(case) }))
             .collect();
-        let folded = real
-            .components()
-            .map(|component| part(component, Some(case)))
-            .collect();
         Place {
             spelled: spelled.min(parts.len()),
             real,
             parts,
-            folded,
             case,
         }
     }
@@ -151,24 +142,35 @@ impl Place {
         real.push(name);
         let mut parts = self.parts.clone();
         parts.push(part(Component::Normal(name), None));
-        let mut folded = self.folded.clone();
-        folded.push(part(Component::Normal(name), Some(self.case)));
         Some(Place {
             spelled: parts.len(),
             real,
             parts,
-            folded,
             case: self.case,
         })
     }
 
     /// Whether part `i` of `self` and part `i` of `other` are one name: as
-    /// spelled when the file system spelled both, folded otherwise.
+    /// spelled when the file system spelled both, folded otherwise. Folding
+    /// a spelled part allocates, so it is done only here, where one side is
+    /// held as written, which is rare.
     fn part_eq(&self, other: &Place, i: usize) -> bool {
         if i < self.spelled && i < other.spelled {
             self.parts[i] == other.parts[i]
         } else {
-            self.folded[i] == other.folded[i]
+            self.folded(i) == other.folded(i)
+        }
+    }
+
+    /// Part `i` folded as the host compares names.
+    fn folded(&self, i: usize) -> std::borrow::Cow<'_, str> {
+        if i < self.spelled {
+            fold(OsStr::new(&self.parts[i]), self.case)
+                .to_string_lossy()
+                .into_owned()
+                .into()
+        } else {
+            self.parts[i].as_str().into()
         }
     }
 
@@ -200,7 +202,6 @@ impl Place {
         Some(Place {
             real,
             parts: self.parts[..len].to_vec(),
-            folded: self.folded[..len].to_vec(),
             spelled: self.spelled.min(len),
             case: self.case,
         })
@@ -222,7 +223,10 @@ impl Eq for Place {}
 /// the hash, or two places a set should hold as one hash apart.
 impl std::hash::Hash for Place {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.folded.hash(state);
+        self.parts.len().hash(state);
+        for i in 0..self.parts.len() {
+            self.folded(i).hash(state);
+        }
     }
 }
 
