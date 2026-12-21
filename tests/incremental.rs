@@ -1212,15 +1212,50 @@ fn a_header_a_rule_rewrites_unchanged_in_time_is_recompiled() {
             )
             .unwrap();
         };
-        use_level(1);
-        build(&project, name);
-        assert_eq!(output(&project), "1\n", "{name}");
-        use_level(2);
-        build(&project, name);
-        assert_eq!(
-            output(&project),
-            "2\n",
-            "{name}: the compile kept the old header"
-        );
+        // Built from the project's path as written and from its short name:
+        // MSVC reports long names, so a project reached through a short one
+        // (as a temporary directory on CI is) spells every directory
+        // differently from cuno.
+        for dir in [project.path().to_owned(), short_name(project.path())] {
+            let _ = std::fs::remove_dir_all(project.path().join("target"));
+            let build_in = || {
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+                cmd.args(["build", "--compiler", name]).current_dir(&dir);
+                let run = project.run_command(cmd);
+                assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+            };
+            use_level(1);
+            build_in();
+            assert_eq!(output(&project), "1\n", "{name} in {}", dir.display());
+            use_level(2);
+            build_in();
+            assert_eq!(
+                output(&project),
+                "2\n",
+                "{name} in {}: the compile kept the old header",
+                dir.display()
+            );
+        }
+    }
+}
+
+/// `path` with each directory that has a short (8.3) name written by it,
+/// as `cmd`'s `%~s` gives it; `path` itself when none has one.
+#[cfg(windows)]
+fn short_name(path: &Path) -> std::path::PathBuf {
+    use std::os::windows::process::CommandExt;
+    // `cmd` reads its own quoting, which `arg` would escape.
+    let out = Command::new("cmd")
+        .raw_arg(format!(
+            "/C for %I in (\"{}\") do @echo %~sI",
+            path.display()
+        ))
+        .output()
+        .unwrap();
+    let short = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if out.status.success() && !short.is_empty() {
+        std::path::PathBuf::from(short)
+    } else {
+        path.to_owned()
     }
 }

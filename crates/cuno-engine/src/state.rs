@@ -159,28 +159,34 @@ struct PathId(u32);
 /// path it spells. Hashed with XXH3, which reads long paths faster than the
 /// standard library's hasher.
 ///
-/// A spelling that differs from a known one only in case is one path when
-/// the file system says so. A compile reports the files it read in its own
-/// spelling: MSVC's `/sourceDependencies` in lowercase (`d:\proj\gen\data.h`
-/// for `D:\Proj\Gen\Data.H`), and clang as the `#include` and `-I` were
-/// written. A rule's output is known by the spelling cuno gave it. With two
-/// numbers for one file, the stamp [`Records::produced`] takes after the rule
-/// runs never reaches the compile's check, which trusts its old record by
-/// time and size (#1061). The host's case folding alone is not enough to
-/// join them: `char::to_uppercase` folds pairs NTFS keeps apart (`i` and
-/// `ı`, `σ` and `ς`), and a directory or volume may be case-sensitive on a
-/// host that is not, so two files would share one record entry.
+/// On a host that ignores case, a spelling the components do not match is
+/// one path with a known one when the file system resolves both to the same
+/// name. A compile reports the files it read in its own spelling: MSVC's
+/// `/sourceDependencies` in lowercase and with long names
+/// (`c:\users\runneradmin\...` for `C:\Users\RUNNER~1\...`), and clang as
+/// the `#include` and `-I` were written. A rule's output is known by the
+/// spelling cuno gave it. With two numbers for one file, the stamp
+/// [`Records::produced`] takes after the rule runs never reaches the
+/// compile's check, which trusts its old record by time and size (#1061).
+/// The candidates are the known paths with the same file name, folded as
+/// the host compares names, so that a short directory name still finds
+/// the file; folding is never trusted alone, because `char::to_uppercase`
+/// folds pairs NTFS keeps apart (`i` and `ı`, `σ` and `ς`), and a
+/// directory may be case-sensitive on a host that is not.
 struct Interner {
-    /// How the host compares names, which decides which spellings are
-    /// worth asking the file system about.
+    /// How the host compares names: on a host that does not ignore case,
+    /// spellings are never joined through the file system.
     case: NameCase,
     /// Each spelling seen, by its bytes.
     spelled: HashMap<Box<[u8]>, PathId, Xxh3DefaultBuilder>,
     /// Each path, by the bytes of its components joined.
     components: HashMap<Box<[u8]>, PathId, Xxh3DefaultBuilder>,
-    /// The paths whose components, joined and folded as the host compares
-    /// names, are these bytes: the candidates a new spelling may be.
+    /// The paths whose file name, folded as the host compares names, is
+    /// these bytes: the candidates a new spelling may be.
     folded: HashMap<Box<[u8]>, Vec<PathId>, Xxh3DefaultBuilder>,
+    /// Each candidate's name as the file system stores it, once asked;
+    /// `None` when it could not be resolved.
+    real: HashMap<PathId, Option<PathBuf>>,
     /// Each path as first spelled, by number.
     paths: Vec<Arc<Path>>,
     /// The number of each path's directory, by number; `None` for a path
@@ -195,6 +201,7 @@ impl Interner {
             spelled: HashMap::default(),
             components: HashMap::default(),
             folded: HashMap::default(),
+            real: HashMap::new(),
             paths: Vec::new(),
             parents: Vec::new(),
         }
@@ -208,11 +215,11 @@ impl Interner {
             return id;
         }
         let joined: PathBuf = path.components().collect();
-        let folded = self.case.fold(joined.as_os_str());
-        let (joined, folded) = (
-            joined.as_os_str().as_encoded_bytes(),
-            folded.as_encoded_bytes(),
-        );
+        let folded = (path.file_name())
+            .filter(|_| self.case == NameCase::Insensitive)
+            .map(|name| self.case.fold(name));
+        let folded = folded.as_ref().map(|name| name.as_encoded_bytes());
+        let joined = joined.as_os_str().as_encoded_bytes();
         let id = match self.components.get(joined) {
             Some(&id) => id,
             None => match self.same_file_as(path, folded) {
@@ -227,7 +234,9 @@ impl Interner {
                     self.paths.push(Arc::from(path));
                     self.parents.push(parent);
                     self.components.insert(joined.into(), id);
-                    self.folded.entry(folded.into()).or_default().push(id);
+                    if let Some(folded) = folded {
+                        self.folded.entry(folded.into()).or_default().push(id);
+                    }
                     id
                 }
             },
@@ -236,18 +245,22 @@ impl Interner {
         id
     }
 
-    /// The known path that `path`, a spelling folding to `folded`, is the
-    /// same file as, asked of the file system: both resolved to the names it
-    /// stores. `None` when no known path folds the same, or when either
-    /// cannot be resolved (a file that is not there yet), which keeps the
-    /// two apart as they were before folding was considered.
-    fn same_file_as(&self, path: &Path, folded: &[u8]) -> Option<PathId> {
-        let candidates = self.folded.get(folded)?;
+    /// The known path that `path`, whose file name folds to `folded`, is
+    /// the same file as, asked of the file system: both resolved to the
+    /// names it stores. `None` when no known path's name folds the same, or
+    /// when either cannot be resolved (a file that is not there yet), which
+    /// keeps the two apart as every spelling was before #1061.
+    fn same_file_as(&mut self, path: &Path, folded: Option<&[u8]>) -> Option<PathId> {
+        let candidates = self.folded.get(folded?)?.clone();
         let real = std::fs::canonicalize(path).ok()?;
-        candidates
-            .iter()
-            .copied()
-            .find(|&id| std::fs::canonicalize(self.path(id)).is_ok_and(|other| other == real))
+        candidates.into_iter().find(|&id| {
+            let known = Arc::clone(self.path(id));
+            let other = self
+                .real
+                .entry(id)
+                .or_insert_with(|| std::fs::canonicalize(&known).ok());
+            other.as_ref() == Some(&real)
+        })
     }
 
     /// The path numbered `id`, as first spelled.
