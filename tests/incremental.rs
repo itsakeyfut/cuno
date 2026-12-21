@@ -1259,3 +1259,65 @@ fn short_name(path: &Path) -> std::path::PathBuf {
         path.to_owned()
     }
 }
+
+/// Every `.cuno-state` file under `dir`.
+fn records_under(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut dirs = vec![dir.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.to_string_lossy().ends_with(".cuno-state") {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// A build gathers the profile's records in `target/debug/.cuno-records`
+/// once they have settled, and a later build answers its checks from that
+/// file: with a step's own record garbled, its time and size kept, the step
+/// is still found up to date, as only the gathered file could say
+/// (`build.md`, "Deciding what changed", "The file that collects the
+/// records").
+///
+/// Mutations:
+/// - never open the gathered file for a build
+/// - never save it
+/// - keep it in a directory other than the profile's
+///
+/// Each makes this test fail.
+#[test]
+fn a_build_answers_from_the_gathered_records() {
+    let (name, compiler) = HOST;
+    if !here(compiler) {
+        return;
+    }
+    let project = package("");
+    build(&project, name);
+    let debug = project.path().join("target").join("debug");
+    // Dated an hour back, so they are settled when the next build reads them.
+    let back = SystemTime::now() - Duration::from_secs(3600);
+    for record in records_under(&debug) {
+        let file = std::fs::File::options().write(true).open(&record).unwrap();
+        file.set_modified(back).unwrap();
+    }
+    assert_eq!(ran(&build(&project, name)), (vec![], false));
+    assert!(debug.join(".cuno-records").is_file());
+    let main_record = records_under(&debug)
+        .into_iter()
+        .find(|r| r.to_string_lossy().contains("main.cpp"))
+        .unwrap();
+    let size = std::fs::metadata(&main_record).unwrap().len() as usize;
+    std::fs::write(&main_record, "x".repeat(size)).unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&main_record)
+        .unwrap();
+    file.set_modified(back).unwrap();
+    drop(file);
+    assert_eq!(ran(&build(&project, name)), (vec![], false));
+}

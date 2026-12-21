@@ -19,18 +19,23 @@ use super::{
 /// The file's name in the profile directory.
 pub(super) const FILE: &str = ".cuno-records";
 
-/// The file whose creation time is the build's start by the file system's
-/// clock.
+/// The file whose modification time, set when it is made, is the build's
+/// start by the file system's clock.
 pub(super) const PROBE: &str = ".cuno-records-start";
 
 /// How much older than its read time an entry's record must be for the
 /// entry to be used: a file system with a 2-second clock (FAT32) gives a
 /// record rewritten within one tick the time it had, so only a record
 /// already a tick older when read cannot be rewritten unseen afterwards.
-const SETTLED: u128 = 2_000_000_000;
+/// The same tick is why `SETTLE` in `state.rs` widens a step's start.
+const SETTLED: u128 = super::SETTLE.as_nanos();
 
-/// The file's first line: another cuno's file is read as empty.
-const HEADER: &str = concat!("cuno-records ", env!("CARGO_PKG_VERSION"));
+/// The file's first line: the format's number, raised whenever a field's
+/// meaning changes, and the cuno that wrote it. A file of another format
+/// or another cuno is read as empty: two builds of one cuno version with
+/// different formats can share an output directory while the format is
+/// worked on (#1066).
+const HEADER: &str = concat!("cuno-records 1 ", env!("CARGO_PKG_VERSION"));
 
 /// One step's record as the file holds it.
 #[derive(Clone)]
@@ -53,8 +58,8 @@ pub(super) struct Memory {
     loaded: Mutex<HashMap<PathBuf, Entry>>,
     /// The entries this build used or read, to be saved.
     kept: Mutex<HashMap<PathBuf, Entry>>,
-    /// Whether this build read an entry a later build can use that the
-    /// file does not hold usable: only then is the file worth writing.
+    /// Whether the file would gain an entry a later build can use, read by
+    /// this build from a settled per-step record: only then is it written.
     useful: AtomicBool,
 }
 
@@ -64,8 +69,10 @@ impl Memory {
     /// no entry could be judged settled, so none is used or saved.
     pub(super) fn open(dir: &Path, paths: &Mutex<Interner>) -> Option<Memory> {
         let probe = dir.join(PROBE);
-        // Made new rather than rewritten: an empty file written over an
-        // empty one keeps its time on Windows.
+        // Removed and made new, as `start_probe` makes a step's probe, so
+        // that its time is this build's and nothing at its name (a link) is
+        // written through. `start_probe` names its file after an output,
+        // which this probe has none of.
         match fs::remove_file(&probe) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return None,
             _ => {}
@@ -89,9 +96,11 @@ impl Memory {
         })
     }
 
-    /// The record of the step writing `output`, when the entry for it may
-    /// stand in for reading its per-step record, whose stat is `now`, and
-    /// the time the entry was read. An entry that may not is dropped.
+    /// The entry for `output`, as the pair of its record and its read time,
+    /// when it may stand in for reading the per-step record whose stat is
+    /// `now`: the stat is the witness, and the witness is settled. The entry
+    /// is taken out of the loaded ones either way, so the save does not
+    /// keep one that was refused.
     pub(super) fn take(&self, output: &Path, now: Meta) -> Option<(Record<PathId>, u128)> {
         let entry = self
             .loaded
@@ -103,7 +112,9 @@ impl Memory {
     }
 
     /// Keeps `record`, found up to date, with the stat of its per-step
-    /// record taken before it was read and the time it was read.
+    /// record taken before it was read and, for an entry the memory gave,
+    /// the time it was read. A record this build read itself gets this
+    /// build's start, and makes the file worth writing once it is settled.
     pub(super) fn keep(
         &self,
         output: &Path,
@@ -375,6 +386,59 @@ mod tests {
             [(PathBuf::from("/p/a.cpp"), 1), (PathBuf::from("/p/a.h"), 2)]
         );
         assert!(entry.record.present.contains(Path::new("/q/a.h")));
+    }
+
+    /// Paths with spaces and letters beyond ASCII, a trailing space
+    /// included, come back as written, and so does a file whose line ends
+    /// were turned into `\r\n` (as `core.autocrlf` would). A (path, stamp)
+    /// two steps share is written once.
+    ///
+    /// Mutation: write a table row for every input, shared or not; this
+    /// test fails.
+    #[test]
+    fn spellings_and_shared_rows_survive() {
+        let mut paths = Interner::new(cuno_core::NameCase::Sensitive);
+        let source = paths.id(Path::new("/\u{65e5}\u{672c} dir/a b.cpp"));
+        let stamp = Stamp {
+            modified: 1,
+            size: 2,
+            hash: 3,
+        };
+        let entry = |present: &str| Entry {
+            record: Record {
+                command: 4,
+                inputs: vec![(source, stamp)],
+                present: [PathBuf::from(present)].into_iter().collect(),
+                no_output: false,
+            },
+            witness: Meta {
+                modified: 5,
+                size: 6,
+            },
+            read: 7,
+        };
+        let entries: HashMap<PathBuf, Entry> = [
+            (PathBuf::from("/out dir/a b.obj "), entry("/inc dir/x.h")),
+            (PathBuf::from("/out dir/c.obj"), entry("/inc dir/y.h")),
+        ]
+        .into_iter()
+        .collect();
+        let text = to_text(&entries, &paths).unwrap();
+        assert_eq!(
+            text.lines().filter(|l| l.starts_with("p ")).count(),
+            1,
+            "{text}"
+        );
+        for text in [text.clone(), text.replace('\n', "\r\n")] {
+            let read = from_text(&text, &mut paths).unwrap();
+            let back = &read[Path::new("/out dir/a b.obj ")];
+            assert!(back.record.present.contains(Path::new("/inc dir/x.h")));
+            let (id, _) = back.record.inputs[0];
+            assert_eq!(
+                paths.path(id).as_ref(),
+                Path::new("/\u{65e5}\u{672c} dir/a b.cpp")
+            );
+        }
     }
 
     /// A file from another cuno, cut short, or with any line not as written

@@ -419,17 +419,20 @@ impl Records {
         self
     }
 
-    /// `self`, answering checks from the file the records of `dir`, a
-    /// profile directory, are gathered in, and saving it with
-    /// [`Records::save_memory`] (`docs/en/specs/build.md`, "Deciding what
-    /// changed", "The file that collects the records").
+    /// `self`, answering checks from the file in which the records of
+    /// `dir`, a profile directory, are gathered (`docs/en/specs/build.md`,
+    /// "Deciding what changed", "The file that collects the records"). It
+    /// takes the build's start from a probe it makes in `dir` now, so it is
+    /// called before any step runs; with no `dir` yet (a first build), the
+    /// memory is off.
     pub fn remembering(mut self, dir: &Path) -> Records {
         self.memory = memory::Memory::open(dir, &self.paths);
         self
     }
 
     /// Writes the file [`Records::remembering`] read, with the records of
-    /// `outputs`, the steps of the graph this build ran, when it changed.
+    /// `outputs`, the steps of the graph this build ran, when it gains an
+    /// entry a later build can use.
     pub fn save_memory(&self, outputs: &[&Path]) {
         if let Some(memory) = &self.memory {
             memory.save(outputs, &self.paths);
@@ -525,8 +528,9 @@ impl Records {
         }
         let printed = !record.no_output;
         match (&self.memory, witness) {
-            // Rewritten above, so the record is no longer what was read:
-            // nothing is kept, and a later build reads it once it settles.
+            // `moved`: the record was rewritten above, so its time is no
+            // longer the witness taken before it was read. Nothing is kept;
+            // a later build reads it once it settles.
             (Some(_), Some(_)) if moved => {}
             (Some(memory), Some(witness)) => memory.keep(&step.output, record, witness, read_at),
             _ => {}
@@ -1718,6 +1722,128 @@ mod tests {
         assert_eq!(remembered_build(memory.path(), &[&case.step]), [false]);
     }
 
+    /// An entry answers only for the step's record: the output, the command
+    /// and the inputs are still judged as without the memory. A settled
+    /// entry that would otherwise be used does not keep a step up to date
+    /// once its output is gone, its command changed, or an input changed.
+    ///
+    /// Mutation: take an entry as the step being up to date; this test
+    /// fails.
+    #[test]
+    fn an_entry_answers_only_for_the_record() {
+        type Change = fn(&mut Case);
+        let changes: [(&str, Change); 3] = [
+            ("output gone", |case| {
+                fs::remove_file(&case.step.output).unwrap()
+            }),
+            ("command", |case| case.step.args.push(OsString::from("/O2"))),
+            ("input", |case| {
+                fs::write(&case.input, "int changed;").unwrap();
+                set_time(&case.input, 4_000);
+            }),
+        ];
+        for (what, change) in changes {
+            let (mut case, _) = recorded();
+            let memory = tempfile::tempdir().unwrap();
+            set_time(&state_path(&case.step.output), 1_000);
+            assert_eq!(
+                remembered_build(memory.path(), &[&case.step]),
+                [true],
+                "{what}"
+            );
+            change(&mut case);
+            assert_eq!(
+                remembered_build(memory.path(), &[&case.step]),
+                [false],
+                "{what}"
+            );
+        }
+    }
+
+    /// The `s` line of `output` in the gathered file in `dir`, split.
+    fn saved_line(dir: &Path, output: &Path) -> Vec<String> {
+        let text = fs::read_to_string(dir.join(memory::FILE)).unwrap();
+        let line = (text.lines())
+            .find(|l| l.starts_with("s ") && l.ends_with(output.to_str().unwrap()))
+            .unwrap_or_else(|| panic!("{text}"));
+        line.split(' ').map(str::to_owned).collect()
+    }
+
+    /// An entry used unchanged keeps the time its content was first read,
+    /// though a later save writes it again: a later read time would claim
+    /// the record settled longer than it was known to be.
+    ///
+    /// Mutation: give a kept entry this build's start; this test fails.
+    #[test]
+    fn a_used_entry_keeps_its_read_time() {
+        let (a, _) = recorded();
+        let (b, _) = recorded();
+        let memory = tempfile::tempdir().unwrap();
+        set_time(&state_path(&a.step.output), 1_000);
+        assert_eq!(remembered_build(memory.path(), &[&a.step]), [true]);
+        let first = saved_line(memory.path(), &a.step.output)[3].clone();
+        std::thread::sleep(Duration::from_millis(20));
+        // `b`, read for the first time and settled, makes the next build save.
+        set_time(&state_path(&b.step.output), 1_000);
+        assert_eq!(
+            remembered_build(memory.path(), &[&a.step, &b.step]),
+            [true, true]
+        );
+        assert_eq!(saved_line(memory.path(), &a.step.output)[3], first);
+    }
+
+    /// A step of the graph that no check answered for (one that ran) is
+    /// saved from its own record at the end, but only once that record is
+    /// settled and parses.
+    ///
+    /// Mutations:
+    /// - save a step's record before it settled
+    /// - save a record that does not parse
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_step_that_ran_is_saved_from_its_settled_record() {
+        let save = |dir: &Path, case: &Case| {
+            fresh()
+                .remembering(dir)
+                .save_memory(&[case.step.output.as_path()]);
+            dir.join(memory::FILE).exists()
+        };
+        let (fresh_record, _) = recorded();
+        let memory = tempfile::tempdir().unwrap();
+        assert!(!save(memory.path(), &fresh_record));
+        let (settled, _) = recorded();
+        set_time(&state_path(&settled.step.output), 1_000);
+        let unparsed = tempfile::tempdir().unwrap();
+        garble(&state_path(&settled.step.output));
+        assert!(!save(unparsed.path(), &settled));
+        let (good, _) = recorded();
+        set_time(&state_path(&good.step.output), 1_000);
+        assert!(save(memory.path(), &good));
+    }
+
+    /// A gathered file that cannot be read as one, whatever it holds, is
+    /// nothing: the build reads the records and is right.
+    #[test]
+    fn an_unreadable_gathered_file_is_nothing() {
+        let contents: [&[u8]; 4] = [
+            b"",
+            &[0xff, 0xfe, 0, 0x80],
+            b"\xef\xbb\xbfcuno-records",
+            &[b'x'; 100_000],
+        ];
+        for content in contents {
+            let (case, _) = recorded();
+            let memory = tempfile::tempdir().unwrap();
+            fs::write(memory.path().join(memory::FILE), content).unwrap();
+            assert_eq!(remembered_build(memory.path(), &[&case.step]), [true]);
+        }
+        let (case, _) = recorded();
+        let memory = tempfile::tempdir().unwrap();
+        fs::create_dir(memory.path().join(memory::FILE)).unwrap();
+        assert_eq!(remembered_build(memory.path(), &[&case.step]), [true]);
+    }
+
     /// A build right after its record was written gains nothing a later
     /// build could use, so it writes no file: its checks cost what they did
     /// without the memory.
@@ -1747,6 +1873,8 @@ mod tests {
     /// Each makes this test fail.
     #[test]
     fn a_save_keeps_other_graphs_unchanged_entries() {
+        // Records dated in seconds since the epoch, long before any build
+        // here starts, so they are settled when read.
         let (a, _) = recorded();
         let (b, _) = recorded();
         let memory = tempfile::tempdir().unwrap();
@@ -1759,6 +1887,7 @@ mod tests {
         );
         // A build of `a` alone: `b`'s entry stays, and is used later.
         assert_eq!(remembered_build(memory.path(), &[&a.step]), [true]);
+        // The file dated back: a build that writes nothing leaves that date.
         let file = memory.path().join(memory::FILE);
         set_time(&file, 5_000);
         assert_eq!(remembered_build(memory.path(), &[&a.step]), [true]);
@@ -1766,6 +1895,7 @@ mod tests {
             read_meta(&file).unwrap().modified,
             Duration::from_secs(5_000).as_nanos()
         );
+        // `b` is answered from its kept entry: its own record no longer parses.
         garble(&state_path(&b.step.output));
         assert_eq!(remembered_build(memory.path(), &[&b.step]), [true]);
         // `b`'s record changes while a build of `a` alone saves: dropped.

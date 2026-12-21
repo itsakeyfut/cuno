@@ -1858,6 +1858,8 @@ pub fn build_members(
                         .expect("a build plans at least one package"),
                     tool,
                     profile,
+                    // The profile's directory is the same for every member,
+                    // whose root does not enter it.
                     records_dir: Layout::new(
                         target_dir,
                         profile,
