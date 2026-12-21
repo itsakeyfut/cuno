@@ -96,7 +96,10 @@ pub struct Place {
     /// `spelled` parts, folded as the host compares names for the rest.
     parts: Vec<String>,
     /// How many leading parts of `real` exist, and so are spelled as the
-    /// file system spells them.
+    /// file system spells them; never more than `parts.len()`. Kept as a
+    /// count rather than one flag because a part's existence decides how it
+    /// is compared, and a build can make a directory between two places
+    /// taken of one path (#1063).
     spelled: usize,
     /// How the host compares names, to fold a spelled part when it is
     /// compared with one held only as written.
@@ -111,9 +114,17 @@ impl Place {
     /// is compared as spelled, since no case-folding table cuno could carry
     /// matches the file system's own (`σ` and `ς` are two names on NTFS). A
     /// part either side holds only as written is compared folded as `case`
-    /// compares names, so a place taken before a directory is made is the
-    /// place taken after it (#1063). A relative path is only resolved by
-    /// name, since a library does not read the process's current directory.
+    /// compares names, so the answer does not depend on whether a directory
+    /// was made yet. A relative path is only resolved by name, since a
+    /// library does not read the process's current directory.
+    ///
+    /// The cost: a written name and an existing one that `char::to_uppercase`
+    /// folds alike but the file system keeps apart (`ix` written, `ıx`
+    /// existing) are taken as one place, as two written names always were.
+    /// The file system cannot be asked about a name that does not exist.
+    /// For the same reason [`Place::same`] is not transitive across such
+    /// names: two existing `σ` and `ς` differ, and a written `Σ` is the same
+    /// as each.
     pub fn of(path: &Path, case: NameCase) -> Place {
         let (real, spelled) = resolve(path);
         let parts: Vec<String> = real
@@ -122,7 +133,7 @@ impl Place {
             .map(|(i, component)| part(component, if i < spelled { None } else { Some(case) }))
             .collect();
         Place {
-            spelled: spelled.min(parts.len()),
+            spelled,
             real,
             parts,
             case,
@@ -152,8 +163,8 @@ impl Place {
 
     /// Whether part `i` of `self` and part `i` of `other` are one name: as
     /// spelled when the file system spelled both, folded otherwise. Folding
-    /// a spelled part allocates, so it is done only here, where one side is
-    /// held as written, which is rare.
+    /// a spelled part allocates, so comparing two places that exist, the
+    /// common case, does not fold; hashing does (see the `Hash` impl).
     fn part_eq(&self, other: &Place, i: usize) -> bool {
         if i < self.spelled && i < other.spelled {
             self.parts[i] == other.parts[i]
@@ -197,8 +208,8 @@ impl Place {
     pub fn parent(&self) -> Option<Place> {
         let real = self.real.parent()?.to_owned();
         let len = self.parts.len() - 1;
-        // The parts of a directory that the file system spelled for `self`
-        // are the same parts of the directory.
+        // A directory exists as far as the path in it does, so it has the
+        // same spelled leading parts, at most all of its own.
         Some(Place {
             real,
             parts: self.parts[..len].to_vec(),
@@ -219,6 +230,8 @@ impl Eq for Place {}
 
 /// Hashes the folded parts: two places [`Place::same`] calls one have equal
 /// folded parts whichever way each part was compared, so they hash alike.
+/// It folds every spelled part, which allocates; sets of places are built
+/// by fmt and lint, not by a build's no-op path.
 /// A field `same` may compare unfolded (`parts`, `real`) must stay out of
 /// the hash, or two places a set should hold as one hash apart.
 impl std::hash::Hash for Place {
@@ -256,9 +269,9 @@ fn resolve(path: &Path) -> (PathBuf, usize) {
     let mut rest = Vec::new();
     loop {
         if let Ok(canonical) = std::fs::canonicalize(existing) {
-            let exact = canonical.components().count();
+            let spelled = canonical.components().count();
             let real = rest.iter().rev().fold(canonical, |p, part| p.join(part));
-            return (real, exact);
+            return (real, spelled);
         }
         match (existing.parent(), existing.file_name()) {
             (Some(parent), Some(name)) => {
@@ -318,6 +331,9 @@ mod tests {
     /// folded. A layout comparing a generated source with the generated-files
     /// directory while a build made it panicked otherwise (#1063).
     ///
+    /// The test uses `NameCase::Insensitive` on every host, so it fails
+    /// under each mutation on Linux too.
+    ///
     /// Mutations:
     /// - compare a spelled part with a written one as spelled
     /// - hash the parts as compared rather than folded
@@ -337,6 +353,28 @@ mod tests {
         assert!(source.within(&before));
         let set: std::collections::HashSet<Place> = [before, after].into_iter().collect();
         assert_eq!(set.len(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An existing part compared with a written one is folded as the host
+    /// compares names. With `ıx` existing and `IX` written, which no file
+    /// system resolves to `ıx`, a host that ignores case folds both to
+    /// `IX` and takes them as one place (the cost `Place::of` documents),
+    /// and a host that does not keeps them apart.
+    ///
+    /// Mutation: fold a spelled part as a host that ignores case, whatever
+    /// the host; this test fails.
+    #[test]
+    fn an_existing_part_meets_a_written_one_as_the_host_compares_names() {
+        let root = scratch("mixed");
+        std::fs::create_dir_all(root.join("\u{131}x")).unwrap();
+        for (case, one) in [(NameCase::Insensitive, true), (NameCase::Sensitive, false)] {
+            let existing = Place::of(&root.join("\u{131}x"), case);
+            let written = Place::of(&root.join("IX"), case);
+            assert_eq!(written.same(&existing), one, "{case:?}");
+            let inside = Place::of(&root.join("IX").join("x.c"), case);
+            assert_eq!(inside.within(&existing), one, "{case:?}");
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
