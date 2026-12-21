@@ -306,6 +306,9 @@ pub fn run_rules(
             _claimed: &layout::claim(target_dir),
             tool,
             profile: Profile::DEV,
+            records_dir: Layout::new(target_dir, Profile::DEV, package.root(), host, target)
+                .profile_dir()
+                .to_owned(),
             host,
             target,
             jobs,
@@ -516,6 +519,9 @@ struct GraphRun<'a, 't> {
     tool: &'a Toolchain<'t>,
     /// The profile whose recipe homes are held.
     profile: Profile,
+    /// The profile's directory, where the file the build's records are
+    /// gathered in is kept (`build.md`, "Deciding what changed").
+    records_dir: PathBuf,
     /// The host, whose way of comparing names the records and a header's
     /// shown path use.
     host: HostOs,
@@ -550,7 +556,8 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
         &own,
         run.host.name_case(),
     )
-    .installed_in(tool.selected.installed());
+    .installed_in(tool.selected.installed())
+    .remembering(&run.records_dir);
     let _recipes = hold_recipe_homes(run.packages, tool, run.profile, run.target, shell)?;
     let mut lines = PackageLines::new(run);
     let mut progress = cuno_core::progress::Progress::default();
@@ -577,6 +584,14 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
     );
     shell.progress(None);
     lines.finish(shell);
+    // Saved whether or not a step failed: a failed step has no record, and
+    // so no entry; the others' entries hold.
+    let outputs: Vec<&Path> = graph
+        .steps
+        .iter()
+        .map(|step| step.output.as_path())
+        .collect();
+    records.save_memory(&outputs);
     let Err(failed) = result else {
         return Ok(());
     };
@@ -1843,6 +1858,15 @@ pub fn build_members(
                         .expect("a build plans at least one package"),
                     tool,
                     profile,
+                    records_dir: Layout::new(
+                        target_dir,
+                        profile,
+                        first.package.root(),
+                        host,
+                        target,
+                    )
+                    .profile_dir()
+                    .to_owned(),
                     host,
                     target,
                     jobs: first.jobs,

@@ -36,6 +36,8 @@ use xxhash_rust::xxh3::{Xxh3DefaultBuilder, xxh3_64};
 
 use crate::graph::{Step, StepKind};
 
+mod memory;
+
 /// How long before a step's start an input's modification time still
 /// counts as during the step, where that time may be earlier than when the
 /// input was written: a whole-second time, which a coarse file system may
@@ -100,7 +102,7 @@ impl From<io::Error> for NotRecorded {
 const HEADER: &str = concat!("cuno-state ", env!("CARGO_PKG_VERSION"));
 
 /// An input as it was: when it was modified, its size and its content.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Stamp {
     modified: u128,
     size: u64,
@@ -294,6 +296,7 @@ fn put<T>(table: &mut Vec<Option<T>>, id: PathId, value: T) {
 }
 
 /// A step's record, its inputs named by path or by number.
+#[derive(Clone)]
 struct Record<P = PathBuf> {
     command: u64,
     inputs: Vec<(P, Stamp)>,
@@ -334,6 +337,9 @@ pub struct Records {
     stats: AtomicUsize,
     /// How many times a file was read to hash it, for the tests to count.
     reads: AtomicUsize,
+    /// The file the profile directory's records are gathered in, when
+    /// [`Records::remembering`] opened it.
+    memory: Option<memory::Memory>,
     /// The names each file read is looked for by, for a set of searched
     /// directories: the same for every step of a package, so worked out
     /// once per file rather than per step (#868). Keyed by the hash of what
@@ -392,6 +398,7 @@ impl Records {
             seen: Mutex::new(Vec::new()),
             stats: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
+            memory: None,
             names: Mutex::new(HashMap::new()),
             system: system.iter().map(|dir| Place::of(dir, case)).collect(),
             installed: None,
@@ -412,6 +419,23 @@ impl Records {
         self
     }
 
+    /// `self`, answering checks from the file the records of `dir`, a
+    /// profile directory, are gathered in, and saving it with
+    /// [`Records::save_memory`] (`docs/en/specs/build.md`, "Deciding what
+    /// changed", "The file that collects the records").
+    pub fn remembering(mut self, dir: &Path) -> Records {
+        self.memory = memory::Memory::open(dir, &self.paths);
+        self
+    }
+
+    /// Writes the file [`Records::remembering`] read, with the records of
+    /// `outputs`, the steps of the graph this build ran, when it changed.
+    pub fn save_memory(&self, outputs: &[&Path]) {
+        if let Some(memory) = &self.memory {
+            memory.save(outputs, &self.paths);
+        }
+    }
+
     /// Whether `step` need not run: its output is there, its record says
     /// it last ran with this command, and every input it read is
     /// unchanged. An input whose time or size moved but whose content did
@@ -423,12 +447,24 @@ impl Records {
     /// [`Records::up_to_date`], rewriting a record in the same way, with
     /// whether output was saved for the step: `None` when it must run.
     pub fn check(&self, step: &Step) -> Option<UpToDate> {
-        let text = fs::read_to_string(state_path(&step.output)).ok()?;
-        let record = {
-            let mut paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
-            parse(&text, &mut |path| paths.id(Path::new(path)))
+        // With the memory, the record's stat is taken before anything is
+        // read from it or from the memory: a record rewritten after this
+        // stat then looks newer than the entry kept from it.
+        let witness =
+            (self.memory.as_ref()).and_then(|_| read_meta(&state_path(&step.output)).ok());
+        let remembered = match (&self.memory, witness) {
+            (Some(memory), Some(now)) => memory.take(&step.output, now),
+            _ => None,
         };
-        let record = record?;
+        let read_at = remembered.as_ref().map(|(_, read)| *read);
+        let record = match remembered {
+            Some((record, _)) => record,
+            None => {
+                let text = fs::read_to_string(state_path(&step.output)).ok()?;
+                let mut paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
+                parse(&text, &mut |path| paths.id(Path::new(path)))?
+            }
+        };
         {
             // What was recorded is what is known until it is seen to differ.
             let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
@@ -487,9 +523,15 @@ impl Records {
                 .collect();
             let _ = self.write(step, &inputs, None);
         }
-        Some(UpToDate {
-            printed: !record.no_output,
-        })
+        let printed = !record.no_output;
+        match (&self.memory, witness) {
+            // Rewritten above, so what the memory would keep is not what
+            // the file holds: the save reads it back.
+            (Some(memory), Some(_)) if moved => memory.rewritten(),
+            (Some(memory), Some(witness)) => memory.keep(&step.output, record, witness, read_at),
+            _ => {}
+        }
+        Some(UpToDate { printed })
     }
 
     /// Removes `step`'s record, and what it printed last time, before it
@@ -1589,6 +1631,144 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
             .unwrap();
+    }
+
+    /// Rewrites `path` with other bytes of the same length, keeping its
+    /// time: a record only the memory can still answer for.
+    fn garble(path: &Path) {
+        let meta = fs::metadata(path).unwrap();
+        fs::write(path, "x".repeat(meta.len() as usize)).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(meta.modified().unwrap()).unwrap();
+    }
+
+    /// One build with the memory in `dir`: checks `steps`, then saves the
+    /// memory for them; what each check answered.
+    fn remembered_build(dir: &Path, steps: &[&Step]) -> Vec<bool> {
+        let records = fresh().remembering(dir);
+        let answers = steps.iter().map(|step| records.up_to_date(step)).collect();
+        let outputs: Vec<&Path> = steps.iter().map(|step| step.output.as_path()).collect();
+        records.save_memory(&outputs);
+        answers
+    }
+
+    /// A step's record, dated well before the build that read it, is
+    /// answered from the memory: a later build finds the step up to date
+    /// though the record itself no longer parses, its time and size kept.
+    ///
+    /// Mutation: always read the per-step record; this test fails.
+    #[test]
+    fn a_settled_entry_is_used_without_reading_the_record() {
+        let (case, _) = recorded();
+        let memory = tempfile::tempdir().unwrap();
+        set_time(&state_path(&case.step.output), 1_000);
+        assert_eq!(remembered_build(memory.path(), &[&case.step]), [true]);
+        garble(&state_path(&case.step.output));
+        assert_eq!(remembered_build(memory.path(), &[&case.step]), [true]);
+        assert!(!fresh().up_to_date(&case.step));
+    }
+
+    /// An entry is not used once its record has another time, another size,
+    /// or is gone: the record is read, as without the memory.
+    ///
+    /// Mutation: use an entry without comparing its witness; this test
+    /// fails.
+    #[test]
+    fn an_entry_whose_record_changed_is_not_used() {
+        type Change = fn(&Path);
+        let changes: [(&str, Change); 3] = [
+            ("time", |state| set_time(state, 3_000)),
+            ("size", |state| {
+                fs::write(state, "garbled").unwrap();
+                set_time(state, 1_000);
+            }),
+            ("gone", |state| fs::remove_file(state).unwrap()),
+        ];
+        for (what, change) in changes {
+            let (case, _) = recorded();
+            let memory = tempfile::tempdir().unwrap();
+            let state = state_path(&case.step.output);
+            set_time(&state, 1_000);
+            assert_eq!(
+                remembered_build(memory.path(), &[&case.step]),
+                [true],
+                "{what}"
+            );
+            garble(&state);
+            change(&state);
+            assert_eq!(
+                remembered_build(memory.path(), &[&case.step]),
+                [false],
+                "{what}"
+            );
+        }
+    }
+
+    /// An entry read less than two seconds after its record was written is
+    /// not used: on a coarse clock, the record could have been rewritten
+    /// within the same tick without its time moving.
+    ///
+    /// Mutation: use an entry whatever its read time; this test fails.
+    #[test]
+    fn an_entry_read_within_two_seconds_of_its_record_is_not_used() {
+        let (case, _) = recorded();
+        let memory = tempfile::tempdir().unwrap();
+        assert_eq!(remembered_build(memory.path(), &[&case.step]), [true]);
+        garble(&state_path(&case.step.output));
+        assert_eq!(remembered_build(memory.path(), &[&case.step]), [false]);
+    }
+
+    /// A save keeps another graph's entries while their record is
+    /// unchanged and drops them once it changed; a build whose checks all
+    /// used entries unchanged writes nothing.
+    ///
+    /// Mutations:
+    /// - write only this graph's entries
+    /// - keep another graph's entry whatever its record became
+    /// - save whether or not anything changed
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_save_keeps_other_graphs_unchanged_entries() {
+        let (a, _) = recorded();
+        let (b, _) = recorded();
+        let memory = tempfile::tempdir().unwrap();
+        for case in [&a, &b] {
+            set_time(&state_path(&case.step.output), 1_000);
+        }
+        assert_eq!(
+            remembered_build(memory.path(), &[&a.step, &b.step]),
+            [true, true]
+        );
+        // A build of `a` alone: `b`'s entry stays, and is used later.
+        assert_eq!(remembered_build(memory.path(), &[&a.step]), [true]);
+        let file = memory.path().join(memory::FILE);
+        set_time(&file, 5_000);
+        assert_eq!(remembered_build(memory.path(), &[&a.step]), [true]);
+        assert_eq!(
+            read_meta(&file).unwrap().modified,
+            Duration::from_secs(5_000).as_nanos()
+        );
+        garble(&state_path(&b.step.output));
+        assert_eq!(remembered_build(memory.path(), &[&b.step]), [true]);
+        // `b`'s record changes while a build of `a` alone saves: dropped.
+        set_time(&state_path(&b.step.output), 2_000);
+        assert_eq!(remembered_build(memory.path(), &[&a.step]), [true]);
+        assert_eq!(remembered_build(memory.path(), &[&b.step]), [false]);
+    }
+
+    /// Without a probe, nothing is remembered: where the probe cannot be
+    /// made (a directory stands at its name), the build reads every record
+    /// and writes no memory.
+    ///
+    /// Mutation: open the memory without its start; this test fails.
+    #[test]
+    fn without_a_probe_nothing_is_remembered() {
+        let (case, _) = recorded();
+        let memory = tempfile::tempdir().unwrap();
+        fs::create_dir(memory.path().join(memory::PROBE)).unwrap();
+        assert_eq!(remembered_build(memory.path(), &[&case.step]), [true]);
+        assert!(!memory.path().join(memory::FILE).exists());
     }
 
     /// Nothing changed: the step need not run.
