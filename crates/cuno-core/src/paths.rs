@@ -92,34 +92,49 @@ pub fn lexical(path: &Path) -> PathBuf {
 pub struct Place {
     /// The path as the file system names it: see [`Place::of`].
     real: PathBuf,
-    /// Each part of `real` as compared.
+    /// Each part of `real` as compared when both sides were spelled by the
+    /// file system: as spelled for the leading `spelled` parts, folded for
+    /// the rest.
     parts: Vec<String>,
-    /// Whether every part of `real` exists, and so is spelled as the file
-    /// system spells it.
-    exact: bool,
+    /// Each part of `real` folded as the host compares names, compared
+    /// when either side holds the part only as written.
+    folded: Vec<String>,
+    /// How many leading parts of `real` exist, and so are spelled as the
+    /// file system spells them.
+    spelled: usize,
+    /// How the host compares names, for a part [`Place::listed_child`]
+    /// adds.
+    case: NameCase,
 }
 
 impl Place {
     /// Where `path` leads, whether or not it exists yet: `.` and `..`
     /// resolved, and its longest existing part canonicalized, so a link or a
     /// short name is where it leads; the part that does not exist yet is
-    /// kept as written. The existing part is compared as the file system
-    /// spells it, and only the rest is folded when `case` ignores case,
-    /// since no case-folding table cuno could carry matches the file
-    /// system's own. A
-    /// relative path is only resolved by name, since a library does not
-    /// read the process's current directory.
+    /// kept as written. A part both sides hold as the file system spells it
+    /// is compared as spelled, since no case-folding table cuno could carry
+    /// matches the file system's own (`σ` and `ς` are two names on NTFS). A
+    /// part either side holds only as written is compared folded as `case`
+    /// compares names, so a place taken before a directory is made is the
+    /// place taken after it (#1063). A relative path is only resolved by
+    /// name, since a library does not read the process's current directory.
     pub fn of(path: &Path, case: NameCase) -> Place {
-        let (real, exact) = resolve(path);
+        let (real, spelled) = resolve(path);
         let parts: Vec<String> = real
             .components()
             .enumerate()
-            .map(|(i, component)| part(component, if i < exact { None } else { Some(case) }))
+            .map(|(i, component)| part(component, if i < spelled { None } else { Some(case) }))
+            .collect();
+        let folded = real
+            .components()
+            .map(|component| part(component, Some(case)))
             .collect();
         Place {
-            exact: exact == parts.len(),
+            spelled: spelled.min(parts.len()),
             real,
             parts,
+            folded,
+            case,
         }
     }
 
@@ -129,23 +144,38 @@ impl Place {
     /// it again. `None` when part of `self` does not exist, as its spelling
     /// is then not the file system's.
     pub fn listed_child(&self, name: &OsStr) -> Option<Place> {
-        if !self.exact {
+        if self.spelled < self.parts.len() {
             return None;
         }
         let mut real = self.real.clone();
         real.push(name);
         let mut parts = self.parts.clone();
         parts.push(part(Component::Normal(name), None));
+        let mut folded = self.folded.clone();
+        folded.push(part(Component::Normal(name), Some(self.case)));
         Some(Place {
+            spelled: parts.len(),
             real,
             parts,
-            exact: true,
+            folded,
+            case: self.case,
         })
+    }
+
+    /// Whether part `i` of `self` and part `i` of `other` are one name: as
+    /// spelled when the file system spelled both, folded otherwise.
+    fn part_eq(&self, other: &Place, i: usize) -> bool {
+        if i < self.spelled && i < other.spelled {
+            self.parts[i] == other.parts[i]
+        } else {
+            self.folded[i] == other.folded[i]
+        }
     }
 
     /// Whether `self` and `other` are the same place.
     pub fn same(&self, other: &Place) -> bool {
-        self.parts == other.parts
+        self.parts.len() == other.parts.len()
+            && (0..self.parts.len()).all(|i| self.part_eq(other, i))
     }
 
     /// Whether `self` is `dir` or lies under it.
@@ -156,22 +186,23 @@ impl Place {
     /// Where `self` lies under `dir`, as the file system names it: empty
     /// when the two are the same place, `None` when `self` is not inside.
     pub fn relative(&self, dir: &Place) -> Option<PathBuf> {
-        self.parts
-            .starts_with(&dir.parts)
-            .then(|| self.real.components().skip(dir.parts.len()).collect())
+        let inside = dir.parts.len() <= self.parts.len()
+            && (0..dir.parts.len()).all(|i| self.part_eq(dir, i));
+        inside.then(|| self.real.components().skip(dir.parts.len()).collect())
     }
 
     /// The directory `self` is in.
     pub fn parent(&self) -> Option<Place> {
         let real = self.real.parent()?.to_owned();
-        let parts = self.parts[..self.parts.len() - 1].to_vec();
-        // The directory of a place that exists exists too; of one that does
-        // not, it may or may not, so it is not taken as spelled by the file
-        // system.
+        let len = self.parts.len() - 1;
+        // The parts of a directory that the file system spelled for `self`
+        // are the same parts of the directory.
         Some(Place {
             real,
-            parts,
-            exact: self.exact,
+            parts: self.parts[..len].to_vec(),
+            folded: self.folded[..len].to_vec(),
+            spelled: self.spelled.min(len),
+            case: self.case,
         })
     }
 }
@@ -185,12 +216,13 @@ impl PartialEq for Place {
 
 impl Eq for Place {}
 
-/// Hashes exactly what [`Place::same`] compares, `parts`: a field that
-/// `same` ignores (`real`, `exact`, or one added later) must stay out of
+/// Hashes the folded parts: two places [`Place::same`] calls one have equal
+/// folded parts whichever way each part was compared, so they hash alike.
+/// A field `same` may compare unfolded (`parts`, `real`) must stay out of
 /// the hash, or two places a set should hold as one hash apart.
 impl std::hash::Hash for Place {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.parts.hash(state);
+        self.folded.hash(state);
     }
 }
 
@@ -273,6 +305,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// On a host that ignores case, the place of a path taken before its
+    /// directory is made is the place taken after: the first holds the
+    /// missing parts as written and folded, the second as the file system
+    /// spells them, and a part held only as written on one side is compared
+    /// folded. A layout comparing a generated source with the generated-files
+    /// directory while a build made it panicked otherwise (#1063).
+    ///
+    /// Mutations:
+    /// - compare a spelled part with a written one as spelled
+    /// - hash the parts as compared rather than folded
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_place_is_the_same_before_and_after_its_directory_is_made() {
+        let root = scratch("made");
+        let dir = root.join("debug").join("gen").join("app");
+        let before = Place::of(&dir, NameCase::Insensitive);
+        std::fs::create_dir_all(&dir).unwrap();
+        let after = Place::of(&dir, NameCase::Insensitive);
+        assert!(before.same(&after) && after.same(&before));
+        assert!(after.within(&before) && before.within(&after));
+        assert_eq!(after.relative(&before), Some(PathBuf::new()));
+        let source = Place::of(&dir.join("answer.cpp"), NameCase::Insensitive);
+        assert!(source.within(&before));
+        let set: std::collections::HashSet<Place> = [before, after].into_iter().collect();
+        assert_eq!(set.len(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A set holds two places as one exactly when [`Place::same`] calls them
