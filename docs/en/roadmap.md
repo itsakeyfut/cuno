@@ -32,9 +32,10 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 | M9 | IDE integration and build efficiency | v0.6.0 | Later |
 | M10 | Testing enhancements | v0.7.0 | Later |
 | M11 | Build speed | v0.8.0 | Later |
-| M12 | Coexistence with game engines | v0.9.0 | Later |
-| M13 | Making games easy to start | v0.10.0 | Later |
-| M14 | General C/C++ development | v0.11.0 | Later |
+| M12 | Safety | v0.9.0 | Later |
+| M13 | Coexistence with game engines | v0.10.0 | Later |
+| M14 | Making games easy to start | v0.11.0 | Later |
+| M15 | General C/C++ development | v0.12.0 | Later |
 | — | Future considerations | — | Future |
 
 - M1–M4 make up the MVP. The MVP is split into four parts.
@@ -42,7 +43,7 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 - From M6 onward, items with strong dependencies come first (e.g. dependency management requires library support).
 - Making existing libraries such as SDL3 usable (M7) takes priority over Linux / macOS support (M8).
   - Reason: to establish practical usefulness for game development first.
-- After M10, game development comes first and general C/C++ development second ([concept.md](concept.md#priorities)). Build speed (M11), coexistence with game engines (M12) and making games easy to start (M13) come before the general features (M14), and OS and embedded development comes after that.
+- After M10, game development comes first and general C/C++ development second ([concept.md](concept.md#priorities)). Build speed (M11), safety (M12), coexistence with game engines (M13) and making games easy to start (M14) come before the general features (M15), and OS and embedded development comes after that.
 - GCC support (M5) is not urgent, but is placed before dependency management (M6).
   - Reason: adding a third compiler family early lets us check at an early stage that the compiler abstraction is not biased toward MSVC / Clang.
 
@@ -146,7 +147,7 @@ Make existing libraries (SDL3, FFmpeg, etc.) usable with just `cuno add`.
 
 **Completion criteria**: the MVP workflow works on Linux / macOS.
 
-Cross-compilation is taken out of M8 and placed in M14 ([M14](#m14-general-cc-development)).
+Cross-compilation is taken out of M8 and placed in M15 ([M15](#m15-general-cc-development)).
 
 - Reason: the environments cuno runs on (hosts) are limited to three, Windows, Linux and macOS, with game development on Windows at the center. Cross-compilation is needed to ship a game to Android or iOS, but it is not needed now.
 
@@ -173,7 +174,7 @@ Make day-to-day development comfortable.
 - Tests that take every build mode through the same life cycle (a first build, a build with nothing changed, a build with one thing changed, `cuno clean`)
   - Reason: in M9, defects that reported success and were wrong were found by review and experiment, not by tests. The per-feature tests did not go through steps such as `cuno clean` after a first build
 
-Lint rules a team sets and `cuno install` are moved to M14.
+Lint rules a team sets and `cuno install` are moved to M15.
 
 **Completion criteria**: existing test suites using GTest can be run with `cuno test`.
 
@@ -187,7 +188,19 @@ Make cuno's build as fast as Ninja running the same commands, and then faster th
 
 **Completion criteria**: with MSVC, clang and GCC, on generated projects of 1,000 / 5,000 sources and on a real large project (Godot), a clean build is within 5% of Ninja, a build with nothing changed takes under 0.5 seconds at 1,000 sources, and a build after changing one widely included header is within 10% of Ninja.
 
-## M12: Coexistence with game engines
+## M12: Safety
+
+Make C/C++ programs run safely using the checks the toolchain already has (turning warnings into errors, runtime hardening, sanitizers, static analysis and tests). cuno's job is to make those checks easy to configure from `Cuno.toml`, to fail CI when a check fails, and to state clearly how much they can catch. cuno promises nothing beyond what the compiler, the sanitizers and static analysis verify.
+
+- Documentation of what cuno's safety settings can and cannot catch
+- Configuring the runtime hardening the toolchain has from `Cuno.toml`
+- Extend the existing lint presets (`recommended` and `strict`) to cover checks for safety, and add named rules
+- ThreadSanitizer (`sanitize = ["thread"]`, clang and GCC)
+- Before that, prepare the ground the features sit on (found in the architecture review of 2026-12-18): gather the sanitizer decisions a compiler imposes, and the functions that refuse them, in one place; derive the key that identifies a recipe's build from what is passed to CMake; compile cuno's test and bench runtime libraries with the strictest settings on each compiler; make the build and the writing of the editor files go through the same single up-front check
+
+**Completion criteria**: decided when the work starts.
+
+## M13: Coexistence with game engines
 
 Make cuno usable inside a game engine's project without getting in the engine's way. Building and packaging are left to the engine.
 
@@ -197,7 +210,7 @@ Make cuno usable inside a game engine's project without getting in the engine's 
 
 **Completion criteria**: in an Unreal Engine C++ project, cuno's formatting, static analysis and completion can be used without changing the engine's build, and a Godot GDExtension can be built with cuno alone and loaded by Godot.
 
-## M13: Making games easy to start
+## M14: Making games easy to start
 
 - Game templates (`cuno new <name> --template sdl3` and so on; also raylib and Godot's GDExtension)
 - Recipes for libraries commonly used in games (continuing "[Recipe candidates](#recipe-candidates)" below)
@@ -205,7 +218,7 @@ Make cuno usable inside a game engine's project without getting in the engine's 
 
 **Completion criteria**: a game started from a `cuno new` template can be built, run and debugged without extra configuration.
 
-## M14: General C/C++ development
+## M15: General C/C++ development
 
 Features that make cuno usable for C/C++ development outside games.
 
