@@ -90,7 +90,7 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [設定�
 | `FetchContent` / `ExternalProject` | `[dependencies]` の `git` / `url`（`cuno add --git <URL>`）。CMake でビルドするライブラリは、レシピが裏で CMake を呼ぶ（[依存ライブラリの仕様](../specs/dependencies.md)） |
 | `add_custom_command` / `add_custom_target` | `[[build.rule]]`。ビルド中にファイルを作り、読むものが変わったときだけ動き直す（[ビルドの仕様](../specs/build.md)） |
 | `ctest` / `add_test` | 「ctest とテストフレームワークから」を参照 |
-| `install()` / `export()` | 未対応（M14、`cuno install`） |
+| `install()` / `export()` | 未対応（M15、`cuno install`） |
 | `CMAKE_EXPORT_COMPILE_COMMANDS=ON` | 何もしない。`compile_commands.json` はビルドのたびにプロジェクト直下に書かれる |
 | `cmake --build build --verbose` | `cuno build -v`（実行したコンパイラのコマンドを表示する） |
 | `rm -rf build` | `cuno clean` |
@@ -101,7 +101,7 @@ cuno の設定は `Cuno.toml` 1 つに書きます。項目の詳細は [設定�
 |---|---|
 | ソリューションをビルドする（Ctrl+Shift+B） | `cuno build`。開発者コマンドプロンプトは要らない。cuno が Visual Studio を見つけて環境を整える |
 | Debug / Release の構成を切り替える | 既定が dev（Debug 相当）。`cuno build --release` |
-| プラットフォームの切り替え（x64 など） | x64 だけ。ほかのターゲットへのクロスコンパイルは未対応（M14、`--target`） |
+| プラットフォームの切り替え（x64 など） | x64 だけ。ほかのターゲットへのクロスコンパイルは未対応（M15、`--target`） |
 | プラットフォーム ツールセット（v143、ClangCL） | `[toolchain]` の `compiler`（`msvc` / `clang-cl` / `clang`）。最低バージョンは `[toolchain.version]` |
 | プロパティページの「追加のインクルード ディレクトリ」 | `[build]` の `include-dirs` |
 | 「プリプロセッサの定義」 | `[build]` の `defines`。構成ごとは `[profile.dev.build]` / `[profile.release.build]` |
@@ -208,9 +208,9 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `cargo add` / `cargo remove` | `cuno add <名前>`（`--git`・`--url`・`--path`） / `cuno remove` |
 | `cargo update` / `cargo tree` / `cargo fetch` | `cuno update` / `cuno tree` / `cuno fetch` |
 | `build.rs` | ファイルを作る処理は `[[build.rule]]`（[ビルドの仕様](../specs/build.md)）。Lua のビルドスクリプトは未対応（時期は未定） |
-| `rustup` | `cuno toolchain list`（見つけたコンパイラ）と `cuno toolchain default`（既定のコンパイラ）。コンパイラのインストールは未対応（M14） |
+| `rustup` | `cuno toolchain list`（見つけたコンパイラ）と `cuno toolchain default`（既定のコンパイラ）。コンパイラのインストールは未対応（M15） |
 | `rustup update`（ツール自体の更新） | `cuno self update` |
-| `cargo install --path .` | 未対応（M14、`cuno install`） |
+| `cargo install --path .` | 未対応（M15、`cuno install`） |
 | ワークスペース | `[workspace]`（[ワークスペース](workspaces.md)） |
 
 ## Premake から
@@ -244,7 +244,7 @@ cuno は Cargo を手本にしているので、多くのことは同じ形で�
 | `meson_options.txt` | 対応なし。値は `Cuno.toml` に書き、マシンごとの設定は `.cuno/config.toml` |
 | `dependency('zlib')`、wrap | `cuno add <名前>`（レシピインデックス）、または `[dependencies]` の `git` / `url`。インストール済みのものは `system = true`（[依存ライブラリの仕様](../specs/dependencies.md)） |
 | `custom_target` | `[[build.rule]]`（[ビルドの仕様](../specs/build.md)） |
-| クロスファイル（`--cross-file`） | 未対応（M14、`--target`） |
+| クロスファイル（`--cross-file`） | 未対応（M15、`--target`） |
 
 ## Bazel から
 

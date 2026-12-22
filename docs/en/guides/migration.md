@@ -90,7 +90,7 @@ cuno's configuration goes into a single `Cuno.toml`. See [Configuration files sp
 | `FetchContent` / `ExternalProject` | `git` / `url` in `[dependencies]` (`cuno add --git <URL>`). A library built with CMake is built by its recipe, which runs CMake behind the scenes ([Dependencies specification](../specs/dependencies.md)) |
 | `add_custom_command` / `add_custom_target` | `[[build.rule]]`, which makes files during the build and runs again only when what it reads changes ([Build specification](../specs/build.md)) |
 | `ctest` / `add_test` | See "From ctest and test frameworks" |
-| `install()` / `export()` | Not yet supported (M14, `cuno install`) |
+| `install()` / `export()` | Not yet supported (M15, `cuno install`) |
 | `CMAKE_EXPORT_COMPILE_COMMANDS=ON` | Nothing to do. `compile_commands.json` is written to the project root on every build |
 | `cmake --build build --verbose` | `cuno build -v` (shows the compiler commands that were run) |
 | `rm -rf build` | `cuno clean` |
@@ -101,7 +101,7 @@ cuno's configuration goes into a single `Cuno.toml`. See [Configuration files sp
 |---|---|
 | Build the solution (Ctrl+Shift+B) | `cuno build`. No Developer Command Prompt is needed: cuno finds Visual Studio and sets up the environment |
 | Switch between the Debug / Release configurations | The default is dev (equivalent to Debug). `cuno build --release` |
-| Switch platforms (x64, etc.) | x64 only. Cross-compiling for other targets is not yet supported (M14, `--target`) |
+| Switch platforms (x64, etc.) | x64 only. Cross-compiling for other targets is not yet supported (M15, `--target`) |
 | Platform Toolset (v143, ClangCL) | `compiler` in `[toolchain]` (`msvc` / `clang-cl` / `clang`). The minimum version goes in `[toolchain.version]` |
 | "Additional Include Directories" in the property pages | `include-dirs` in `[build]` |
 | "Preprocessor Definitions" | `defines` in `[build]`. Per configuration: `[profile.dev.build]` / `[profile.release.build]` |
@@ -208,9 +208,9 @@ cuno takes Cargo as its model, so many things work the same way.
 | `cargo add` / `cargo remove` | `cuno add <name>` (`--git`, `--url`, `--path`) / `cuno remove` |
 | `cargo update` / `cargo tree` / `cargo fetch` | `cuno update` / `cuno tree` / `cuno fetch` |
 | `build.rs` | A step that makes files is `[[build.rule]]` ([Build specification](../specs/build.md)). Lua build scripts are not yet supported (no milestone yet) |
-| `rustup` | `cuno toolchain list` (the compilers found) and `cuno toolchain default` (the default compiler). Installing compilers is not yet supported (M14) |
+| `rustup` | `cuno toolchain list` (the compilers found) and `cuno toolchain default` (the default compiler). Installing compilers is not yet supported (M15) |
 | `rustup update` (updating the tool itself) | `cuno self update` |
-| `cargo install --path .` | Not yet supported (M14, `cuno install`) |
+| `cargo install --path .` | Not yet supported (M15, `cuno install`) |
 | Workspaces | `[workspace]` ([Workspaces](workspaces.md)) |
 
 ## From Premake
@@ -244,7 +244,7 @@ cuno takes Cargo as its model, so many things work the same way.
 | `meson_options.txt` | No equivalent. Write values in `Cuno.toml`, and per-machine settings in `.cuno/config.toml` |
 | `dependency('zlib')`, wraps | `cuno add <name>` (the recipe index), or `git` / `url` in `[dependencies]`; `system = true` for an installed one ([Dependencies specification](../specs/dependencies.md)) |
 | `custom_target` | `[[build.rule]]` ([Build specification](../specs/build.md)) |
-| Cross files (`--cross-file`) | Not yet supported (M14, `--target`) |
+| Cross files (`--cross-file`) | Not yet supported (M15, `--target`) |
 
 ## From Bazel
 
