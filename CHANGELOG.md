@@ -7,6 +7,89 @@ release notes on GitHub.
 
 ## [Unreleased]
 
+## [0.8.0-rc.1] - 2026-12-23
+
+Builds are as fast as Ninja running the same commands. A build that
+changes nothing takes 0.12 s on a generated 1,000-source C++ project
+with MSVC, and a build after one source changes takes 6.3 s on 5,000
+sources. Measured on 2026-12-14, before this release's work began, the
+same builds took 2.35 s and 24.5 s. The toolchain's detection is remembered between builds,
+files are stat'ed without being opened on Windows, and every step's
+check is answered from one records file per profile.
+
+### cuno's engine and Ninja
+
+Measured with the same compiler commands run by both, on a generated
+project of 1,000 and of 5,000 sources and on Godot 4.8's 2,927
+compiles, on MSVC, clang and GCC:
+
+| Case | Compiler | Clean build | A widely included header changed | Nothing changed |
+|---|---|---|---|---|
+| 1,000 sources | MSVC | +2.7% | +1.0% | 0.12 s (Ninja 0.05 s) |
+| 1,000 sources | clang | +1.2% | +1.4% | 0.18 s (Ninja 0.05 s) |
+| 1,000 sources | GCC | −2.5% | −9.0% | 0.16 s (Ninja 0.03 s) |
+| 5,000 sources | MSVC | −0.4% | +1.4% | 0.99 s (Ninja 0.08 s) |
+| 5,000 sources | clang | +3.0% | +2.0% | 1.10 s (Ninja 0.10 s) |
+| 5,000 sources | GCC | +0.4% | −10.8% | 0.85 s (Ninja 0.12 s) |
+| Godot | MSVC | +2.4% | +1.4% | 1.16 s (Ninja 0.11 s) |
+| Godot | clang | −1.5% | +3.0% | 0.74 s (Ninja 0.13 s) |
+| Godot | GCC | −0.7% | −0.3% | 1.13 s (Ninja 0.10 s) |
+
+Percentages are cuno's time against Ninja's; below zero, cuno is
+faster.
+
+The two engines decide what to rebuild differently. Ninja is given a
+build file by a generator and rebuilds a step when an input is newer
+than its output. cuno reads `Cuno.toml` itself and keeps a record of
+each step: its command, the compiler's identity, and the time, size and
+content hash of everything the step read. A step runs again when any of
+these differs, so a file restored with an older time is rebuilt, and a
+header that appears earlier in the search path is noticed. When an
+input's time changed but its content did not, the step is not run: on
+GCC, an edit that leaves an object byte for byte the same skips the
+link, which is why cuno is faster there. Checking all of this costs a
+build that changes nothing about a second at 5,000 sources, against
+Ninja's tenth of a second.
+
+cuno keeps its own engine because it knows the project and Ninja does
+not, and because a build tool that reports success with stale code is
+worse than a slow one. Being level with Ninja on the same commands is
+where this release stops; the next aim is to build games faster than
+Ninja can, by doing less work rather than the same work faster: a
+cache keyed on cuno's own records, a shorter link on MSVC, C++20
+modules, and starting the longest chain of steps first.
+
+### Added
+
+- `cuno new` and `cuno init` take a C and a C++ standard together,
+  `--std c17,c++20`, and write both keys; the sample is C++ calling C.
+
+### Changed
+
+- A build keeps the records of its steps in one file per profile,
+  `target/<profile>/.cuno-records`, beside each step's own record.
+- What cuno learns from `cl.exe` is remembered in the output directory
+  between builds, keyed on the compiler's file; Visual Studio's
+  installations are still asked every build.
+- On Windows, a file's time and size are read without opening it where
+  Windows has `GetFileInformationByName` (Windows 11 24H2 and Windows
+  Server 2025).
+- compile_commands.json is written while the build runs.
+
+### Fixed
+
+- A generated header rewritten with the same time and size under
+  another spelling of its path (MSVC lowercases paths, clang keeps the
+  `#include` case, and an 8.3 short name is a third) left its object
+  stale.
+- A file written under another spelling of its path was judged by its
+  old record.
+- `cuno doctor` and `cuno toolchain list` at a workspace's root choose
+  each member's compiler as the build does.
+- The editors' files plan a project's rules without looking for their
+  programs, and IntelliSense's options are quoted.
+- `bench` and `coverage` are refused as profile names, from one list.
+
 ## [0.7.0] - 2026-12-18
 
 `cuno test` runs GoogleTest, Catch2 and doctest suites as well as cuno's
