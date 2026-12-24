@@ -14,6 +14,7 @@ pub mod held;
 mod home;
 mod host;
 pub mod paths;
+pub mod priority;
 pub mod program;
 pub mod progress;
 pub mod quoting;
