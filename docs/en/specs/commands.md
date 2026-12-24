@@ -1273,6 +1273,23 @@ A status line puts a right-aligned verb (`Compiling`, `Finished`, `Running` and 
      Running `target/debug/mygame.exe`
 ```
 
+When output goes to a terminal and `--quiet` is not given, the build commands (`build` / `run` / `check` / `test` / `bench`) show the build's progress on the last line while building, rewritten as it changes.
+
+```text
+    Building [===>                          ] 4/5004: sdl3 [build 120/340], box2d [configure]
+    Building [=============>                ] 1234/5004: cuno-demo
+```
+
+- Between `[` and `]` is a bar: as many `=` as the bar's width times the share finished, rounded down, with a `>` at its head (`=` once everything has finished). The bar's width is chosen so that the line, from its start (the indent included) to the end of the step count, is at most 50 columns, or, in a terminal narrower than 50 columns, so that it fits in the terminal's width.
+- In the `<done>/<total>` that follows, `<total>` is the number of steps in the build (compiles, links, recipe builds and so on), and `<done>` is the number of steps finished. A step found to be up to date and not run counts as finished.
+- After `: ` come the names of the packages (dependencies included) whose steps are running now, in the order their steps started, separated by `, `. A package with no step running is not listed. A recipe has its stage appended ([Dependencies specification](dependencies.md#fetching-and-the-cache)). If the line does not fit in the terminal's width, it is cut and its end replaced with `...`.
+- The line is not shown until 0.5 seconds after the build starts. After that, it is rewritten each time 0.1 seconds have passed since the last rewrite, even while no step starts or finishes. It is never rewritten more than once in 0.1 seconds. Before another line is printed, this line is cleared, and then shown again. It is cleared when the build ends.
+- It is not shown when output does not go to a terminal (CI, redirection) or with `--quiet`. The rest of the output is unchanged.
+- Reason: compiling 5,000 sources takes minutes, and with only the `Compiling` line the build looks stuck. The line shows what is being built now and how far the build has come overall.
+- Reason (counting): the number of steps that will run is not known until each step has been checked for being up to date. Counting every step fixes `<total>` from the start, and `<done>` never goes back.
+- Reason (interval): in a build where nothing changed, thousands of steps are found up to date in an instant. Rewriting the line for each would slow the build down with writes to the terminal. It also keeps a quick build from flashing the line for an instant. The line is rewritten even while steps are only running so that, during a long compile or a CMake configure, it is not missing or left out of date.
+- Reason (width): to leave room for the names to show. On an 80-column terminal, 27 columns are left for the names.
+
 cuno's own errors are shown as `error: ...`, and fixes as `help: ...`.
 
 When a cuno error quotes, as its reason, the output of a tool it started to check something (GCC not responding to what cuno asked it (such as where its headers are), the MSVC standard library check giving no verdict, and so on), the error line ends with `:` and the quote starts on the next line, not indented. Trailing whitespace in the output, newlines included, is dropped first.
