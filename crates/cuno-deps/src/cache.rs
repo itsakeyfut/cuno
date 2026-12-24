@@ -742,7 +742,7 @@ fn download_showing(
             }
             let bytes = std::fs::metadata(to).map_or(0, |m| m.len());
             progress.fetching(name, bytes);
-            shell.progress(progress.line());
+            shell.progress(progress.line(shell.width()));
         }
         match running.join() {
             Ok(result) => result,

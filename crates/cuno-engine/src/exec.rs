@@ -214,6 +214,9 @@ impl Spawner for SystemSpawner {
 pub enum Event<'a> {
     /// A step is about to start. A step that is up to date never starts.
     Started(&'a Step),
+    /// A step was found up to date and does not run. Sent before any
+    /// `Replayed` for it, so a count of finished steps can include it.
+    UpToDate(&'a Step),
     /// A step finished, with what it printed.
     Finished(&'a Step, &'a Output),
     /// A step was up to date, and printed something when it last
@@ -310,6 +313,7 @@ pub fn execute(
                                 .unwrap_or(None)
                     {
                         state[i] = State::Done;
+                        on(Event::UpToDate(step));
                         if up_to_date.printed {
                             replay(step, records.saved_output(step), on);
                         }
@@ -1431,6 +1435,7 @@ mod tests {
                 )),
                 Event::DatedAhead(path) => seen.push(format!("ahead {}", path.display())),
                 Event::Replayed(s, _) => seen.push(format!("replayed {}", s.program.display())),
+                Event::UpToDate(s) => seen.push(format!("up to date {}", s.program.display())),
                 Event::Line(s, line) => seen.push(format!(
                     "line {} {}",
                     s.program.display(),
@@ -1822,6 +1827,60 @@ mod tests {
         build(root, &late, &spawner).unwrap();
         assert_eq!(spawner.runs.load(Ordering::SeqCst), 3, "the late step ran");
         assert!(root.join("late.exe").is_file());
+    }
+
+    /// A step found up to date is reported as such, once, and is not
+    /// started; a step that runs is not reported up to date. A progress
+    /// count of finished steps relies on it (`docs/en/specs/commands.md`,
+    /// "Format").
+    ///
+    /// Mutations: do not send `UpToDate`; send it for a step that runs too;
+    /// each makes this test fail.
+    #[test]
+    fn a_step_found_up_to_date_is_reported_and_not_started() {
+        let (dir, graph, spawner) = compile_case(Box::new(|| {}));
+        let root = dir.path();
+        let compile = graph.steps[0].clone();
+        let link = Step {
+            kind: StepKind::Link { bin: "app".into() },
+            output: root.join("app.exe"),
+            headers: None,
+            reads: Vec::new(),
+            after: vec![0],
+            ..compile.clone()
+        };
+        let chain = Graph {
+            steps: vec![compile, link],
+        };
+        let events = |chain: &Graph| {
+            let records = Records::new([OsStr::new("v1")], &[], cuno_core::NameCase::Insensitive);
+            let mut seen = Vec::new();
+            execute(
+                chain,
+                (&Env::default(), &Env::default()),
+                root,
+                1,
+                &spawner,
+                Some(&records),
+                &mut |event| match event {
+                    Event::Started(s) => seen.push(format!("start {}", s.output.display())),
+                    Event::UpToDate(s) => seen.push(format!("up to date {}", s.output.display())),
+                    _ => {}
+                },
+            )
+            .unwrap();
+            seen
+        };
+        let [object, exe] =
+            [&chain.steps[0].output, &chain.steps[1].output].map(|p| p.display().to_string());
+        assert_eq!(
+            events(&chain),
+            [format!("start {object}"), format!("start {exe}")]
+        );
+        assert_eq!(
+            events(&chain),
+            [format!("up to date {object}"), format!("up to date {exe}")]
+        );
     }
 
     /// A step another step waits for leaves its output's stamp known to the

@@ -419,7 +419,7 @@ fn described(editors: &Graph) -> Vec<PathBuf> {
 pub use crate::toolchain::Toolchain;
 
 use crate::recipe::{
-    hold_recipe_homes, place_recipe_shared_libraries, plan_recipe, recipe_installs, show_progress,
+    hold_recipe_homes, place_recipe_shared_libraries, plan_recipe, recipe_installs,
     static_runtime_available,
 };
 
@@ -560,7 +560,8 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
     .remembering(&run.records_dir);
     let _recipes = hold_recipe_homes(run.packages, tool, run.profile, run.target, shell)?;
     let mut lines = PackageLines::new(run);
-    let mut progress = cuno_core::progress::Progress::default();
+    let mut progress =
+        crate::progress::BuildProgress::new(graph.steps.len(), std::time::Instant::now());
     // The rules' environment only for a graph with a rule, which alone runs
     // in it: building it resolves every `PATH` entry (#934). With no rule,
     // no step runs in it, so the toolchain's environment stands in.
@@ -578,7 +579,7 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
         run.spawner,
         Some(&records),
         &mut |event| {
-            show_progress(&mut progress, shell, &event);
+            progress.on(&event, std::time::Instant::now(), shell);
             lines.show(event, shell);
         },
     );
@@ -749,7 +750,7 @@ impl PackageLines {
                     ));
                 }
             }
-            Event::Line(..) => {}
+            Event::Line(..) | Event::UpToDate(_) => {}
         }
     }
 

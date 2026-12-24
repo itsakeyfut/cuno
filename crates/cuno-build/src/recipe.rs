@@ -196,12 +196,12 @@ pub(crate) fn hold_recipe_homes(
 /// What `event` changes in the progress line of the recipes building:
 /// each one's stage, from its configure starting to its build and install
 /// ending, and Ninja's count while it builds (`docs/en/specs/dependencies.md`,
-/// "Fetching and the cache"). Every other step leaves it as it is.
-pub(crate) fn show_progress(
+/// "Fetching and the cache"). Every other step leaves it as it is. Whether
+/// it changed anything.
+pub(crate) fn recipe_stage(
     progress: &mut cuno_core::progress::Progress,
-    shell: &mut Shell,
     event: &Event<'_>,
-) {
+) -> bool {
     use crate::graph::RecipeStage;
     let shown = |step: &Step| match &step.kind {
         StepKind::Recipe {
@@ -232,11 +232,9 @@ pub(crate) fn show_progress(
         Event::Finished(step, output) => shown(step)
             .filter(|s| s.stage == RecipeStage::BuildAndInstall || !output.success)
             .map(|s| progress.done(&s.name)),
-        Event::Replayed(..) | Event::DatedAhead(_) => None,
+        Event::Replayed(..) | Event::DatedAhead(_) | Event::UpToDate(_) => None,
     };
-    if changed.is_some() {
-        shell.progress(progress.line());
-    }
+    changed.is_some()
 }
 
 /// Refuses `runtime` for `target` where it is not available: `static` on
@@ -737,7 +735,7 @@ mod tests {
     use cuno_toolchain::compiler::CompilerKind;
     use cuno_toolchain::select::Selected;
 
-    use crate::pipeline::tests::{Screen, clang};
+    use crate::pipeline::tests::clang;
     use crate::pipeline::tests::{package, package_with};
     #[cfg(unix)]
     use crate::pipeline::tests::{read_only, with_shared_recipe};
@@ -789,15 +787,6 @@ mod tests {
     #[test]
     fn a_recipe_s_steps_move_its_progress() {
         use crate::graph::{RecipeProgress, RecipeStage};
-        let screen = Screen::default();
-        let env = Env::from_pairs(std::iter::empty(), cuno_core::NameCase::Sensitive);
-        let mut shell = Shell::new(
-            Box::new(screen.clone()),
-            Some(cuno_core::ColorChoice::Never),
-            &env,
-            true,
-        );
-        shell.set_width(Some(200));
         let step = |name: &str, stage| Step {
             package: "app".to_owned(),
             kind: StepKind::Recipe {
@@ -836,9 +825,9 @@ mod tests {
         let build = step("sdl3", RecipeStage::BuildAndInstall);
         let other = step("glfw", RecipeStage::Configure);
         let mut progress = cuno_core::progress::Progress::default();
-        let mut last = |event: Event<'_>, progress: &mut cuno_core::progress::Progress| {
-            show_progress(progress, &mut shell, &event);
-            progress.line()
+        let last = |event: Event<'_>, progress: &mut cuno_core::progress::Progress| {
+            recipe_stage(progress, &event);
+            progress.line(200)
         };
         let line = |s: &str| Some(s.to_owned());
         assert_eq!(
@@ -878,9 +867,6 @@ mod tests {
             line("    Building sdl3 [install]")
         );
         assert_eq!(last(Event::Finished(&build, &ok), &mut progress), None);
-        drop(last);
-        let text = String::from_utf8(screen.0.lock().unwrap().clone()).unwrap();
-        assert!(text.ends_with("\r\x1b[K"), "{text:?}");
     }
 
     /// A recipe's build in the cuno home whose claim cannot be written is
