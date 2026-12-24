@@ -114,15 +114,25 @@ Errors shown before the configuration files have been read (such as errors in a 
 
 | Invocation | Stream | Output | Exit code |
 |---|---|---|---|
-| `cuno --version` (`-V`) | stdout | First line is `cuno <version>` | `0` |
+| `cuno --version` (`-V`) | stdout | First line is `cuno <version> (<commit> <date> <target>)` | `0` |
 | `cuno --help` (`-h`) | stdout | Usage (English) | `0` |
 | `cuno` (no command) | stdout | The same usage as `--help` | `0` |
 
 `cuno` with no command is not treated as a usage error (same as cargo).
 
-The format of the first line of `--version` is fixed. Any additional information, such as a commit hash, goes on the second and later lines.
+The first line of `--version` starts with `cuno <version>`. The parentheses that follow give these values, separated by spaces.
 
-- Reason: scripts and `cuno self update` read it.
+```text
+cuno 0.8.0 (1a2b3c4d5 2026-12-24 x86_64-pc-windows-msvc)
+```
+
+- `<commit>`: the first 9 digits of the hash of the commit that was built.
+- `<date>`: the date of that commit (`YYYY-MM-DD`).
+- `<target>`: the target that was built for (`x86_64-pc-windows-msvc`, `x86_64-unknown-linux-musl`, `aarch64-apple-darwin`, and so on).
+- A value that is not known is left out, never filled with a guess. When built from the crates.io package (`cargo install cuno`), there is no git history, so the commit recorded in the package is used and the date is left out. When no value is known, the parentheses are left out too.
+- The `cuno <version>` part keeps its form. Any other information goes in the parentheses after it and on the second and later lines.
+- Reason: to tell apart, for the same version, a release binary, a `cargo install` from a later commit, and a local build. A bug report or a CI log then shows which commit and which OS the binary was built for.
+- Reason (the first part keeps its form): scripts read the leading `cuno <version>`.
 
 ## Per-command options
 
