@@ -80,6 +80,7 @@ A configuration file that cannot be read, or has an error, is an error (exit cod
 | `--target <target>` | Cross-compilation (not implemented). Reserved only; specifying it is an error (exit code 3) ([Toolchain specification](toolchain.md)) |
 | `--target-dir <path>` | Output directory ([Build specification](build.md)). Relative paths are resolved against the current directory (the same applies to the `CUNO_TARGET_DIR` environment variable) |
 | `-j, --jobs <n>` | Number of parallel jobs. Defaults to the number of CPU cores |
+| `--priority <priority>` | Priority the build steps run at (`low` / `normal`). Defaults to `low` ([Build specification](build.md#parallelism-and-priority)) |
 | `--locked` | Error (exit code 3) if `Cuno.lock` would need rewriting. For CI ([Dependencies specification](dependencies.md#when-sources-are-fetched-and-what-is-used)). `fetch` and `tree` accept it too |
 | `--offline` | Do not use the network. Error (exit code 3) if a dependency is not in the cache. `add`, `remove`, `fetch` and `tree` accept it too |
 | `-p, --package <name>` | Workspace member to target. Repeatable. `fmt` accepts it too. Without it, the targets depend on where cuno is run ([Configuration files specification](manifest.md#locating-the-workspace-and-choosing-targets)) |
