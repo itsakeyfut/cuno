@@ -1520,14 +1520,17 @@ mod tests {
         f.write("project/.cuno/config.toml", "[build]\npriority = \"low\"\n");
         let project = f.resolve(&f.root, &f.env(&[]), &CliSettings::default());
         assert_eq!(project.value.priority, Priority::Low);
-        let cli = CliSettings {
-            priority: Some(Priority::Normal),
+        let flag = |priority| CliSettings {
+            priority: Some(priority),
             ..Default::default()
         };
-        assert_eq!(
-            f.resolve(&f.root, &f.env(&[]), &cli).value.priority,
-            Priority::Normal
+        let with = |cli: &CliSettings| f.resolve(&f.root, &f.env(&[]), cli).value.priority;
+        assert_eq!(with(&flag(Priority::Normal)), Priority::Normal);
+        f.write(
+            "project/.cuno/config.toml",
+            "[build]\npriority = \"normal\"\n",
         );
+        assert_eq!(with(&flag(Priority::Low)), Priority::Low);
     }
 
     /// Mutation: put any layer's compiler in another layer's place, read an
