@@ -233,10 +233,10 @@ help: set CUNO_HOME to a directory on a file system that can lock files
     Fetching <名前> (<取得元>)
 ```
 
-端末に表示していて `--quiet` でないとき、取得とレシピのビルドの間は、進み具合を最後の行に 1 行で示し、書き換えながら更新する（Cargo の進み具合の行と同じ）。動いているものをすべて並べ、端末の幅で切る。
+端末に表示していて `--quiet` でないとき、取得とレシピのビルドの間は、進み具合を最後の行に 1 行で示し、書き換えながら更新する（Cargo の進み具合の行と同じ）。動いているものをすべて並べ、端末の幅で切る。ビルドの間は、この行がビルドの進み具合の行の一部になり、`Building` のあとに棒と手順の件数が付く（[コマンドの仕様](commands.md#形式)）。
 
 ```text
-    Building sdl3 [build 120/340], glfw [configure]
+    Building [===>                          ] 4/5004: sdl3 [build 120/340], glfw [configure]
     Fetching sdl3 4.2 MiB
 ```
 

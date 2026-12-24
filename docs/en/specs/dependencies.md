@@ -233,10 +233,10 @@ While fetching, the following line is displayed for each dependency.
     Fetching <name> (<source>)
 ```
 
-When output goes to a terminal and `--quiet` is not given, progress is shown on the last line while fetching and building recipes, rewritten as it changes (like Cargo's progress line). Everything in progress is listed, cut at the terminal's width.
+When output goes to a terminal and `--quiet` is not given, progress is shown on the last line while fetching and building recipes, rewritten as it changes (like Cargo's progress line). Everything in progress is listed, cut at the terminal's width. During a build, this line becomes part of the build's progress line, and the bar and the step count follow `Building` ([Commands specification](commands.md#format)).
 
 ```text
-    Building sdl3 [build 120/340], glfw [configure]
+    Building [===>                          ] 4/5004: sdl3 [build 120/340], glfw [configure]
     Fetching sdl3 4.2 MiB
 ```
 
