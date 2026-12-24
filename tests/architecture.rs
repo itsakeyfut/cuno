@@ -357,6 +357,10 @@ fn only_cuno_deps_runs_git() {
     rust_files(&root.join("src"), &mut files);
     let spawning: Vec<String> = files
         .iter()
+        // cuno-cli's build script runs at cuno's own build time, not for a
+        // user: it asks git for the commit `--version` names. Only that
+        // file is left out; `src/build.rs` is the `cuno build` command.
+        .filter(|path| **path != root.join("crates").join("cuno-cli").join("build.rs"))
         .filter(|path| {
             std::fs::read_to_string(path)
                 .unwrap()
