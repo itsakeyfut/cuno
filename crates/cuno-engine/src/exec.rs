@@ -7,7 +7,7 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use cuno_core::Env;
 
@@ -214,9 +214,11 @@ impl Spawner for SystemSpawner {
 pub enum Event<'a> {
     /// A step is about to start. A step that is up to date never starts.
     Started(&'a Step),
-    /// A step was found up to date and does not run. Sent before any
-    /// `Replayed` for it, so a count of finished steps can include it.
+    /// A step was found up to date and does not run.
     UpToDate(&'a Step),
+    /// Steps are running and none has reported for [`TICK`], so a display
+    /// of time-based progress can be drawn again.
+    Tick,
     /// A step finished, with what it printed.
     Finished(&'a Step, &'a Output),
     /// A step was up to date, and printed something when it last
@@ -232,6 +234,11 @@ pub enum Event<'a> {
     /// what changed"). Reported after the step's `Finished`.
     DatedAhead(&'a Path),
 }
+
+/// How long a wait for a running step goes before [`Event::Tick`] is sent:
+/// the redraw interval of the build's progress line
+/// (`docs/en/specs/commands.md`, "Format").
+pub const TICK: Duration = Duration::from_millis(100);
 
 /// The steps that failed, by index, in the order they finished.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -402,7 +409,15 @@ pub fn execute(
             if running == 0 {
                 break;
             }
-            let (i, report) = finished.recv().expect("a running step always reports back");
+            let (i, report) = loop {
+                match finished.recv_timeout(TICK) {
+                    Ok(report) => break report,
+                    Err(mpsc::RecvTimeoutError::Timeout) => on(Event::Tick),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        unreachable!("a running step always reports back")
+                    }
+                }
+            };
             let step = &graph.steps[i];
             match report {
                 Report::Starting => on(Event::Started(step)),
@@ -1365,7 +1380,6 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
 
     fn step(name: &str, after: &[usize]) -> Step {
         Step {
@@ -1436,6 +1450,8 @@ mod tests {
                 Event::DatedAhead(path) => seen.push(format!("ahead {}", path.display())),
                 Event::Replayed(s, _) => seen.push(format!("replayed {}", s.program.display())),
                 Event::UpToDate(s) => seen.push(format!("up to date {}", s.program.display())),
+                // How often a wait ticks depends on timing, not on the graph.
+                Event::Tick => {}
                 Event::Line(s, line) => seen.push(format!(
                     "line {} {}",
                     s.program.display(),

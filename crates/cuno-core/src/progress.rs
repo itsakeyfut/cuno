@@ -3,7 +3,8 @@
 //! (`docs/en/specs/commands.md`, "Format"; `docs/en/specs/dependencies.md`,
 //! "Fetching and the cache").
 
-/// The widest the bar and its count may be, as Cargo's are.
+/// The widest the line may be up to the end of its count, as Cargo's is,
+/// so that the names after it have room.
 const BAR_AND_COUNT: usize = 50;
 
 /// The columns `    Building ` takes, the verb right-aligned in 12.
@@ -96,8 +97,8 @@ impl Progress {
         let fits = width.saturating_sub(1);
         let count = format!(" {done}/{total}");
         let bar_width = BAR_AND_COUNT
-            .min(fits.saturating_sub(VERB))
-            .saturating_sub(count.len() + 2);
+            .min(fits)
+            .saturating_sub(VERB + 2 + count.len());
         let mut line = format!(
             "{:>12} [{}]{count}",
             "Building",
@@ -108,26 +109,14 @@ impl Progress {
                 .find(|(n, _)| n == name)
                 .map(|(_, stage)| format!("{name} [{stage}]"))
         };
-        // A recipe whose package is not listed (none should be) is shown
-        // all the same.
+        // Only what runs: a recipe between its configure and its build is
+        // not listed, though its stage is kept for when its build starts.
         let names: Vec<String> = (self.running.iter())
             .map(|p| stage(p).unwrap_or_else(|| p.clone()))
-            .chain(
-                (self.building.iter())
-                    .filter(|(n, _)| !self.running.contains(n))
-                    .map(|(n, stage)| format!("{n} [{stage}]")),
-            )
             .collect();
         if !names.is_empty() {
             line.push_str(": ");
             line.push_str(&names.join(", "));
-        }
-        if !self.fetching.is_empty() {
-            let items: Vec<String> = (self.fetching.iter())
-                .map(|(name, amount)| format!("{name} {amount}"))
-                .collect();
-            line.push_str("; Fetching ");
-            line.push_str(&items.join(", "));
         }
         cut(line, fits)
     }
@@ -220,15 +209,17 @@ mod tests {
         assert_eq!(progress.line(200), None);
     }
 
-    /// During a build the line is the bar, the step count, then the
-    /// packages running in start order with a recipe's stage after its
-    /// name, then a download.
+    /// During a build the line is the bar and the step count, up to 50
+    /// columns, then the packages running in the order they started, a
+    /// recipe's stage after its name. A recipe between its configure and
+    /// its build is not running and is not listed.
     ///
     /// Mutations:
     /// - leave the count out
+    /// - let the line run past 50 columns before the names
     /// - put a recipe's stage before its name
     /// - list the packages in another order
-    /// - drop the download
+    /// - list a recipe whose step is not running
     ///
     /// Each makes this test fail.
     #[test]
@@ -237,63 +228,73 @@ mod tests {
         progress.steps(1234, 5004);
         assert_eq!(
             progress.line(80).as_deref(),
-            Some("    Building [=========>                            ] 1234/5004")
+            Some("    Building [======>                  ] 1234/5004")
         );
         progress.package_started("app");
         progress.package_started("sdl3");
         progress.building("sdl3", "build 120/340");
-        progress.fetching("box2d", 4_404_019);
-        let line = progress.line(200).unwrap();
-        assert!(
-            line.ends_with("] 1234/5004: app, sdl3 [build 120/340]; Fetching box2d 4.2 MiB"),
-            "{line}"
+        assert_eq!(
+            progress.line(80).as_deref(),
+            Some("    Building [======>                  ] 1234/5004: app, sdl3 [build 120/340]")
         );
         progress.package_idle("app");
+        progress.building("box2d", "configure");
         assert!(
             progress
                 .line(200)
                 .unwrap()
-                .ends_with(": sdl3 [build 120/340]; Fetching box2d 4.2 MiB")
+                .ends_with("] 1234/5004: sdl3 [build 120/340]"),
+            "box2d is not running"
         );
     }
 
     /// The bar fills in proportion, rounded down, with `>` at its head, and
-    /// is all `=` once everything is done; an empty build reads as done.
+    /// is all `=` once everything is done; an empty build reads as done,
+    /// and a bar with no room is empty.
     ///
-    /// Mutations: round up; head it with `>` when done; each makes this
-    /// test fail.
+    /// Mutations:
+    /// - round up, or to the nearest
+    /// - head it with `>` when done
+    /// - drop the guard for no room (it underflows)
+    ///
+    /// Each makes this test fail.
     #[test]
     fn the_bar_fills_in_proportion() {
         assert_eq!(bar(0, 10, 10), ">         ");
+        assert_eq!(bar(1, 4, 10), "==>       ");
         assert_eq!(bar(5, 10, 10), "=====>    ");
         assert_eq!(bar(9, 10, 10), "=========>");
-        assert_eq!(bar(19, 20, 10), "=========>");
         assert_eq!(bar(10, 10, 10), "==========");
         assert_eq!(bar(0, 0, 4), "====");
+        assert_eq!(bar(1, 2, 0), "");
     }
 
-    /// The line fits the terminal, one column spare, and ends with `...`
-    /// where it was cut; the bar and count stay within 50 columns.
+    /// On a terminal narrower than 50 columns the bar shrinks so the line
+    /// fits, one column spare; names that do not fit are cut with `...`,
+    /// and a line that fits exactly is not cut.
     ///
-    /// Mutations: cut without `...`; let the bar grow past 50 columns;
-    /// each makes this test fail.
+    /// Mutations:
+    /// - size the bar without the terminal's width
+    /// - cut without `...`
+    /// - cut a line that fits exactly
+    ///
+    /// Each makes this test fail.
     #[test]
     fn a_build_line_fits_the_terminal() {
         let mut progress = Progress::default();
         progress.steps(1, 2);
-        for name in [
-            "a-long-package-name",
-            "another-long-package-name",
-            "a-third-one",
-        ] {
-            progress.package_started(name);
-        }
+        assert_eq!(
+            progress.line(40).as_deref(),
+            Some("    Building [==========>         ] 1/2")
+        );
+        progress.package_started("a-long-package-name");
+        progress.package_started("another-long-package-name");
         let line = progress.line(60).unwrap();
         assert_eq!(line.chars().count(), 59, "{line}");
         assert!(line.ends_with("..."), "{line}");
-        let wide = progress.line(400).unwrap();
-        let bar_and_count = wide.split(": ").next().unwrap().len() - VERB;
-        assert_eq!(bar_and_count, BAR_AND_COUNT, "{wide}");
+        let exact = progress.line(200).unwrap();
+        let fits = exact.chars().count() + 1;
+        assert_eq!(progress.line(fits).unwrap(), exact);
     }
 
     /// A size is whole KiB below a MiB, then MiB to a tenth.

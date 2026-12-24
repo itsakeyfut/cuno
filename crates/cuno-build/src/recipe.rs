@@ -196,12 +196,8 @@ pub(crate) fn hold_recipe_homes(
 /// What `event` changes in the progress line of the recipes building:
 /// each one's stage, from its configure starting to its build and install
 /// ending, and Ninja's count while it builds (`docs/en/specs/dependencies.md`,
-/// "Fetching and the cache"). Every other step leaves it as it is. Whether
-/// it changed anything.
-pub(crate) fn recipe_stage(
-    progress: &mut cuno_core::progress::Progress,
-    event: &Event<'_>,
-) -> bool {
+/// "Fetching and the cache"). Every other step leaves it as it is.
+pub(crate) fn recipe_stage(progress: &mut cuno_core::progress::Progress, event: &Event<'_>) {
     use crate::graph::RecipeStage;
     let shown = |step: &Step| match &step.kind {
         StepKind::Recipe {
@@ -210,31 +206,35 @@ pub(crate) fn recipe_stage(
         } => Some(shown.clone()),
         _ => None,
     };
-    // `Some` when the line has to be drawn again. A configure that
-    // succeeded changes nothing: its recipe stays `[configure]` until its
-    // build starts, a moment later.
-    let changed = match event {
-        Event::Started(step) => shown(step).map(|s| {
-            let stage = match s.stage {
-                RecipeStage::Configure => "configure",
-                RecipeStage::BuildAndInstall => "build",
-            };
-            progress.building(&s.name, stage);
-        }),
-        Event::Line(step, line) => shown(step)
-            .filter(|s| s.stage == RecipeStage::BuildAndInstall)
-            .and_then(|s| {
-                let stage = exec::ninja_stage(line)?;
+    // A configure that succeeded changes nothing: its recipe stays
+    // `[configure]` until its build starts.
+    match event {
+        Event::Started(step) => {
+            if let Some(s) = shown(step) {
+                let stage = match s.stage {
+                    RecipeStage::Configure => "configure",
+                    RecipeStage::BuildAndInstall => "build",
+                };
                 progress.building(&s.name, stage);
-                Some(())
-            }),
+            }
+        }
+        Event::Line(step, line) => {
+            if let Some(s) = shown(step).filter(|s| s.stage == RecipeStage::BuildAndInstall)
+                && let Some(stage) = exec::ninja_stage(line)
+            {
+                progress.building(&s.name, stage);
+            }
+        }
         // Done once built and installed, or as soon as a stage fails.
-        Event::Finished(step, output) => shown(step)
-            .filter(|s| s.stage == RecipeStage::BuildAndInstall || !output.success)
-            .map(|s| progress.done(&s.name)),
-        Event::Replayed(..) | Event::DatedAhead(_) | Event::UpToDate(_) => None,
-    };
-    changed.is_some()
+        Event::Finished(step, output) => {
+            if let Some(s) =
+                shown(step).filter(|s| s.stage == RecipeStage::BuildAndInstall || !output.success)
+            {
+                progress.done(&s.name);
+            }
+        }
+        Event::Replayed(..) | Event::DatedAhead(_) | Event::UpToDate(_) | Event::Tick => {}
+    }
 }
 
 /// Refuses `runtime` for `target` where it is not available: `static` on
