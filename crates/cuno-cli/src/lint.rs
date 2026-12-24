@@ -293,7 +293,7 @@ fn analyse(
             &analysed,
             &tool,
             &is_ours,
-            &SystemRunner::with_limit(SOURCE_LIMIT),
+            &SystemRunner::with_limit(SOURCE_LIMIT).at(settings.priority),
         )
     });
     drop(scratch);

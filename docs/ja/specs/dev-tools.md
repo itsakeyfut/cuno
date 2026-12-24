@@ -95,7 +95,7 @@ warning: `src/x.cpp` is a link; cuno fmt leaves it
 
 `--compiler` は受け付け、そのコンパイラ向けのコマンドで解析する。
 
-`cuno lint` は、ビルド系コマンドと同じく `--target`（予約。指定するとエラー、終了コード 3）、`--target-dir`、`-j` も受け付ける（[コマンドの仕様](commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)）。
+`cuno lint` は、ビルド系コマンドと同じく `--target`（予約。指定するとエラー、終了コード 3）、`--target-dir`、`-j`、`--priority`（clang-tidy を動かす優先度）も受け付ける（[コマンドの仕様](commands.md#ビルド系コマンドと-lintbuild--run--check--test--lintで使えるもの)）。
 
 - 理由: `lint` は出力先（compile_commands.json に書くコマンドの出力パスと、ソースの走査から外す場所）と並列数（clang-tidy を並べて動かす数）をビルドと同じく使う。設定ファイルと環境変数でしか変えられないと、`cuno build --target-dir <パス>` の後の `cuno lint` が、compile_commands.json のコマンドを、ビルドの出力先ではなく既定の出力先を指すものに書き直してしまう。`-j` も、ビルドと同じく 1 回の実行だけ並列数を変えられるようにする。
 - 理由: `--target` を不明なオプション（終了コード 2）にせず予約として拒む（終了コード 3）のは、ビルド系コマンドと同じ指定が lint でも同じ意味になるようにするため。

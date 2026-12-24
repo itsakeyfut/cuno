@@ -1,6 +1,7 @@
 //! Running the programs detection queries (vswhere, compilers), behind a
 //! trait so that tests can stand in for them.
 
+use cuno_core::priority::Priority;
 use std::ffi::OsStr;
 #[cfg(test)]
 use std::ffi::OsString;
@@ -57,6 +58,10 @@ pub const TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct SystemRunner {
     /// How long a tool may run; [`TOOL_TIMEOUT`] outside this module's tests.
     limit: Duration,
+    /// The priority a tool starts at: normal for a probe, the build's for
+    /// clang-tidy in `cuno lint` (`docs/en/specs/build.md`, "Parallelism and
+    /// priority").
+    priority: Priority,
 }
 
 impl SystemRunner {
@@ -64,6 +69,7 @@ impl SystemRunner {
     pub const fn new() -> SystemRunner {
         SystemRunner {
             limit: TOOL_TIMEOUT,
+            priority: Priority::Normal,
         }
     }
 
@@ -71,7 +77,15 @@ impl SystemRunner {
     /// than a probe, such as clang-tidy analysing a source
     /// (`docs/en/specs/commands.md`, "`cuno lint`").
     pub const fn with_limit(limit: Duration) -> SystemRunner {
-        SystemRunner { limit }
+        SystemRunner {
+            limit,
+            priority: Priority::Normal,
+        }
+    }
+
+    /// This runner, starting each tool at `priority` instead.
+    pub const fn at(self, priority: Priority) -> SystemRunner {
+        SystemRunner { priority, ..self }
     }
 }
 
@@ -98,6 +112,7 @@ impl SystemRunner {
     /// it, stopping it once the limit has passed.
     fn wait(&self, command: &mut Command, env: &Env) -> io::Result<Output> {
         let limit = self.limit;
+        self.priority.apply(command);
         let mut child = command
             .env_clear()
             .envs(env.vars())
@@ -218,7 +233,35 @@ mod tests {
     }
 
     fn limited(limit: Duration) -> SystemRunner {
-        SystemRunner { limit }
+        SystemRunner::with_limit(limit)
+    }
+
+    /// A runner `at` a priority starts its tools at it, as clang-tidy in
+    /// `cuno lint` is started (`docs/en/specs/build.md`, "Parallelism and
+    /// priority"); a runner made without it starts them at normal.
+    ///
+    /// Mutation: leave the priority off the command in `wait`; this test
+    /// fails.
+    #[test]
+    #[cfg(windows)]
+    fn a_runner_starts_its_tools_at_its_priority() {
+        let class = |runner: SystemRunner| {
+            let out = runner
+                .run(
+                    Path::new("powershell"),
+                    &[
+                        "-NoProfile",
+                        "-Command",
+                        "(Get-Process -Id $PID).PriorityClass",
+                    ]
+                    .map(OsStr::new),
+                    &Env::from_process(),
+                )
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        assert_eq!(class(SystemRunner::new().at(Priority::Low)), "BelowNormal");
+        assert_eq!(class(SystemRunner::new()), "Normal");
     }
 
     /// Sleeps, then writes the file `CUNO_SLEEP_MARKER` names.

@@ -95,7 +95,7 @@ A hard link cannot be told apart by its path. Because `cuno fmt` replaces a file
 
 It accepts `--compiler` and analyzes using commands for that compiler.
 
-Like the build commands, `cuno lint` also accepts `--target` (reserved; specifying it is an error, exit code 3), `--target-dir` and `-j` ([Commands specification](commands.md#available-for-build-commands-and-lint-build--run--check--test--lint)).
+Like the build commands, `cuno lint` also accepts `--target` (reserved; specifying it is an error, exit code 3), `--target-dir`, `-j` and `--priority` (the priority clang-tidy runs at) ([Commands specification](commands.md#available-for-build-commands-and-lint-build--run--check--test--lint)).
 
 - Reason: `lint` uses the output directory (the output paths in the commands written to compile_commands.json, and the place left out of the source walk) and the number of parallel jobs (how many clang-tidy processes run side by side) just as the build does. If they could be changed only through configuration files and environment variables, a `cuno lint` after `cuno build --target-dir <path>` would rewrite compile_commands.json so that its commands point at the default output directory instead of the build's. `-j`, too, lets a single run change the number of parallel jobs, as for the build.
 - Reason: `--target` is rejected as reserved (exit code 3) rather than as an unknown option (exit code 2) so that the same option means the same thing for lint as for the build commands.
