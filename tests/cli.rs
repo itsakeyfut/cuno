@@ -64,11 +64,31 @@ Options:
   -V, --version       Print version
 ";
 
-/// Mutation: drop `version` from `#[command(...)]` in
-/// `crates/cuno-cli/src/lib.rs`, or change the version format; this test fails.
+/// The first line is `cuno <version>` and, in parentheses, what the build
+/// knew, the target the tests were built for among it
+/// (`docs/en/specs/commands.md`, "Without a command (`--version` / `--help` / no arguments)").
+///
+/// Mutations: drop `version` from `#[command(...)]` in
+/// `crates/cuno-cli/src/lib.rs`; print the version alone; each makes this
+/// test fail.
 #[test]
-fn version_prints_the_name_and_the_package_version() {
-    cuno(&["--version"]).assert(0, &format!("cuno {}\n", env!("CARGO_PKG_VERSION")), "");
+fn version_prints_the_name_the_package_version_and_the_build() {
+    let run = cuno(&["--version"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let start = format!("cuno {} (", env!("CARGO_PKG_VERSION"));
+    assert!(run.stdout.starts_with(&start), "{}", run.stdout);
+    let target = if cfg!(windows) {
+        "x86_64-pc-windows-msvc"
+    } else if cfg!(target_os = "macos") {
+        "aarch64-apple-darwin"
+    } else {
+        "x86_64-unknown-linux-gnu"
+    };
+    assert!(
+        run.stdout.trim_end().ends_with(&format!("{target})")),
+        "{}",
+        run.stdout
+    );
 }
 
 /// Mutation (Windows only, where the executable is `cuno.exe`): remove

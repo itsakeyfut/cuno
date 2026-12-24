@@ -76,6 +76,36 @@ pub struct Process {
 
 /// The top-level command line. Subcommands are added with the milestones that
 /// implement them (docs/en/roadmap.md).
+/// What `cuno --version` prints after `cuno `: the version, then the
+/// commit, its date and the target `build.rs` found
+/// (`docs/en/specs/commands.md`, "Without a command (`--version` / `--help` / no arguments)").
+static VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    version_line(
+        env!("CARGO_PKG_VERSION"),
+        option_env!("CUNO_COMMIT"),
+        option_env!("CUNO_COMMIT_DATE"),
+        option_env!("CUNO_TARGET"),
+    )
+});
+
+/// `version`, followed in parentheses by the first 9 digits of `commit`,
+/// `date` and `target`, each left out when unknown, and the parentheses
+/// too when none is known.
+fn version_line(
+    version: &str,
+    commit: Option<&str>,
+    date: Option<&str>,
+    target: Option<&str>,
+) -> String {
+    let short = commit.map(|c| c.get(..9).unwrap_or(c));
+    let known: Vec<&str> = [short, date, target].into_iter().flatten().collect();
+    if known.is_empty() {
+        version.to_owned()
+    } else {
+        format!("{version} ({})", known.join(" "))
+    }
+}
+
 #[derive(Parser)]
 #[command(
     // `name` is what `--version` prints ("cuno <version>"); `bin_name` is what
@@ -83,7 +113,7 @@ pub struct Process {
     // file name, which is `cuno.exe` on Windows.
     name = "cuno",
     bin_name = "cuno",
-    version,
+    version = VERSION.as_str(),
     // Taken from `description` in Cargo.toml, so the two cannot drift apart.
     about
 )]
@@ -1918,6 +1948,36 @@ mod tests {
     use super::*;
     use cuno_core::NameCase;
     use std::cell::RefCell;
+
+    /// The version, then the commit's first 9 digits, its date and the
+    /// target, each left out when unknown and the parentheses too when
+    /// none is (`docs/en/specs/commands.md`, "Without a command (`--version` / `--help` / no arguments)").
+    ///
+    /// Mutations:
+    /// - keep the parentheses when nothing is known
+    /// - put the date before the commit
+    /// - take 7 digits of the commit
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn the_version_line_names_what_is_known() {
+        let commit = Some("1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b");
+        let date = Some("2026-12-24");
+        let target = Some("x86_64-pc-windows-msvc");
+        assert_eq!(
+            version_line("0.8.0", commit, date, target),
+            "0.8.0 (1a2b3c4d5 2026-12-24 x86_64-pc-windows-msvc)"
+        );
+        assert_eq!(
+            version_line("0.8.0", commit, None, target),
+            "0.8.0 (1a2b3c4d5 x86_64-pc-windows-msvc)"
+        );
+        assert_eq!(
+            version_line("0.8.0", None, None, target),
+            "0.8.0 (x86_64-pc-windows-msvc)"
+        );
+        assert_eq!(version_line("0.8.0", None, None, None), "0.8.0");
+    }
     use std::rc::Rc;
 
     /// Every option clap accepts before a command is one that the alias
