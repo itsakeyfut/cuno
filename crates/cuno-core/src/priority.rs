@@ -14,7 +14,9 @@ pub enum Priority {
     /// elsewhere.
     #[default]
     Low,
-    /// The priority cuno itself runs at.
+    /// No change: the step starts as any child of cuno does. On Windows
+    /// that is normal, unless cuno itself runs below normal or at idle,
+    /// which the step then inherits.
     Normal,
 }
 
@@ -33,7 +35,12 @@ impl Priority {
         }
     }
 
-    /// Sets this priority on `command`, for the process it starts.
+    /// Sets this priority on `command`, for the process it starts. The
+    /// processes that one starts in turn (the compilers a recipe's CMake
+    /// runs) inherit it, on Windows as on Linux and macOS.
+    ///
+    /// On Windows it sets the command's creation flags, which replace any
+    /// set before; no caller sets other flags.
     pub fn apply(self, command: &mut Command) {
         match self {
             Priority::Normal => {}
@@ -45,7 +52,24 @@ impl Priority {
 #[cfg(windows)]
 fn lower(command: &mut Command) {
     use std::os::windows::process::CommandExt;
-    command.creation_flags(windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS);
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetPriorityClass};
+    // SAFETY: `GetCurrentProcess` returns a pseudo handle that needs no
+    // closing, and `GetPriorityClass` only reads that process's class.
+    #[allow(unsafe_code)]
+    let own = unsafe { GetPriorityClass(GetCurrentProcess()) };
+    if let Some(class) = low_class(own) {
+        command.creation_flags(class);
+    }
+}
+
+/// The class a low step is started at when cuno runs at `own`: below
+/// normal, unless cuno is already at idle, which the step then inherits
+/// (`docs/en/specs/build.md`, "Parallelism and priority"). An explicit
+/// class would raise it above cuno.
+#[cfg(windows)]
+fn low_class(own: u32) -> Option<u32> {
+    use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS};
+    (own != IDLE_PRIORITY_CLASS).then_some(BELOW_NORMAL_PRIORITY_CLASS)
 }
 
 #[cfg(unix)]
@@ -57,20 +81,67 @@ fn lower(command: &mut Command) {
     // `getpriority` and `setpriority`, and allocates nothing.
     unsafe {
         command.pre_exec(|| {
-            // A process already niced further keeps its value: lowering a
-            // nice value needs an administrator, and would fail the start.
-            let now = rustix::process::getpriority_process(None)?;
-            if now < LOW_NICE {
-                rustix::process::setpriority_process(None, LOW_NICE)?;
+            // The priority is a courtesy: where the OS refuses it (a
+            // sandbox that filters the call), the step runs at cuno's own
+            // priority rather than failing to start.
+            if let Some(nice) = rustix::process::getpriority_process(None)
+                .ok()
+                .and_then(low_nice)
+            {
+                let _ = rustix::process::setpriority_process(None, nice);
             }
             Ok(())
         });
     }
 }
 
+/// The nice value a low step is set to when cuno runs at `own`: 10,
+/// unless cuno is already niced further, which the step then keeps.
+/// Setting it lower would need an administrator.
+#[cfg(unix)]
+fn low_nice(own: i32) -> Option<i32> {
+    (own < LOW_NICE).then_some(LOW_NICE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A low step is never started above cuno: on Windows below normal
+    /// unless cuno is at idle, on Linux and macOS nice 10 unless cuno is
+    /// niced further.
+    ///
+    /// Mutation: give the class or the nice value whatever cuno runs at;
+    /// this test fails.
+    #[test]
+    fn a_low_step_is_never_raised_above_cuno() {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Threading::{
+                ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS,
+                NORMAL_PRIORITY_CLASS,
+            };
+            assert_eq!(low_class(IDLE_PRIORITY_CLASS), None);
+            for own in [
+                NORMAL_PRIORITY_CLASS,
+                ABOVE_NORMAL_PRIORITY_CLASS,
+                BELOW_NORMAL_PRIORITY_CLASS,
+            ] {
+                assert_eq!(
+                    low_class(own),
+                    Some(BELOW_NORMAL_PRIORITY_CLASS),
+                    "{own:#x}"
+                );
+            }
+        }
+        #[cfg(unix)]
+        {
+            assert_eq!(low_nice(0), Some(10));
+            assert_eq!(low_nice(-5), Some(10));
+            assert_eq!(low_nice(10), None);
+            assert_eq!(low_nice(15), None);
+        }
+    }
 
     /// The two values are read as written, and nothing else is a value.
     ///
@@ -113,8 +184,17 @@ mod tests {
     #[test]
     fn a_child_runs_at_the_priority_given() {
         use windows_sys::Win32::System::Threading::{
-            BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+            BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetPriorityClass, NORMAL_PRIORITY_CLASS,
         };
+        // A child inherits a class below normal, so what this test and the
+        // other priority tests expect holds only for a run at normal, as
+        // CI's is.
+        #[allow(unsafe_code)]
+        let own = unsafe { GetPriorityClass(GetCurrentProcess()) };
+        assert_eq!(
+            own, NORMAL_PRIORITY_CLASS,
+            "run the tests at normal priority"
+        );
         assert_eq!(child_class(Priority::Low), BELOW_NORMAL_PRIORITY_CLASS);
         assert_eq!(child_class(Priority::Normal), NORMAL_PRIORITY_CLASS);
     }
