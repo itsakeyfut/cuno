@@ -25,7 +25,11 @@ fn main() {
         }
     }
     rerun_on_commit(&manifest);
-    println!("cargo:rerun-if-changed=.cargo_vcs_info.json");
+    // Watched only where it exists, in the crates.io package: cargo takes a
+    // missing file as changed, and would rebuild this crate every time.
+    if manifest.join(".cargo_vcs_info.json").exists() {
+        println!("cargo:rerun-if-changed=.cargo_vcs_info.json");
+    }
 }
 
 /// The commit `HEAD` names and its date, from git, if `manifest` is in a
