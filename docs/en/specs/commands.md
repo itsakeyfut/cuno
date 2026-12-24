@@ -1280,14 +1280,15 @@ When output goes to a terminal and `--quiet` is not given, the build commands (`
     Building [=============>                ] 1234/5004: cuno-demo
 ```
 
-- Between `[` and `]` is a bar: as many `=` as the bar's width times the share finished, rounded down, with a `>` at its head (`=` once everything has finished). The bar's width is chosen so that the whole line fits in the terminal's width, and is at most 50 columns.
+- Between `[` and `]` is a bar: as many `=` as the bar's width times the share finished, rounded down, with a `>` at its head (`=` once everything has finished). The bar's width is chosen so that the line, from its start (the indent included) to the end of the step count, is at most 50 columns, or, in a terminal narrower than 50 columns, so that it fits in the terminal's width.
 - In the `<done>/<total>` that follows, `<total>` is the number of steps in the build (compiles, links, recipe builds and so on), and `<done>` is the number of steps finished. A step found to be up to date and not run counts as finished.
-- After `: ` come the names of the packages (dependencies included) whose steps are running now, in the order they started, separated by `, `. A recipe has its stage appended ([Dependencies specification](dependencies.md#fetching-and-the-cache)). While a dependency is being fetched, `; Fetching ...` follows on the same line. If the line does not fit in the terminal's width, it is cut and its end replaced with `...`.
-- The line is not shown until 0.5 seconds after the build starts. After that, it is rewritten at most once every 0.1 seconds. Before another line is printed, this line is cleared, and then shown again. It is cleared when the build ends.
+- After `: ` come the names of the packages (dependencies included) whose steps are running now, in the order their steps started, separated by `, `. A package with no step running is not listed. A recipe has its stage appended ([Dependencies specification](dependencies.md#fetching-and-the-cache)). If the line does not fit in the terminal's width, it is cut and its end replaced with `...`.
+- The line is not shown until 0.5 seconds after the build starts. After that, it is rewritten each time 0.1 seconds have passed since the last rewrite, even while no step starts or finishes. It is never rewritten more than once in 0.1 seconds. Before another line is printed, this line is cleared, and then shown again. It is cleared when the build ends.
 - It is not shown when output does not go to a terminal (CI, redirection) or with `--quiet`. The rest of the output is unchanged.
 - Reason: compiling 5,000 sources takes minutes, and with only the `Compiling` line the build looks stuck. The line shows what is being built now and how far the build has come overall.
 - Reason (counting): the number of steps that will run is not known until each step has been checked for being up to date. Counting every step fixes `<total>` from the start, and `<done>` never goes back.
-- Reason (interval): in a build where nothing changed, thousands of steps are found up to date in an instant. Rewriting the line for each would slow the build down with writes to the terminal. It also keeps a quick build from flashing the line for an instant.
+- Reason (interval): in a build where nothing changed, thousands of steps are found up to date in an instant. Rewriting the line for each would slow the build down with writes to the terminal. It also keeps a quick build from flashing the line for an instant. The line is rewritten even while steps are only running so that, during a long compile or a CMake configure, it is not missing or left out of date.
+- Reason (width): to leave room for the names to show. On an 80-column terminal, 27 columns are left for the names.
 
 cuno's own errors are shown as `error: ...`, and fixes as `help: ...`.
 
