@@ -1724,3 +1724,70 @@ fn what_a_rule_places_beside_the_executables() {
         run.stderr
     );
 }
+
+/// A rule's command runs at the build's priority, which `--priority`
+/// sets over `[build] priority`, and which is low with neither; `cuno
+/// lint` runs the rules at the same priority (`docs/en/specs/build.md`,
+/// "Parallelism and priority").
+///
+/// Mutations:
+/// - give `cuno build`'s or `cuno lint`'s spawner `Priority::Normal`
+///   instead of the settings' priority
+/// - drop `--priority` on its way to the settings, for either command
+///
+/// Each makes this test fail.
+#[test]
+#[cfg(windows)]
+fn a_rule_runs_at_the_priority_the_flag_and_the_setting_give() {
+    cuno_core::priority::raise_to_normal_for_tests();
+    let Some(name) = compiler() else {
+        return;
+    };
+    let p = project(
+        "[[build.rule]]\n\
+         inputs = [\"data/a.txt\"]\n\
+         command = [\"powershell\", \"-NoProfile\", \"-Command\", \"Set-Content -NoNewline -Value (Get-Process -Id $PID).PriorityClass -Path\", \"{out}\"]\n\
+         outputs = [\"a.class\"]\n",
+        MAIN,
+    )
+    .file("data/a.txt", "a");
+    let class = |command: &str, args: &[&str]| {
+        // Removed so the rule runs again.
+        let _ = std::fs::remove_dir_all(p.path().join("target"));
+        let mut all = vec![command, "--compiler", name];
+        all.extend_from_slice(args);
+        let run = p.cuno(&all);
+        assert_eq!(run.code, Some(0), "{command} {args:?}: {}", run.stderr);
+        let out = (walk(&p.path().join("target")).into_iter())
+            .find(|f| f.file_name().is_some_and(|n| n == "a.class"))
+            .expect("the rule's output");
+        std::fs::read_to_string(out).unwrap()
+    };
+    assert_eq!(class("build", &[]), "BelowNormal");
+    assert_eq!(class("build", &["--priority", "normal"]), "Normal");
+    assert_eq!(class("lint", &["--priority", "normal"]), "Normal");
+    std::fs::create_dir_all(p.path().join(".cuno")).unwrap();
+    std::fs::write(
+        p.path().join(".cuno/config.toml"),
+        "[build]\npriority = \"normal\"\n",
+    )
+    .unwrap();
+    assert_eq!(class("build", &[]), "Normal");
+    assert_eq!(class("build", &["--priority", "low"]), "BelowNormal");
+    assert_eq!(class("lint", &["--priority", "low"]), "BelowNormal");
+}
+
+/// Every file under `dir`.
+#[cfg(windows)]
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}

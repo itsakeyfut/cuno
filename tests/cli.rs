@@ -412,3 +412,19 @@ fn a_value_named_in_an_error_cannot_reorder_it() {
     assert!(run.stderr.contains(r#""a\u{202e}b""#), "{}", run.stderr);
     assert!(!run.stderr.contains('\u{202e}'), "{:?}", run.stderr);
 }
+
+/// `--priority` takes `low` or `normal`; anything else is a usage error,
+/// exit code 2 (`docs/en/specs/build.md`, "Parallelism and priority").
+///
+/// Mutation: accept `high`; this test fails.
+#[test]
+fn a_priority_other_than_low_or_normal_is_a_usage_error() {
+    let run = cuno(&["build", "--priority", "high"]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("`high` is not a priority; it can be low or normal"),
+        "{}",
+        run.stderr
+    );
+}

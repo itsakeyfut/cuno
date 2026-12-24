@@ -603,6 +603,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             takes_color: !color_args(p.kind, true).is_empty(),
             dependency,
             response: None,
+            whole_machine: None,
         });
         cxx.push(source.lang == Lang::Cxx);
         steps.len() - 1
@@ -897,6 +898,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 takes_color: false,
                 dependency: Vec::new(),
                 response: cuno_toolchain::flags::response::archive_quoting(layout.target(), p.kind),
+                whole_machine: None,
             });
         }
         // The DLL beside the executables, where Windows looks for it; the
@@ -956,6 +958,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 takes_color: false,
                 dependency: Vec::new(),
                 response: cuno_toolchain::flags::response::link_quoting(layout.target(), p.kind),
+                whole_machine: None,
             });
         }
     }
@@ -1006,6 +1009,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             takes_color: false,
             dependency: Vec::new(),
             response: cuno_toolchain::flags::response::link_quoting(layout.target(), p.kind),
+            whole_machine: None,
         });
     }
     Graph { steps }

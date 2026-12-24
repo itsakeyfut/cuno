@@ -193,6 +193,13 @@ pub struct Step {
     /// whose arguments grow with the objects (`docs/en/specs/build.md`,
     /// "Response files"); `None` runs the arguments as they are.
     pub response: Option<Quoting>,
+    /// For a step that runs a parallel build of its own (a recipe's
+    /// `cmake --build`), the option that tells it how many jobs to run. It
+    /// takes every job slot: it starts once nothing else runs, nothing
+    /// starts while it runs, and it is run with `<option> <jobs>` after its
+    /// arguments, which are not part of the command it is judged by
+    /// (`docs/en/specs/build.md`, "Parallelism and priority").
+    pub whole_machine: Option<OsString>,
 }
 
 // Defined in `cuno-core`, which `cuno-toolchain` chooses it from too; here
@@ -204,6 +211,21 @@ impl Step {
     /// `dependency`.
     pub fn run_args(&self) -> impl Iterator<Item = &OsString> {
         self.args.iter().chain(&self.dependency)
+    }
+
+    /// The step as it runs when the build has `jobs` slots: one that takes
+    /// every slot has `<option> <jobs>` after its other arguments. What
+    /// runs and what `-v` shows both come from here.
+    pub fn as_run(&self, jobs: usize) -> std::borrow::Cow<'_, Step> {
+        match &self.whole_machine {
+            None => std::borrow::Cow::Borrowed(self),
+            Some(option) => std::borrow::Cow::Owned(Step {
+                dependency: (self.dependency.iter().cloned())
+                    .chain([option.clone(), jobs.to_string().into()])
+                    .collect(),
+                ..self.clone()
+            }),
+        }
     }
 }
 

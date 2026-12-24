@@ -818,6 +818,7 @@ The build commands' trust has an exception too: `target-dir` in a layer kept in 
 [build]
 target-dir = "D:/fast/target"  # Output directory
 jobs = 16                      # Number of parallel jobs
+priority = "normal"            # Priority the build steps run at (low / normal)
 cache = "none"                 # Build cache (not implemented; only none takes effect for now)
 
 [toolchain]
@@ -852,6 +853,7 @@ rr = "run --release"
 |---|---|---|
 | `target-dir` | `target/` | Output directory ([Build specification](build.md)) |
 | `jobs` | Number of CPU cores | Number of parallel jobs |
+| `priority` | `"low"` | Priority the build steps run at ([Build specification](build.md#parallelism-and-priority)) |
 | `cache` | `"none"` | Build cache (not implemented) |
 
 - `cache` changes nothing for now. Any value other than `none` is warned about as ignored ("Items not implemented" above). A build cache is never enabled by default.

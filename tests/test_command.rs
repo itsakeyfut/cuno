@@ -1516,3 +1516,30 @@ support::per_compiler! {
         #[cfg(target_os = "macos")] apple_clang = AppleClang,
     ]
 }
+
+/// The build's steps run below normal, but the test programs `cuno test`
+/// runs run at normal priority, so a test that measures time is not slowed
+/// by the user's other work (`docs/en/specs/build.md`, "Parallelism and
+/// priority").
+///
+/// Mutation: start a test program at the build's priority; this test
+/// fails.
+#[test]
+#[cfg(windows)]
+fn a_test_program_runs_at_normal_priority() {
+    cuno_core::priority::raise_to_normal_for_tests();
+    if !here(Compiler::Msvc) {
+        return;
+    }
+    let p = Project::new()
+        .file("Cuno.toml", MANIFEST)
+        .file("src/main.cpp", MAIN)
+        .file("src/calc.cpp", "int add(int a, int b) { return a + b; }\n")
+        .file(
+            "tests/priority.cpp",
+            "#include <cuno/test.h>\n#include <windows.h>\n\
+             cuno_test(\"normal\") { cuno_check_eq((unsigned long)GetPriorityClass(GetCurrentProcess()), (unsigned long)NORMAL_PRIORITY_CLASS); }\n",
+        );
+    let run = p.cuno(&["test", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}
