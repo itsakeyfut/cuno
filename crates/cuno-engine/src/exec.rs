@@ -2033,13 +2033,13 @@ mod tests {
             // The test runner may itself be niced: `Normal` is its own value,
             // `Low` 10 or its own where that is further.
             let own = std::process::Command::new("sh")
-                .args(["-c", "nice"])
+                .args(["-c", "ps -o nice= -p $$"])
                 .output()
                 .unwrap();
             let own: i32 = String::from_utf8_lossy(&own.stdout).trim().parse().unwrap();
             (
                 "sh",
-                vec!["-c", "nice"],
+                vec!["-c", "ps -o nice= -p $$"],
                 own.max(10).to_string(),
                 own.to_string(),
             )

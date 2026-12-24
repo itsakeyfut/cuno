@@ -225,7 +225,7 @@ mod tests {
     fn a_child_runs_at_the_priority_given() {
         let nice = |priority: Priority| -> i32 {
             let mut command = Command::new("sh");
-            command.args(["-c", "nice"]);
+            command.args(["-c", "ps -o nice= -p $$"]);
             priority.apply(&mut command);
             let out = command.output().unwrap();
             String::from_utf8(out.stdout)
