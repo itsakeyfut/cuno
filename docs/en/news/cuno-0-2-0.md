@@ -4,7 +4,7 @@
 
 ![cuno 0.2.0](../../../assets/news/thumbnail.svg)
 
-cuno 0.2.0 is out! It comes just three days after 0.1.0, but it is a big step.
+Would you like to use cuno with GCC, not just MSVC and clang? Starting with 0.2.0, you can! It comes just three days after 0.1.0, but it is a big step.
 
 With this release, **GCC** joins MSVC, clang and clang-cl. And cuno can now **install, update and remove itself**.
 

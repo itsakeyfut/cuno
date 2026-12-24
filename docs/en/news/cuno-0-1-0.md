@@ -4,7 +4,7 @@
 
 ![cuno 0.1.0](../../../assets/news/thumbnail.svg)
 
-cuno 0.1.0, the very first version of cuno, is out!
+Have you ever wanted to start a C/C++ project right away, without writing a CMakeLists.txt or any configuration file? With 0.1.0, the very first version of cuno, you can!
 
 cuno is a tool that brings everything C/C++ development needs together in one command and one configuration file. The name comes from **C** and **Uno** ("one" in Spanish and Italian). One tool that gives you everything C/C++ development needs: that is what cuno sets out to be.
 

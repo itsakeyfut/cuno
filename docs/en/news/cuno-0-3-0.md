@@ -4,7 +4,7 @@
 
 ![cuno 0.3.0](../../../assets/news/thumbnail.svg)
 
-cuno 0.3.0 is out!
+Would you like to reuse a library you wrote in your other projects too, without any fuss? With 0.3.0, you can!
 
 With 0.2.0 I said "libraries are next", and this is that release. A cuno package can now be a **library**, and it can **depend on other packages**. A dependency can live in a local directory, in Git, or at a URL.
 

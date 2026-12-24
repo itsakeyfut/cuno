@@ -4,7 +4,7 @@
 
 ![cuno 0.4.0](../../../assets/news/thumbnail.svg)
 
-cuno 0.4.0 is out!
+Wouldn't you like to add a library like SDL3 with a single line, without wrestling with CMake? With 0.4.0, you can!
 
 This release is a big milestone for cuno. With 0.3.0 you could depend on packages in cuno's format, but almost none of the C/C++ libraries out there know anything about cuno. In 0.4.0 I made **those existing libraries usable with a single line: `cuno add`**.
 
