@@ -2,7 +2,11 @@
 
 cuno releases and articles, newest first.
 
-- ![cuno 0.4.0](../../../assets/news/thumbnail.svg) [cuno 0.4.0](cuno-0-4-0.md) 2026-12-06 · Release
-- ![cuno 0.3.0](../../../assets/news/thumbnail.svg) [cuno 0.3.0](cuno-0-3-0.md) 2026-12-01 · Release
-- ![cuno 0.2.0](../../../assets/news/thumbnail.svg) [cuno 0.2.0](cuno-0-2-0.md) 2026-11-29 · Release
-- ![cuno 0.1.0](../../../assets/news/thumbnail.svg) [cuno 0.1.0](cuno-0-1-0.md) 2026-11-26 · Release
+- ![cuno 0.4.0](../../../assets/news/thumbnail.svg) [cuno 0.4.0](cuno-0-4-0.md) 2026-12-06 · Release\
+  Existing C/C++ libraries are now usable with a single line: `cuno add`. Just `cuno add sdl3` and `cuno run`, and cuno builds SDL3 with CMake and runs it. The recipe index, license display, `cuno vendor` and custom rules have arrived too.
+- ![cuno 0.3.0](../../../assets/news/thumbnail.svg) [cuno 0.3.0](cuno-0-3-0.md) 2026-12-01 · Release\
+  A package can now be a library and depend on other packages. A dependency can live in a local directory, in Git, or at a URL, and cuno looks up the hash itself and records it in `Cuno.lock`.
+- ![cuno 0.2.0](../../../assets/news/thumbnail.svg) [cuno 0.2.0](cuno-0-2-0.md) 2026-11-29 · Release\
+  GCC joins MSVC and clang. cuno installs with one line of PowerShell, and `cuno self update` keeps cuno itself up to date. `cuno init` and `cuno toolchain` have arrived too.
+- ![cuno 0.1.0](../../../assets/news/thumbnail.svg) [cuno 0.1.0](cuno-0-1-0.md) 2026-11-26 · Release\
+  The very first release of cuno. One `cuno.toml` takes C/C++ all the way through building, running, testing, formatting and static analysis. I also talk about why I am making cuno and what it is aiming for.

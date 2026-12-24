@@ -2,7 +2,11 @@
 
 cuno のリリースと記事です。新しいものから並べています。
 
-- ![cuno 0.4.0](../../../assets/news/thumbnail.svg) [cuno 0.4.0](cuno-0-4-0.md) 2026-12-06 · リリース
-- ![cuno 0.3.0](../../../assets/news/thumbnail.svg) [cuno 0.3.0](cuno-0-3-0.md) 2026-12-01 · リリース
-- ![cuno 0.2.0](../../../assets/news/thumbnail.svg) [cuno 0.2.0](cuno-0-2-0.md) 2026-11-29 · リリース
-- ![cuno 0.1.0](../../../assets/news/thumbnail.svg) [cuno 0.1.0](cuno-0-1-0.md) 2026-11-26 · リリース
+- ![cuno 0.4.0](../../../assets/news/thumbnail.svg) [cuno 0.4.0](cuno-0-4-0.md) 2026-12-06 · リリース\
+  すでにある C/C++ のライブラリを、`cuno add` の 1 行で使えるようになりました。`cuno add sdl3` と `cuno run` だけで、SDL3 を CMake でビルドして動かします。レシピインデックス、ライセンスの表示、`cuno vendor`、カスタムルールも加わりました。
+- ![cuno 0.3.0](../../../assets/news/thumbnail.svg) [cuno 0.3.0](cuno-0-3-0.md) 2026-12-01 · リリース\
+  パッケージがライブラリになり、ほかのパッケージに依存できるようになりました。依存先は手元のディレクトリ、Git、URL のどれでもよく、ハッシュ値は cuno が調べて `Cuno.lock` に記録します。
+- ![cuno 0.2.0](../../../assets/news/thumbnail.svg) [cuno 0.2.0](cuno-0-2-0.md) 2026-11-29 · リリース\
+  GCC が MSVC と clang の仲間に加わりました。PowerShell の 1 行でインストールでき、`cuno self update` で cuno 自身を更新できます。`cuno init` と `cuno toolchain` も加わりました。
+- ![cuno 0.1.0](../../../assets/news/thumbnail.svg) [cuno 0.1.0](cuno-0-1-0.md) 2026-11-26 · リリース\
+  cuno の最初のリリースです。1 つの `cuno.toml` で、C/C++ のビルド、実行、テスト、整形、静的解析までを動かします。なぜ cuno を作るのか、何を目指すのかもお話しします。

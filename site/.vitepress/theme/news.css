@@ -1,39 +1,90 @@
-/* The news list (docs/<lang>/news/README.md) as cards. Each line of the
- * list starts with the post's thumbnail, and no other list in the docs
- * does, so the rule needs nothing in the Markdown: the posts stay plain
- * Markdown that another site can serve as it is. */
+/* The news list (docs/<lang>/news/README.md), one post a row: its
+ * thumbnail on the left, and its title, date and summary on the right.
+ * Each entry starts with the post's thumbnail, and no other list in the
+ * docs does, so the rule needs nothing in the Markdown: the posts stay
+ * plain Markdown that another site can serve as it is. */
 .vp-doc ul:has(> li > img:first-child) {
   list-style: none;
   padding-left: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-  gap: 1rem;
 }
 
 .vp-doc ul > li:has(> img:first-child) {
-  margin: 0;
-  padding: 0 0.75rem 0.75rem;
+  position: relative;
+  margin: 0 0 1.25rem;
+  /* The text keeps the column right of the thumbnail, which stands in the
+   * left 40%: the summary is text in the list item, not a box of its own,
+   * so a float would let it wrap under the image. */
+  padding: 1.25rem 1.25rem 1.25rem calc(40% + 1.5rem);
+  min-height: calc((100cqw - 2.5rem) * 0.4 * 9 / 16 + 2.5rem);
   border: 1px solid var(--vp-c-divider);
-  border-radius: 8px;
-  overflow: hidden;
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
   color: var(--vp-c-text-2);
-  font-size: 0.875rem;
+  /* The summary reads at the size of the page's own text. */
+  line-height: 1.75;
+  transition: border-color 0.25s;
+}
+
+.vp-doc ul > li:has(> img:first-child):hover {
+  border-color: var(--vp-c-brand-1);
+}
+
+.vp-doc ul:has(> li > img:first-child) {
+  container-type: inline-size;
 }
 
 .vp-doc ul > li:has(> img:first-child) > img:first-child {
-  display: block;
-  width: calc(100% + 1.5rem);
-  max-width: none;
-  margin: 0 -0.75rem 0.5rem;
+  position: absolute;
+  top: 1.25rem;
+  left: 1.25rem;
+  width: calc((100% - 2.5rem) * 0.4);
+  margin: 0;
   aspect-ratio: 16 / 9;
-  object-fit: contain;
-  background: var(--vp-c-bg-soft);
+  object-fit: cover;
+  border-radius: 8px;
 }
 
 .vp-doc ul > li:has(> img:first-child) > a {
   display: block;
-  font-size: 1rem;
+  margin-bottom: 0.5rem;
+  color: var(--vp-c-text-1);
+  font-size: 1.5rem;
   font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+}
+
+/* The whole card opens the post: the title's link reaches over it. */
+.vp-doc ul > li:has(> img:first-child) > a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+
+/* The list page is wider than a page of the docs, and has no outline. */
+.VPDoc:not(.has-sidebar):has(.vp-doc ul > li > img:first-child) .content,
+.VPDoc.has-aside .content-container:has(.vp-doc ul > li > img:first-child) {
+  max-width: 1040px;
+}
+
+.VPDoc:has(.vp-doc ul > li > img:first-child) .aside {
+  display: none;
+}
+
+/* On a narrow screen the thumbnail stands above the text. */
+@media (max-width: 640px) {
+  .vp-doc ul > li:has(> img:first-child) {
+    padding-left: 1.25rem;
+    min-height: 0;
+  }
+
+  .vp-doc ul > li:has(> img:first-child) > img:first-child {
+    position: static;
+    display: block;
+    width: 100%;
+    margin: 0 0 0.75rem;
+  }
 }
 
 /* The default thumbnail is the light logo on a warm white, which reads in

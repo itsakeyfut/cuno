@@ -15,10 +15,11 @@
 //! ![cuno 0.7.0](../../../assets/news/cuno-0-7-0/thumbnail.png)
 //! ```
 //!
-//! and the list has one line per post:
+//! and the list has an entry per post, its summary under it:
 //!
 //! ```text
-//! - ![cuno 0.7.0](../../../assets/news/cuno-0-7-0/thumbnail.png) [cuno 0.7.0](cuno-0-7-0.md) 2026-12-18 · Release
+//! - ![cuno 0.7.0](../../../assets/news/cuno-0-7-0/thumbnail.png) [cuno 0.7.0](cuno-0-7-0.md) 2026-12-18 · Release\
+//!   Tests run GoogleTest, Catch2 and doctest suites, ...
 //! ```
 
 use std::collections::BTreeMap;
@@ -113,20 +114,30 @@ fn posts(lang: &str) -> BTreeMap<String, Entry> {
     out
 }
 
-/// The list in `news/README.md`: each line's file and what it says of it, in
-/// order.
+/// The list in `news/README.md`: each entry's file and what it says of
+/// it, in order. An entry is a line naming the post, ended by a line break
+/// (`\`), and its summary on the next line, indented under it.
 fn list(lang: &str) -> Vec<(String, Entry)> {
     let text = std::fs::read_to_string(news(lang).join("README.md"))
         .unwrap()
         .replace("\r\n", "\n");
-    text.lines()
-        .filter_map(|line| line.strip_prefix("- !"))
-        .map(|line| {
-            let line = format!("!{line}");
+    let lines: Vec<&str> = text.lines().collect();
+    let shape = "`- ![<alt>](<thumbnail>) [<title>](<file>) <date> · <label>\\` and its summary indented on the next line";
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(at, line)| line.strip_prefix("- !").map(|rest| (at, rest)))
+        .map(|(at, rest)| {
+            let line = format!("!{rest}");
+            let summary = lines
+                .get(at + 1)
+                .and_then(|next| next.strip_prefix("  "))
+                .map(str::trim);
             let parsed = image(&line).and_then(|(thumbnail, rest)| {
                 let (title, rest) = between(rest.trim_start(), "[", "](")?;
                 let (file, rest) = rest.split_once(')')?;
-                let (date, label) = date_and_label(rest.trim())?;
+                let (date, label) = date_and_label(rest.trim().strip_suffix('\\')?)?;
+                summary.filter(|s| !s.is_empty())?;
                 Some((
                     file.to_owned(),
                     Entry {
@@ -137,9 +148,7 @@ fn list(lang: &str) -> Vec<(String, Entry)> {
                     },
                 ))
             });
-            parsed.unwrap_or_else(|| {
-                panic!("docs/{lang}/news/README.md: `{line}` is not `- ![<alt>](<thumbnail>) [<title>](<file>) <date> · <label>`")
-            })
+            parsed.unwrap_or_else(|| panic!("docs/{lang}/news/README.md: `{line}` is not {shape}"))
         })
         .collect()
 }
@@ -155,8 +164,8 @@ fn is_a_date(date: &str) -> bool {
             .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
-/// Mutation: leave a post out of the list, or list a file that is not a
-/// post; this test fails.
+/// Mutation: leave a post out of the list, list a file that is not a
+/// post, or leave an entry without its summary; this test fails.
 #[test]
 fn the_news_list_names_every_post_once() {
     for (lang, _) in LANGUAGES {
