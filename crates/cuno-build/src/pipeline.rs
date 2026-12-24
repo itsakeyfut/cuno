@@ -419,7 +419,7 @@ fn described(editors: &Graph) -> Vec<PathBuf> {
 pub use crate::toolchain::Toolchain;
 
 use crate::recipe::{
-    hold_recipe_homes, place_recipe_shared_libraries, plan_recipe, recipe_installs, show_progress,
+    hold_recipe_homes, place_recipe_shared_libraries, plan_recipe, recipe_installs,
     static_runtime_available,
 };
 
@@ -560,7 +560,8 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
     .remembering(&run.records_dir);
     let _recipes = hold_recipe_homes(run.packages, tool, run.profile, run.target, shell)?;
     let mut lines = PackageLines::new(run);
-    let mut progress = cuno_core::progress::Progress::default();
+    let mut progress =
+        crate::progress::BuildProgress::new(graph.steps.len(), std::time::Instant::now());
     // The rules' environment only for a graph with a rule, which alone runs
     // in it: building it resolves every `PATH` entry (#934). With no rule,
     // no step runs in it, so the toolchain's environment stands in.
@@ -578,7 +579,7 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
         run.spawner,
         Some(&records),
         &mut |event| {
-            show_progress(&mut progress, shell, &event);
+            progress.on(&event, std::time::Instant::now(), shell);
             lines.show(event, shell);
         },
     );
@@ -749,7 +750,7 @@ impl PackageLines {
                     ));
                 }
             }
-            Event::Line(..) => {}
+            Event::Line(..) | Event::UpToDate(_) | Event::Tick => {}
         }
     }
 
@@ -2829,6 +2830,9 @@ pub(crate) mod tests {
         quiet: bool,
         /// How long ago the command started.
         ago: Duration,
+        /// Whether the shell writes to a terminal, which alone draws the
+        /// progress line.
+        terminal: bool,
     }
 
     impl Default for Options<'_> {
@@ -2840,6 +2844,7 @@ pub(crate) mod tests {
                 verbose: false,
                 quiet: true,
                 ago: Duration::ZERO,
+                terminal: false,
             }
         }
     }
@@ -2881,7 +2886,7 @@ pub(crate) mod tests {
             members: &[],
         };
         let out = Captured::default();
-        let mut shell = Shell::new(Box::new(out.clone()), None, &env, false);
+        let mut shell = Shell::new(Box::new(out.clone()), None, &env, options.terminal);
         shell.set_verbosity(if options.quiet {
             Verbosity::Quiet
         } else if options.verbose {
@@ -3918,6 +3923,39 @@ pub(crate) mod tests {
                     .as_path()
             )
         );
+    }
+
+    /// A build on a terminal draws its progress line while a long step
+    /// runs, with the graph's step count and the package running, and
+    /// clears it before `Finished` (`docs/en/specs/commands.md`, "Format").
+    ///
+    /// Mutations:
+    /// - leave the progress out of the graph's events in `run_graph`
+    /// - count no steps
+    /// - do not clear the line after the graph runs
+    /// - send no tick while steps run
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_build_draws_its_progress_while_a_step_runs() {
+        let (root, manifest) = package();
+        let fake = Fake {
+            hold: Duration::from_millis(800),
+            ..Fake::default()
+        };
+        let options = Options {
+            quiet: false,
+            terminal: true,
+            ..Options::default()
+        };
+        let (result, out) = build_with(root.path(), &manifest, &fake, options);
+        result.unwrap();
+        assert!(out.contains("    Building [>"), "{out:?}");
+        assert!(out.contains("] 0/2: app"), "{out:?}");
+        let before = out.split("Finished").next().unwrap();
+        assert!(before.ends_with("\r\x1b[K\x1b[1;32m    "), "{out:?}");
+        // Nothing drawn again after the build's last line.
+        assert!(out.ends_with("s\n"), "{out:?}");
     }
 
     /// As many steps run at once as `jobs` allows, and no more.

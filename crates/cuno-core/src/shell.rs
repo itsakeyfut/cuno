@@ -183,6 +183,11 @@ impl Shell {
         }
     }
 
+    /// The terminal's width in columns, 80 where it is not known.
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
     /// How much it shows.
     pub fn verbosity(&self) -> Verbosity {
         self.verbosity

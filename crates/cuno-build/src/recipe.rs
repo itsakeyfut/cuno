@@ -197,11 +197,7 @@ pub(crate) fn hold_recipe_homes(
 /// each one's stage, from its configure starting to its build and install
 /// ending, and Ninja's count while it builds (`docs/en/specs/dependencies.md`,
 /// "Fetching and the cache"). Every other step leaves it as it is.
-pub(crate) fn show_progress(
-    progress: &mut cuno_core::progress::Progress,
-    shell: &mut Shell,
-    event: &Event<'_>,
-) {
+pub(crate) fn recipe_stage(progress: &mut cuno_core::progress::Progress, event: &Event<'_>) {
     use crate::graph::RecipeStage;
     let shown = |step: &Step| match &step.kind {
         StepKind::Recipe {
@@ -210,32 +206,34 @@ pub(crate) fn show_progress(
         } => Some(shown.clone()),
         _ => None,
     };
-    // `Some` when the line has to be drawn again. A configure that
-    // succeeded changes nothing: its recipe stays `[configure]` until its
-    // build starts, a moment later.
-    let changed = match event {
-        Event::Started(step) => shown(step).map(|s| {
-            let stage = match s.stage {
-                RecipeStage::Configure => "configure",
-                RecipeStage::BuildAndInstall => "build",
-            };
-            progress.building(&s.name, stage);
-        }),
-        Event::Line(step, line) => shown(step)
-            .filter(|s| s.stage == RecipeStage::BuildAndInstall)
-            .and_then(|s| {
-                let stage = exec::ninja_stage(line)?;
+    // A configure that succeeded changes nothing: its recipe stays
+    // `[configure]` until its build starts.
+    match event {
+        Event::Started(step) => {
+            if let Some(s) = shown(step) {
+                let stage = match s.stage {
+                    RecipeStage::Configure => "configure",
+                    RecipeStage::BuildAndInstall => "build",
+                };
                 progress.building(&s.name, stage);
-                Some(())
-            }),
+            }
+        }
+        Event::Line(step, line) => {
+            if let Some(s) = shown(step).filter(|s| s.stage == RecipeStage::BuildAndInstall)
+                && let Some(stage) = exec::ninja_stage(line)
+            {
+                progress.building(&s.name, stage);
+            }
+        }
         // Done once built and installed, or as soon as a stage fails.
-        Event::Finished(step, output) => shown(step)
-            .filter(|s| s.stage == RecipeStage::BuildAndInstall || !output.success)
-            .map(|s| progress.done(&s.name)),
-        Event::Replayed(..) | Event::DatedAhead(_) => None,
-    };
-    if changed.is_some() {
-        shell.progress(progress.line());
+        Event::Finished(step, output) => {
+            if let Some(s) =
+                shown(step).filter(|s| s.stage == RecipeStage::BuildAndInstall || !output.success)
+            {
+                progress.done(&s.name);
+            }
+        }
+        Event::Replayed(..) | Event::DatedAhead(_) | Event::UpToDate(_) | Event::Tick => {}
     }
 }
 
@@ -737,7 +735,7 @@ mod tests {
     use cuno_toolchain::compiler::CompilerKind;
     use cuno_toolchain::select::Selected;
 
-    use crate::pipeline::tests::{Screen, clang};
+    use crate::pipeline::tests::clang;
     use crate::pipeline::tests::{package, package_with};
     #[cfg(unix)]
     use crate::pipeline::tests::{read_only, with_shared_recipe};
@@ -789,15 +787,6 @@ mod tests {
     #[test]
     fn a_recipe_s_steps_move_its_progress() {
         use crate::graph::{RecipeProgress, RecipeStage};
-        let screen = Screen::default();
-        let env = Env::from_pairs(std::iter::empty(), cuno_core::NameCase::Sensitive);
-        let mut shell = Shell::new(
-            Box::new(screen.clone()),
-            Some(cuno_core::ColorChoice::Never),
-            &env,
-            true,
-        );
-        shell.set_width(Some(200));
         let step = |name: &str, stage| Step {
             package: "app".to_owned(),
             kind: StepKind::Recipe {
@@ -836,9 +825,9 @@ mod tests {
         let build = step("sdl3", RecipeStage::BuildAndInstall);
         let other = step("glfw", RecipeStage::Configure);
         let mut progress = cuno_core::progress::Progress::default();
-        let mut last = |event: Event<'_>, progress: &mut cuno_core::progress::Progress| {
-            show_progress(progress, &mut shell, &event);
-            progress.line()
+        let last = |event: Event<'_>, progress: &mut cuno_core::progress::Progress| {
+            recipe_stage(progress, &event);
+            progress.line(200)
         };
         let line = |s: &str| Some(s.to_owned());
         assert_eq!(
@@ -878,9 +867,6 @@ mod tests {
             line("    Building sdl3 [install]")
         );
         assert_eq!(last(Event::Finished(&build, &ok), &mut progress), None);
-        drop(last);
-        let text = String::from_utf8(screen.0.lock().unwrap().clone()).unwrap();
-        assert!(text.ends_with("\r\x1b[K"), "{text:?}");
     }
 
     /// A recipe's build in the cuno home whose claim cannot be written is
