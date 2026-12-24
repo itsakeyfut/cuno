@@ -2,7 +2,7 @@
 
 *2026-11-26 · リリース*
 
-![cuno 0.1.0](../../../assets/logo-wordmark.png)
+![cuno 0.1.0](../../../assets/news/thumbnail.svg)
 
 cuno の最初のバージョン、0.1.0 をリリースしました！
 

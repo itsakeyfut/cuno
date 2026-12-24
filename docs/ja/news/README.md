@@ -2,4 +2,4 @@
 
 cuno のリリースと記事です。新しいものから並べています。
 
-- ![cuno 0.1.0](../../../assets/logo-wordmark.png) [cuno 0.1.0](cuno-0-1-0.md) 2026-11-26 · リリース
+- ![cuno 0.1.0](../../../assets/news/thumbnail.svg) [cuno 0.1.0](cuno-0-1-0.md) 2026-11-26 · リリース

@@ -35,3 +35,11 @@
   font-size: 1rem;
   font-weight: 600;
 }
+
+/* The default thumbnail is the light logo on a warm white, which reads in
+ * either theme; in the dark theme the site shows the dark logo in its
+ * place. A browser that cannot replace an image's content keeps the light
+ * one. */
+html.dark .vp-doc img[src*="/thumbnail."] {
+  content: url('/news/thumbnail-dark.svg');
+}
