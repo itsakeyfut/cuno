@@ -64,31 +64,44 @@ Options:
   -V, --version       Print version
 ";
 
-/// The first line is `cuno <version>` and, in parentheses, what the build
-/// knew, the target the tests were built for among it
-/// (`docs/en/specs/commands.md`, "Without a command (`--version` / `--help` / no arguments)").
+/// The line is `cuno <version>` and, in parentheses, the commit this
+/// checkout is at, its date and the target rustc builds for, with nothing
+/// on standard error (`docs/en/specs/commands.md`, "Without a command
+/// (`--version` / `--help` / no arguments)"). Outside a git checkout the
+/// commit and date are not known, and only the target is expected.
 ///
-/// Mutations: drop `version` from `#[command(...)]` in
-/// `crates/cuno-cli/src/lib.rs`; print the version alone; each makes this
-/// test fail.
+/// Mutations:
+/// - drop `version` from `#[command(...)]` in `crates/cuno-cli/src/lib.rs`
+/// - print the version alone
+/// - swap the commit and the date, or leave either out
+/// - have `build.rs` find no commit
+///
+/// Each makes this test fail.
 #[test]
 fn version_prints_the_name_the_package_version_and_the_build() {
-    let run = cuno(&["--version"]);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    let start = format!("cuno {} (", env!("CARGO_PKG_VERSION"));
-    assert!(run.stdout.starts_with(&start), "{}", run.stdout);
-    let target = if cfg!(windows) {
-        "x86_64-pc-windows-msvc"
-    } else if cfg!(target_os = "macos") {
-        "aarch64-apple-darwin"
-    } else {
-        "x86_64-unknown-linux-gnu"
+    let target = std::process::Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .unwrap();
+    let target = String::from_utf8(target.stdout).unwrap();
+    let target = target
+        .lines()
+        .find_map(|l| l.strip_prefix("host: "))
+        .expect("rustc names its host");
+    let log = std::process::Command::new("git")
+        .arg("-C")
+        .arg(env!("CARGO_MANIFEST_DIR"))
+        .args(["log", "-1", "--no-show-signature", "--format=%H %cs"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8(out.stdout).unwrap());
+    let known = match log.as_deref().and_then(|l| l.trim().split_once(' ')) {
+        Some((commit, date)) => format!("{} {date} {target}", &commit[..9]),
+        None => target.to_owned(),
     };
-    assert!(
-        run.stdout.trim_end().ends_with(&format!("{target})")),
-        "{}",
-        run.stdout
-    );
+    let expected = format!("cuno {} ({known})\n", env!("CARGO_PKG_VERSION"));
+    cuno(&["--version"]).assert(0, &expected, "");
 }
 
 /// Mutation (Windows only, where the executable is `cuno.exe`): remove

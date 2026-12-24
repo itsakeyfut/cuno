@@ -18,6 +18,11 @@ mod metadata;
 mod new;
 mod self_cmd;
 mod toolchain;
+// The build script's reading of git and cargo's records, included here
+// only so its tests run; it is not one of the command modules.
+#[cfg(test)]
+#[path = "../version_source.rs"]
+mod version_source;
 
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
@@ -74,8 +79,6 @@ pub struct Process {
     pub stdin_is_terminal: bool,
 }
 
-/// The top-level command line. Subcommands are added with the milestones that
-/// implement them (docs/en/roadmap.md).
 /// What `cuno --version` prints after `cuno `: the version, then the
 /// commit, its date and the target `build.rs` found
 /// (`docs/en/specs/commands.md`, "Without a command (`--version` / `--help` / no arguments)").
@@ -106,6 +109,8 @@ fn version_line(
     }
 }
 
+/// The top-level command line. Subcommands are added with the milestones that
+/// implement them (docs/en/roadmap.md).
 #[derive(Parser)]
 #[command(
     // `name` is what `--version` prints ("cuno <version>"); `bin_name` is what
@@ -1948,6 +1953,7 @@ mod tests {
     use super::*;
     use cuno_core::NameCase;
     use std::cell::RefCell;
+    use std::rc::Rc;
 
     /// The version, then the commit's first 9 digits, its date and the
     /// target, each left out when unknown and the parentheses too when
@@ -1957,6 +1963,7 @@ mod tests {
     /// - keep the parentheses when nothing is known
     /// - put the date before the commit
     /// - take 7 digits of the commit
+    /// - drop a commit shorter than 9 digits, or the line without a target
     ///
     /// Each makes this test fail.
     #[test]
@@ -1977,8 +1984,11 @@ mod tests {
             "0.8.0 (x86_64-pc-windows-msvc)"
         );
         assert_eq!(version_line("0.8.0", None, None, None), "0.8.0");
+        assert_eq!(
+            version_line("0.8.0", Some("abc"), date, None),
+            "0.8.0 (abc 2026-12-24)"
+        );
     }
-    use std::rc::Rc;
 
     /// Every option clap accepts before a command is one that the alias
     /// search skips over, with or without a value as clap defines it.
