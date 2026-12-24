@@ -2015,6 +2015,8 @@ mod tests {
     /// fails.
     #[test]
     fn the_system_spawner_starts_a_step_at_its_priority() {
+        #[cfg(windows)]
+        cuno_core::priority::raise_to_normal_for_tests();
         use cuno_core::priority::Priority;
         let (program, args, low, normal) = if cfg!(windows) {
             (

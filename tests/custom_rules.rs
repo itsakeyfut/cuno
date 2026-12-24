@@ -1739,6 +1739,7 @@ fn what_a_rule_places_beside_the_executables() {
 #[test]
 #[cfg(windows)]
 fn a_rule_runs_at_the_priority_the_flag_and_the_setting_give() {
+    cuno_core::priority::raise_to_normal_for_tests();
     let Some(name) = compiler() else {
         return;
     };

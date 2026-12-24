@@ -2495,6 +2495,7 @@ fn an_output_directory_holding_percent_is_refused_for_the_clangs() {
 #[test]
 #[cfg(windows)]
 fn the_program_cuno_run_starts_runs_at_normal_priority() {
+    cuno_core::priority::raise_to_normal_for_tests();
     if !here(Compiler::Msvc) {
         return;
     }

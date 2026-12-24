@@ -1527,6 +1527,7 @@ support::per_compiler! {
 #[test]
 #[cfg(windows)]
 fn a_test_program_runs_at_normal_priority() {
+    cuno_core::priority::raise_to_normal_for_tests();
     if !here(Compiler::Msvc) {
         return;
     }

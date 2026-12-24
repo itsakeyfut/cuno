@@ -103,6 +103,30 @@ fn low_nice(own: i32) -> Option<i32> {
     (own < LOW_NICE).then_some(LOW_NICE)
 }
 
+/// Raises this process to normal priority, for a test that checks the
+/// priority a child starts at. A child inherits a class below normal (CI's
+/// Windows runner starts the tests below normal), and a `Normal` child
+/// could then not be told from a `Low` one. It panics when the class
+/// cannot be raised. Not for cuno itself, which keeps the class it was
+/// started at.
+#[cfg(windows)]
+#[doc(hidden)]
+#[allow(unsafe_code)]
+pub fn raise_to_normal_for_tests() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetPriorityClass, NORMAL_PRIORITY_CLASS, SetPriorityClass,
+    };
+    // SAFETY: the pseudo handle of this process, which needs no closing.
+    let class = unsafe {
+        SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+        GetPriorityClass(GetCurrentProcess())
+    };
+    assert_eq!(
+        class, NORMAL_PRIORITY_CLASS,
+        "the tests could not run at normal priority"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,17 +208,9 @@ mod tests {
     #[test]
     fn a_child_runs_at_the_priority_given() {
         use windows_sys::Win32::System::Threading::{
-            BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetPriorityClass, NORMAL_PRIORITY_CLASS,
+            BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
         };
-        // A child inherits a class below normal, so what this test and the
-        // other priority tests expect holds only for a run at normal, as
-        // CI's is.
-        #[allow(unsafe_code)]
-        let own = unsafe { GetPriorityClass(GetCurrentProcess()) };
-        assert_eq!(
-            own, NORMAL_PRIORITY_CLASS,
-            "run the tests at normal priority"
-        );
+        raise_to_normal_for_tests();
         assert_eq!(child_class(Priority::Low), BELOW_NORMAL_PRIORITY_CLASS);
         assert_eq!(child_class(Priority::Normal), NORMAL_PRIORITY_CLASS);
     }

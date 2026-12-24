@@ -245,6 +245,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn a_runner_starts_its_tools_at_its_priority() {
+        cuno_core::priority::raise_to_normal_for_tests();
         let class = |runner: SystemRunner| {
             let out = runner
                 .run(
