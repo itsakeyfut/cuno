@@ -1,0 +1,37 @@
+/* The news list (docs/<lang>/news/README.md) as cards. Each line of the
+ * list starts with the post's thumbnail, and no other list in the docs
+ * does, so the rule needs nothing in the Markdown: the posts stay plain
+ * Markdown that another site can serve as it is. */
+.vp-doc ul:has(> li > img:first-child) {
+  list-style: none;
+  padding-left: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 1rem;
+}
+
+.vp-doc ul > li:has(> img:first-child) {
+  margin: 0;
+  padding: 0 0.75rem 0.75rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  overflow: hidden;
+  color: var(--vp-c-text-2);
+  font-size: 0.875rem;
+}
+
+.vp-doc ul > li:has(> img:first-child) > img:first-child {
+  display: block;
+  width: calc(100% + 1.5rem);
+  max-width: none;
+  margin: 0 -0.75rem 0.5rem;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: var(--vp-c-bg-soft);
+}
+
+.vp-doc ul > li:has(> img:first-child) > a {
+  display: block;
+  font-size: 1rem;
+  font-weight: 600;
+}

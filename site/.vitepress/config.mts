@@ -17,15 +17,20 @@ type TocSection = { text: string; items: { text: string; link: string }[] }
 
 // The sidebar for one language. toc.json names pages by their path under
 // docs/<lang>/, so both languages share one list of paths and the test in
-// tests/site_toc.rs can compare them.
-function sidebar(sections: TocSection[], prefix: string): DefaultTheme.SidebarItem[] {
-  return sections.map((section) => ({
-    text: section.text,
-    items: section.items.map((item) => ({
-      text: item.text,
-      link: prefix + item.link.replace(/\.md$/, ''),
+// tests/site_toc.rs can compare them. The news posts have none: they are a
+// dated list in news/README.md, not part of the documentation's reading
+// order (tests/site_news.rs holds the list).
+function sidebar(sections: TocSection[], prefix: string): DefaultTheme.Sidebar {
+  return {
+    [`${prefix}news/`]: [],
+    [prefix]: sections.map((section) => ({
+      text: section.text,
+      items: section.items.map((item) => ({
+        text: item.text,
+        link: prefix + item.link.replace(/\.md$/, ''),
+      })),
     })),
-  }))
+  }
 }
 
 // GitHub's heading anchors, so that a link like specs/manifest.md#2-階層の設定
@@ -113,7 +118,10 @@ export default defineConfig({
       label: 'English',
       lang: 'en',
       themeConfig: {
-        nav: [{ text: 'Docs', link: '/guides/README' }],
+        nav: [
+          { text: 'Docs', link: '/guides/README' },
+          { text: 'News', link: '/news/README' },
+        ],
         sidebar: sidebar(toc.en, '/'),
       },
     },
@@ -122,7 +130,10 @@ export default defineConfig({
       lang: 'ja',
       description: '1 つの Cuno.toml で C/C++ のビルド・実行・テスト・整形・静的解析',
       themeConfig: {
-        nav: [{ text: 'ドキュメント', link: '/ja/guides/README' }],
+        nav: [
+          { text: 'ドキュメント', link: '/ja/guides/README' },
+          { text: 'ニュース', link: '/ja/news/README' },
+        ],
         sidebar: sidebar(toc.ja, '/ja/'),
       },
     },
