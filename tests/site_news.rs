@@ -225,14 +225,15 @@ fn both_languages_list_the_same_news() {
     assert_eq!(shape(en, en_labels), shape(ja, ja_labels));
 }
 
-/// The released versions in `CHANGELOG.md`, newest first, each with its
-/// date: release candidates and `[Unreleased]` are not releases.
+/// The releases in `CHANGELOG.md` that have a post, newest first, each
+/// with its date. A patch release has none, so its commits are in the next
+/// post's history; release candidates and `[Unreleased]` are not releases.
 fn releases(changelog: &str) -> Vec<(String, String)> {
     changelog
         .lines()
         .filter_map(|l| l.strip_prefix("## ["))
         .filter_map(|l| l.split_once("] - "))
-        .filter(|(version, _)| !version.contains('-'))
+        .filter(|(version, _)| !version.contains('-') && version.ends_with(".0"))
         .map(|(version, date)| (version.to_owned(), date.trim().to_owned()))
         .collect()
 }
@@ -262,8 +263,8 @@ fn a_release_post_has_its_changelog_date_and_commit_history() {
                     panic!("{where_}: no `## [{version}] - <date>` in CHANGELOG.md")
                 });
             assert_eq!(post.date, releases[at].1, "{where_}");
-            // The commits since the release before it, or every commit up
-            // to the first release.
+            // The commits since the post's release before it, or every
+            // commit up to the first release.
             let history = match releases.get(at + 1) {
                 Some((before, _)) => format!("{REPOSITORY}/compare/v{before}...v{version}"),
                 None => format!("{REPOSITORY}/commits/v{version}"),
