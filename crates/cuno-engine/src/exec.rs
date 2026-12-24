@@ -49,8 +49,12 @@ pub trait Spawner: Sync {
     }
 }
 
-/// Runs steps as real processes, with no input and both outputs captured.
-pub struct SystemSpawner;
+/// Runs steps as real processes, with no input and both outputs captured,
+/// at `priority` (`docs/en/specs/build.md`, "Parallelism and priority").
+pub struct SystemSpawner {
+    /// The priority every step starts at.
+    pub priority: cuno_core::priority::Priority,
+}
 
 /// The response file `step` passes its arguments in: beside its output
 /// (`docs/en/specs/build.md`, "Response files").
@@ -142,7 +146,9 @@ fn gnu_quoted(arg: &[u16], out: &mut Vec<u16>) {
 
 impl Spawner for SystemSpawner {
     fn run(&self, step: &Step, env: &Env, cwd: &Path) -> io::Result<Output> {
-        let output = command(step, cwd)
+        let mut command = command(step, cwd);
+        self.priority.apply(&mut command);
+        let output = command
             .env_clear()
             .envs(env.vars())
             .current_dir(cwd)
@@ -165,7 +171,9 @@ impl Spawner for SystemSpawner {
         on_line: &mut dyn FnMut(&[u8]),
     ) -> io::Result<Output> {
         use std::io::{BufRead, Read};
-        let mut child = command(step, cwd)
+        let mut command = command(step, cwd);
+        self.priority.apply(&mut command);
+        let mut child = command
             .env_clear()
             .envs(env.vars())
             .current_dir(cwd)
@@ -283,6 +291,8 @@ pub fn execute(
     let mut state = vec![State::Waiting; graph.steps.len()];
     let mut failed = Vec::new();
     let mut running = 0;
+    // Whether a step that takes every slot is running.
+    let mut whole_machine = false;
     // The steps some other step waits for: only their outputs are read by
     // a later step's record, so only they are worth hashing when written.
     let mut waited_for = vec![false; graph.steps.len()];
@@ -301,7 +311,7 @@ pub fn execute(
             while failed.is_empty() && checked {
                 checked = false;
                 for (i, step) in graph.steps.iter().enumerate() {
-                    if running >= jobs {
+                    if running >= jobs || whole_machine {
                         break;
                     }
                     let ready = state[i] == State::Waiting
@@ -326,6 +336,14 @@ pub fn execute(
                         }
                         checked = true;
                         continue;
+                    }
+                    // A step that takes every slot waits for the others to
+                    // end, and nothing after it starts in the meantime.
+                    if step.whole_machine.is_some() {
+                        if running > 0 {
+                            break;
+                        }
+                        whole_machine = true;
                     }
                     state[i] = State::Running;
                     running += 1;
@@ -369,7 +387,7 @@ pub fn execute(
                                 step,
                                 (&waited, &ruled),
                                 (env, rule_env),
-                                cwd,
+                                (cwd, jobs),
                                 spawner,
                                 records,
                                 &mut on_line,
@@ -424,6 +442,9 @@ pub fn execute(
                 Report::Line(line) => on(Event::Line(step, &line)),
                 Report::Ran(output, ahead) => {
                     running -= 1;
+                    if step.whole_machine.is_some() {
+                        whole_machine = false;
+                    }
                     on(Event::Finished(step, &output));
                     for path in &ahead {
                         on(Event::DatedAhead(path));
@@ -496,7 +517,7 @@ fn perform(
     step: &Step,
     (waited, ruled): (&[&Path], &[&Path]),
     (env, rule_env): (&Env, &Env),
-    cwd: &Path,
+    (cwd, jobs): (&Path, usize),
     spawner: &dyn Spawner,
     records: Option<&Records>,
     on_line: &mut dyn FnMut(&[u8]),
@@ -512,7 +533,23 @@ fn perform(
         probe: records.and_then(|_| crate::state::start_probe(&step.output)),
     };
     // As it is shown, so what is kept is what was shown.
-    let output = without_echo(step, run(step, (env, rule_env), cwd, spawner, on_line));
+    // A step that takes every slot runs with the job count after its
+    // arguments; the record below is made from the step as planned, so the
+    // count is no part of the command it is judged by.
+    let told;
+    let ran = match &step.whole_machine {
+        Some(option) => {
+            told = Step {
+                dependency: (step.dependency.iter().cloned())
+                    .chain([option.clone(), jobs.to_string().into()])
+                    .collect(),
+                ..step.clone()
+            };
+            &told
+        }
+        None => step,
+    };
+    let output = without_echo(step, run(ran, (env, rule_env), cwd, spawner, on_line));
 
     if !output.success {
         return (output, Vec::new());
@@ -1164,11 +1201,13 @@ mod tests {
             ..step("x", &[])
         };
         let mut heard = Vec::new();
-        let output = SystemSpawner
-            .run_streaming(&step, &Env::from_process(), dir.path(), &mut |line| {
-                heard.push(String::from_utf8_lossy(line).trim_end().to_owned());
-            })
-            .unwrap();
+        let output = SystemSpawner {
+            priority: cuno_core::priority::Priority::Normal,
+        }
+        .run_streaming(&step, &Env::from_process(), dir.path(), &mut |line| {
+            heard.push(String::from_utf8_lossy(line).trim_end().to_owned());
+        })
+        .unwrap();
         assert!(output.success);
         assert_eq!(heard, ["one", "two"]);
         assert_eq!(
@@ -1227,6 +1266,7 @@ mod tests {
             takes_color: false,
             dependency: Vec::new(),
             response: None,
+            whole_machine: None,
         };
         let env = Env::default();
         // Both stand-ins: the first in the order is taken.
@@ -1307,6 +1347,7 @@ mod tests {
             takes_color: false,
             dependency: Vec::new(),
             response: None,
+            whole_machine: None,
         };
         let env = Env::default();
         let installs = Installs(vec![
@@ -1350,6 +1391,7 @@ mod tests {
             takes_color: false,
             dependency: Vec::new(),
             response: None,
+            whole_machine: None,
         };
         let shared = step(StepKind::LinkShared {
             lib: "app".into(),
@@ -1400,6 +1442,7 @@ mod tests {
             takes_color: false,
             dependency: Vec::new(),
             response: None,
+            whole_machine: None,
         }
     }
 
@@ -1412,6 +1455,9 @@ mod tests {
         now: AtomicUsize,
         most: AtomicUsize,
         started: Mutex<Vec<String>>,
+        /// Each step's name, how many were running once it started, and the
+        /// arguments it ran with.
+        seen: Mutex<Vec<(String, usize, Vec<std::ffi::OsString>)>>,
     }
 
     impl Spawner for Fake {
@@ -1420,6 +1466,8 @@ mod tests {
             self.started.lock().unwrap().push(name.clone());
             let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
             self.most.fetch_max(now, Ordering::SeqCst);
+            let args = step.run_args().cloned().collect();
+            self.seen.lock().unwrap().push((name.clone(), now, args));
             let ms = if name.starts_with("fast") { 1 } else { self.ms };
             std::thread::sleep(Duration::from_millis(ms));
             self.now.fetch_sub(1, Ordering::SeqCst);
@@ -1477,6 +1525,46 @@ mod tests {
         let (result, _) = run(&graph, 2, &fake);
         assert_eq!(result, Ok(()));
         assert_eq!(fake.most.load(Ordering::SeqCst), 2);
+    }
+
+    /// A step that takes every slot runs alone, with `<option> <jobs>`
+    /// after its arguments; nothing starts beside it, and it waits for the
+    /// steps running before it (`docs/en/specs/build.md`, "Parallelism and
+    /// priority").
+    ///
+    /// Mutations:
+    /// - start it beside other steps
+    /// - start other steps beside it
+    /// - leave the option or the count out
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn a_whole_machine_step_runs_alone_and_is_told_the_jobs() {
+        let whole = Step {
+            whole_machine: Some("--parallel".into()),
+            ..step("whole", &[])
+        };
+        let graph = Graph {
+            steps: vec![step("s0", &[]), whole, step("s2", &[]), step("s3", &[])],
+        };
+        let fake = Fake {
+            ms: 40,
+            ..Fake::default()
+        };
+        let (result, _) = run(&graph, 3, &fake);
+        assert_eq!(result, Ok(()));
+        let seen = fake.seen.lock().unwrap().clone();
+        let (_, at_start, args) = seen.iter().find(|(n, ..)| n == "whole").unwrap();
+        assert_eq!(*at_start, 1, "it started beside another: {seen:?}");
+        assert_eq!(args, &["--parallel", "3"].map(std::ffi::OsString::from));
+        // Each other step started before it or after it ended, so the
+        // running count at any start after it is again its own.
+        let order: Vec<&str> = seen.iter().map(|(n, ..)| n.as_str()).collect();
+        let at = order.iter().position(|n| *n == "whole").unwrap();
+        assert!(
+            seen[at + 1..].iter().all(|(_, now, _)| *now <= 2),
+            "a step started beside it: {seen:?}"
+        );
     }
 
     /// A step starts only after every step it waits for has finished.
@@ -1897,6 +1985,96 @@ mod tests {
             events(&chain),
             [format!("up to date {object}"), format!("up to date {exe}")]
         );
+    }
+
+    /// `SystemSpawner` starts a step at the priority it holds: below
+    /// normal for `Low`, normal for `Normal` (`docs/en/specs/build.md`,
+    /// "Parallelism and priority").
+    ///
+    /// Mutation: leave the priority off the command in `run`; this test
+    /// fails.
+    #[test]
+    fn the_system_spawner_starts_a_step_at_its_priority() {
+        use cuno_core::priority::Priority;
+        let (program, args, low, normal) = if cfg!(windows) {
+            (
+                "powershell",
+                vec![
+                    "-NoProfile",
+                    "-Command",
+                    "(Get-Process -Id $PID).PriorityClass",
+                ],
+                "BelowNormal".to_owned(),
+                "Normal".to_owned(),
+            )
+        } else {
+            // The test runner may itself be niced: `Normal` is its own value,
+            // `Low` 10 or its own where that is further.
+            let own = std::process::Command::new("sh")
+                .args(["-c", "nice"])
+                .output()
+                .unwrap();
+            let own: i32 = String::from_utf8_lossy(&own.stdout).trim().parse().unwrap();
+            (
+                "sh",
+                vec!["-c", "nice"],
+                own.max(10).to_string(),
+                own.to_string(),
+            )
+        };
+        let step = Step {
+            program: PathBuf::from(program),
+            args: args
+                .into_iter()
+                .map(OsStr::new)
+                .map(OsStr::to_owned)
+                .collect(),
+            ..step("x", &[])
+        };
+        let cwd = std::env::current_dir().unwrap();
+        let ran = |priority| {
+            let out = SystemSpawner { priority }
+                .run(&step, &Env::from_process(), &cwd)
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        assert_eq!(ran(Priority::Low), low);
+        assert_eq!(ran(Priority::Normal), normal);
+    }
+
+    /// A step that takes every slot is judged by its command as planned:
+    /// the job count it is run with is no part of it, so a build with
+    /// another `-j` finds it up to date.
+    ///
+    /// Mutation: record the step as it was run, with the count; this test
+    /// fails.
+    #[test]
+    fn a_whole_machine_step_s_job_count_is_not_its_command() {
+        let (dir, graph, spawner) = compile_case(Box::new(|| {}));
+        let root = dir.path();
+        let chain = Graph {
+            steps: vec![Step {
+                whole_machine: Some("--parallel".into()),
+                ..graph.steps[0].clone()
+            }],
+        };
+        let at = |jobs: usize| {
+            let records = Records::new([OsStr::new("v1")], &[], cuno_core::NameCase::Insensitive);
+            let mut up_to_date = false;
+            execute(
+                &chain,
+                (&Env::default(), &Env::default()),
+                root,
+                jobs,
+                &spawner,
+                Some(&records),
+                &mut |event| up_to_date |= matches!(event, Event::UpToDate(_)),
+            )
+            .unwrap();
+            up_to_date
+        };
+        assert!(!at(2));
+        assert!(at(4), "another -j ran it again");
     }
 
     /// A step another step waits for leaves its output's stamp known to the

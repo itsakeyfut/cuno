@@ -193,6 +193,13 @@ pub struct Step {
     /// whose arguments grow with the objects (`docs/en/specs/build.md`,
     /// "Response files"); `None` runs the arguments as they are.
     pub response: Option<Quoting>,
+    /// For a step that runs a parallel build of its own (a recipe's
+    /// `cmake --build`), the option that tells it how many jobs to run. It
+    /// takes every job slot: it starts once nothing else runs, nothing
+    /// starts while it runs, and it is run with `<option> <jobs>` after its
+    /// arguments, which are not part of the command it is judged by
+    /// (`docs/en/specs/build.md`, "Parallelism and priority").
+    pub whole_machine: Option<OsString>,
 }
 
 // Defined in `cuno-core`, which `cuno-toolchain` chooses it from too; here

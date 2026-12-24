@@ -19,6 +19,7 @@ mod new;
 mod self_cmd;
 mod toolchain;
 
+use cuno_core::priority::Priority;
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::num::NonZeroU32;
@@ -72,6 +73,13 @@ pub struct Process {
     /// Whether standard input is a terminal; cuno asks a question only on a
     /// terminal.
     pub stdin_is_terminal: bool,
+}
+
+/// `--priority`'s value: `low` or `normal` (`docs/en/specs/build.md`,
+/// "Parallelism and priority").
+fn parse_priority(text: &str) -> Result<Priority, String> {
+    Priority::parse(text)
+        .ok_or_else(|| format!("`{text}` is not a priority; it can be low or normal"))
 }
 
 /// The top-level command line. Subcommands are added with the milestones that
@@ -249,6 +257,9 @@ enum Command {
         /// How many sources to analyse at once (default: the number of cores)
         #[arg(short, long, value_name = "N")]
         jobs: Option<NonZeroU32>,
+        /// The priority the analysis runs at: low (default) or normal
+        #[arg(long, value_name = "PRIORITY", value_parser = parse_priority)]
+        priority: Option<Priority>,
         /// The workspace members to analyse (repeatable)
         #[arg(short, long = "package", value_name = "NAME")]
         package: Vec<String>,
@@ -409,6 +420,9 @@ struct BuildOpts {
     /// How many steps to run at once (default: the number of cores)
     #[arg(short, long, value_name = "N")]
     jobs: Option<NonZeroU32>,
+    /// The priority the build's steps run at: low (default) or normal
+    #[arg(long, value_name = "PRIORITY", value_parser = parse_priority)]
+    priority: Option<Priority>,
     /// The workspace members to build (repeatable)
     #[arg(short, long = "package", value_name = "NAME")]
     package: Vec<String>,
@@ -1466,6 +1480,7 @@ fn dispatch(
             target,
             target_dir,
             jobs,
+            priority,
             package,
             fetch,
         }) => {
@@ -1474,6 +1489,7 @@ fn dispatch(
                 compiler,
                 target_dir,
                 jobs,
+                priority,
             };
             let resolved = resolve_settings(
                 Inputs0 {
@@ -1797,6 +1813,7 @@ fn dispatch(
         compiler: opts.compiler.clone(),
         target_dir: opts.target_dir.clone(),
         jobs: opts.jobs,
+        priority: opts.priority,
     };
     let resolved = resolve_settings(
         Inputs0 {

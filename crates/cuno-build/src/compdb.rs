@@ -136,6 +136,7 @@ mod tests {
             takes_color: false,
             dependency,
             response: None,
+            whole_machine: None,
         }
     }
 

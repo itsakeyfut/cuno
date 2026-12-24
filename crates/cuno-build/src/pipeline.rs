@@ -2344,6 +2344,7 @@ pub(crate) mod tests {
             takes_color: false,
             dependency: Vec::new(),
             response: None,
+            whole_machine: None,
         })
     }
 
@@ -2365,6 +2366,7 @@ pub(crate) mod tests {
             takes_color: false,
             dependency: Vec::new(),
             response: None,
+            whole_machine: None,
         }
     }
 

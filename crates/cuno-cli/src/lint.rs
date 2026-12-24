@@ -115,7 +115,9 @@ pub fn lint(
             target,
             &compiler,
             settings.jobs.get() as usize,
-            &cuno_build::exec::SystemSpawner,
+            &cuno_build::exec::SystemSpawner {
+                priority: settings.priority,
+            },
             &settings.dependency_sources,
             &members,
             shell,

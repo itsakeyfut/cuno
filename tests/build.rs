@@ -2484,3 +2484,32 @@ fn an_output_directory_holding_percent_is_refused_for_the_clangs() {
         );
     }
 }
+
+/// The build's steps run below normal, but the program `cuno run` starts
+/// runs at normal priority, so a game or a benchmark is not slowed by the
+/// user's other work (`docs/en/specs/build.md`, "Parallelism and
+/// priority").
+///
+/// Mutation: start the program `cuno run` runs at the build's priority;
+/// this test fails.
+#[test]
+#[cfg(windows)]
+fn the_program_cuno_run_starts_runs_at_normal_priority() {
+    if !here(Compiler::Msvc) {
+        return;
+    }
+    let run = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+        )
+        .file(
+            "src/main.c",
+            "#include <stdio.h>\n#include <windows.h>\n\
+             int main(void) { printf(\"%lu\\n\", GetPriorityClass(GetCurrentProcess())); return 0; }\n",
+        )
+        .cuno(&["-q", "run", "--compiler", "msvc"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    // NORMAL_PRIORITY_CLASS.
+    assert_eq!(run.stdout.trim(), "32");
+}
