@@ -643,6 +643,9 @@ struct PackageLines {
     dated_ahead: std::collections::BTreeSet<PathBuf>,
     root: PathBuf,
     case: NameCase,
+    /// The build's job count, which a step that takes every slot is run
+    /// with, and so is shown with.
+    jobs: usize,
 }
 
 impl PackageLines {
@@ -679,6 +682,7 @@ impl PackageLines {
             dated_ahead: std::collections::BTreeSet::new(),
             root: run.runs_in.to_path_buf(),
             case: run.host.name_case(),
+            jobs: run.jobs,
         }
     }
 
@@ -700,7 +704,8 @@ impl PackageLines {
                     }
                 }
                 if shell.verbose() {
-                    shell.status("Running", format!("`{}`", command_line(step)));
+                    let ran = step.as_run(self.jobs);
+                    shell.status("Running", format!("`{}`", command_line(&ran)));
                     // A rule's later commands, each as it will run.
                     if let StepKind::Rule { then, .. } = &step.kind {
                         for (program, args) in then {
@@ -2344,6 +2349,7 @@ pub(crate) mod tests {
             takes_color: false,
             dependency: Vec::new(),
             response: None,
+            whole_machine: None,
         })
     }
 
@@ -2365,6 +2371,7 @@ pub(crate) mod tests {
             takes_color: false,
             dependency: Vec::new(),
             response: None,
+            whole_machine: None,
         }
     }
 
@@ -2390,12 +2397,33 @@ pub(crate) mod tests {
             dated_ahead: Default::default(),
             root: PathBuf::from("root"),
             case: NameCase::Sensitive,
+            jobs: 3,
         };
         (lines, shell, screen)
     }
 
     fn screen_text(screen: &Screen) -> String {
         String::from_utf8(screen.0.lock().unwrap().clone()).unwrap()
+    }
+
+    /// `-v` shows a step that takes every slot as it runs, with the
+    /// build's job count (`docs/en/specs/commands.md`, "Available for all
+    /// commands").
+    ///
+    /// Mutation: show the step as planned, without the count; this test
+    /// fails.
+    #[test]
+    fn verbose_shows_the_job_count_a_step_runs_with() {
+        let (mut lines, mut shell, screen) = package_lines();
+        shell.configure(None, true);
+        let whole = Step {
+            whole_machine: Some("--parallel".into()),
+            args: vec!["--build".into(), "b".into()],
+            ..step_of("app")
+        };
+        lines.show(Event::Started(&whole), &mut shell);
+        let out = screen_text(&screen);
+        assert!(out.contains("--build b --parallel 3`"), "{out}");
     }
 
     /// Output replayed from a package's up-to-date step is shown under that

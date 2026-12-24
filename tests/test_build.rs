@@ -109,7 +109,9 @@ fn try_build_tests(p: &Project, compiler: &str) -> Result<Vec<BuiltTest>, (Build
         jobs: 4,
         started: Instant::now(),
         toolchain: Toolchain::new(&selected, &prepared),
-        spawner: &SystemSpawner,
+        spawner: &SystemSpawner {
+            priority: cuno_core::priority::Priority::Normal,
+        },
         sources: &settings.dependency_sources,
         runs_in: package.root(),
         members: &[],

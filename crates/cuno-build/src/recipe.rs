@@ -478,6 +478,7 @@ pub(crate) fn plan_recipe(
         takes_color: false,
         dependency: Vec::new(),
         response: None,
+        whole_machine: None,
     };
     let configure = graph.steps.len();
     // A configure starts from nothing: what an earlier version, compiler or
@@ -546,6 +547,10 @@ pub(crate) fn plan_recipe(
         stand_ins,
         shown(crate::graph::RecipeStage::BuildAndInstall),
     ));
+    // CMake's build runs a parallel build of its own, so it takes every job
+    // slot and is told how many (`docs/en/specs/build.md`, "Parallelism and
+    // priority").
+    graph.steps[install_step].whole_machine = Some("--parallel".into());
     // An edited vendored source builds again; Ninja then rebuilds what the
     // edit touched, and configures again for an edited `CMakeLists.txt`.
     if recipe.editable {
@@ -811,6 +816,7 @@ mod tests {
             takes_color: false,
             dependency: Vec::new(),
             response: None,
+            whole_machine: None,
         };
         let ok = exec::Output {
             success: true,
@@ -1109,6 +1115,77 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(20))
             .expect("holding the shared recipe did not finish");
         assert_eq!(held, 1);
+    }
+
+    /// A recipe's CMake build takes every job slot and is told how many
+    /// (`--parallel`); its configure, like every other step, takes one
+    /// (`docs/en/specs/build.md`, "Parallelism and priority").
+    ///
+    /// Mutation: leave the build step's `whole_machine` unset, or set it on
+    /// the configure too; this test fails.
+    #[test]
+    fn a_recipe_s_build_takes_every_job_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = "[package]\nname = \"mini\"\nversion = \"1.0.0\"\n\n[lib]\nkind = \"static\"\n";
+        let manifest =
+            cuno_manifest::parse_manifest(toml, &dir.path().join("Cuno.toml"), dir.path())
+                .unwrap()
+                .value;
+        let package = ResolvedPackage::new(dir.path(), manifest);
+        let recipe = RecipeBuild {
+            source: PathBuf::from("H/sources/url/0123/mini-1.0.0"),
+            editable: false,
+            dir: PathBuf::from("T/recipes/mini"),
+            builds: PathBuf::from("H/builds"),
+            options: std::collections::BTreeMap::new(),
+            links: vec!["mini".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake.exe"),
+            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja.exe"),
+        };
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let tool = Toolchain {
+            sanitizer_runtime: None,
+            selected: clang(Version::find_in("22.1.8").unwrap()),
+            env: &env,
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
+            include: Vec::new(),
+            bundled_include: None,
+            identity: vec![OsString::from("22.1.8")],
+        };
+        let mut graph = Graph::default();
+        let mut built = Vec::new();
+        plan_recipe(
+            &tool,
+            Profile::DEV,
+            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
+            &package,
+            &recipe,
+            Sanitizers::default(),
+            &mut graph,
+            &mut built,
+        )
+        .unwrap();
+        let whole: Vec<(bool, bool)> = (graph.steps.iter())
+            .map(|s| {
+                (
+                    s.args.first().is_some_and(|a| a == "--build"),
+                    s.whole_machine.is_some(),
+                )
+            })
+            .collect();
+        assert!(whole.contains(&(true, true)), "{whole:?}");
+        assert!(whole.iter().all(|&(build, all)| build == all), "{whole:?}");
+        let build = graph
+            .steps
+            .iter()
+            .find(|s| s.whole_machine.is_some())
+            .unwrap();
+        assert_eq!(
+            build.whole_machine.as_deref(),
+            Some(std::ffi::OsStr::new("--parallel"))
+        );
     }
 
     /// Every input of a recipe's build changes the directory it is kept in,

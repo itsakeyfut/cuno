@@ -818,6 +818,7 @@ warning: cuno metadata does not run the tools .cuno/config.toml names; the compi
 [build]
 target-dir = "D:/fast/target"  # 出力先
 jobs = 16                      # 並列数
+priority = "normal"            # ビルドの手順を動かす優先度（low / normal）
 cache = "none"                 # ビルドキャッシュ（未実装。いまは none だけが効く）
 
 [toolchain]
@@ -852,6 +853,7 @@ rr = "run --release"
 |---|---|---|
 | `target-dir` | `target/` | 出力先（[ビルドの仕様](build.md)） |
 | `jobs` | CPU コア数 | 並列数 |
+| `priority` | `"low"` | ビルドの手順を動かす優先度（[ビルドの仕様](build.md#並列数と優先度)） |
 | `cache` | `"none"` | ビルドキャッシュ（未実装） |
 
 - `cache` は、いまは何も変えない。`none` 以外を書けば、無視したと警告する（上の「未実装の項目」）。ビルドキャッシュを既定で有効にすることはしない。

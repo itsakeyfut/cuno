@@ -34,6 +34,8 @@ pub struct Config {
     pub target_dir: Option<LocatedDir>,
     /// `[build] jobs`.
     pub jobs: Option<NonZeroU32>,
+    /// `[build] priority`.
+    pub priority: Option<cuno_core::priority::Priority>,
     /// `[toolchain] compiler`, as written; validated where the compiler is
     /// selected.
     pub compiler: Option<String>,
@@ -163,6 +165,7 @@ struct RawVendor {
 struct RawBuild {
     target_dir: Option<PathBuf>,
     jobs: Option<u32>,
+    priority: Option<String>,
     cache: Option<String>,
 }
 
@@ -359,6 +362,16 @@ pub fn parse_config(
             )
         })?),
     };
+    let priority = match build.priority.as_deref() {
+        None => None,
+        Some(text) => Some(cuno_core::priority::Priority::parse(text).ok_or_else(|| {
+            doc.error(
+                "build.priority",
+                format!("`build.priority` in {shown} is {text:?}, but it can only be \"low\" or \"normal\""),
+                None,
+            )
+        })?),
+    };
     let target_dir = build
         .target_dir
         .map(|dir| {
@@ -428,6 +441,7 @@ pub fn parse_config(
         value: Config {
             target_dir,
             jobs,
+            priority,
             compiler: toolchain.compiler,
             paths,
             color,
@@ -453,6 +467,7 @@ mod tests {
         for (parent, key) in [
             (&[][..], "vendor"),
             (&["build"][..], "jobs"),
+            (&["build"][..], "priority"),
             (&["toolchain"][..], "paths"),
             (&["term"][..], "verbose"),
             (&["index"][..], "path"),
@@ -583,7 +598,7 @@ mod tests {
     #[test]
     fn every_key_is_read() {
         let text = concat!(
-            "[build]\ntarget-dir = \"out\"\njobs = 16\ncache = \"none\"\n",
+            "[build]\ntarget-dir = \"out\"\njobs = 16\npriority = \"normal\"\ncache = \"none\"\n",
             "[toolchain]\ncompiler = \"clang\"\n",
             "[toolchain.paths]\n",
             "msvc = \"vs\"\nclang = \"c\"\nclang-cl = \"cc\"\ngcc = \"g\"\n",
@@ -596,6 +611,7 @@ mod tests {
         let c = loaded.value;
         assert_eq!(c.target_dir.map(|t| t.path), Some(b.join("out")));
         assert_eq!(c.jobs, NonZeroU32::new(16));
+        assert_eq!(c.priority, Some(cuno_core::priority::Priority::Normal));
         assert_eq!(c.compiler.as_deref(), Some("clang"));
         let expected: BTreeMap<Tool, PathBuf> = [
             (Tool::Msvc, "vs"),
@@ -801,6 +817,11 @@ rr = [\"run\", \"--bin\", \"my app\"]
                 "`[target]` is not available yet",
             ),
             ("\n[build]\njobs = 0\n", 3, "at least one job"),
+            (
+                "[build]\npriority = \"high\"\n",
+                2,
+                "can only be \"low\" or \"normal\"",
+            ),
             (
                 "[term]\ncolor = \"sometimes\"\n",
                 2,

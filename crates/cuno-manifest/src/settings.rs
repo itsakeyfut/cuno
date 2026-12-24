@@ -49,6 +49,8 @@ pub struct CliSettings {
     pub target_dir: Option<PathBuf>,
     /// `-j, --jobs`.
     pub jobs: Option<NonZeroU32>,
+    /// `--priority`.
+    pub priority: Option<cuno_core::priority::Priority>,
 }
 
 /// A package as the build and every command that reads one take it: where
@@ -305,6 +307,10 @@ pub struct Settings {
     /// `-j`, then `[build] jobs` of the project's and the user's
     /// configuration, then the number of CPU cores.
     pub jobs: NonZeroU32,
+    /// `--priority`, then `[build] priority` of the project's and the
+    /// user's configuration, then `low` (`docs/en/specs/build.md`,
+    /// "Parallelism and priority").
+    pub priority: cuno_core::priority::Priority,
     /// `[term] color` of the configuration files. It ranks below `--color`
     /// and above `NO_COLOR`, which are the binary's (`commands.md`,
     /// "Available for all commands").
@@ -647,6 +653,11 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
             .or_else(|| local.and_then(|c| c.jobs))
             .or(user.jobs)
             .unwrap_or(cores),
+        priority: cli
+            .priority
+            .or_else(|| local.and_then(|c| c.priority))
+            .or(user.priority)
+            .unwrap_or_default(),
         color: local.and_then(|c| c.color).or(user.color),
         verbose: local
             .and_then(|c| c.verbose)
@@ -1484,6 +1495,42 @@ mod tests {
         // processors, last.
         assert_eq!((s.jobs, s.color, s.verbose), (CORES, None, false));
         assert!(s.paths.is_empty());
+    }
+
+    /// `--priority` wins over the project's `[build] priority`, which wins
+    /// over the user's, and with none of them it is `low`
+    /// (`docs/en/specs/build.md`, "Parallelism and priority").
+    ///
+    /// Mutations:
+    /// - swap the project's and the user's layers
+    /// - let a layer win over the flag
+    /// - default to `normal`
+    ///
+    /// Each makes this test fail.
+    #[test]
+    fn the_priority_follows_the_flag_then_the_layers_then_low() {
+        use cuno_core::priority::Priority;
+        let bare = Fixture::new();
+        let none = bare.resolve(&bare.root, &bare.env(&[]), &CliSettings::default());
+        assert_eq!(none.value.priority, Priority::Low);
+        let f = Fixture::new();
+        f.write("home/config.toml", "[build]\npriority = \"normal\"\n");
+        let user = f.resolve(&f.root, &f.env(&[]), &CliSettings::default());
+        assert_eq!(user.value.priority, Priority::Normal);
+        f.write("project/.cuno/config.toml", "[build]\npriority = \"low\"\n");
+        let project = f.resolve(&f.root, &f.env(&[]), &CliSettings::default());
+        assert_eq!(project.value.priority, Priority::Low);
+        let flag = |priority| CliSettings {
+            priority: Some(priority),
+            ..Default::default()
+        };
+        let with = |cli: &CliSettings| f.resolve(&f.root, &f.env(&[]), cli).value.priority;
+        assert_eq!(with(&flag(Priority::Normal)), Priority::Normal);
+        f.write(
+            "project/.cuno/config.toml",
+            "[build]\npriority = \"normal\"\n",
+        );
+        assert_eq!(with(&flag(Priority::Low)), Priority::Low);
     }
 
     /// Mutation: put any layer's compiler in another layer's place, read an

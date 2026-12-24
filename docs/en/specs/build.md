@@ -23,6 +23,24 @@ Header dependencies are obtained from `-MD`-style dependency files for GCC / Cla
 
 Only what has changed is recompiled. Compilation runs in parallel.
 
+### Parallelism and priority
+
+The number of steps run at once (the number of parallel jobs) is set by `-j` or `[build] jobs` ([Configuration files specification](manifest.md)), and defaults to the number of CPU cores.
+
+A recipe's CMake build (`cmake --build`, including the install) uses all of the parallel slots. It starts only after every other running step has finished, and no other step starts until it finishes. CMake is given `--parallel <jobs>`. The configure step uses one slot, like any other step.
+
+- Reason: without the number of jobs, the Ninja inside the recipe runs with its own default (the number of logical processors plus 2) and exceeds the number set by `-j`. If two recipes run at once, it is twice that. Using all of the slots keeps the recipe's work and the other steps together within `-j`.
+- `--parallel <jobs>` is not part of the command used to decide whether a step changed. Changing only `-j` does not rebuild a recipe.
+
+The build steps (compiling, linking, archiving, a recipe's CMake, a custom rule's commands, and clang-tidy in `cuno lint`) run at a lower priority than normal. On Windows this is "below normal" (`BELOW_NORMAL_PRIORITY_CLASS`); on Linux and macOS it is a nice value of 10. On every OS, if cuno already runs at a lower priority than that, the steps keep that priority. If the OS refuses to change the priority, the steps run at cuno's own priority, and the build does not stop. The user's programs that `cuno run`, `cuno test` and `cuno bench` run, run at normal priority.
+
+- To build at normal priority, pass `--priority normal` or set `[build] priority = "normal"`. The argument takes precedence over the setting. The only values are `low` (the default) and `normal`; any other value is an error (exit code 2 as a usage error for the argument, exit code 3 for the setting).
+- Reason: users often do other work while a build runs. Even when the build uses all of the CPU, the OS runs the application being used first, so it does not stall. When the user is doing nothing else, the build uses all of the CPU, so it is barely slower (a clean build of 1,000 sources went from 64 seconds to 65).
+- Reason (the user's programs are not lowered): so that benchmark measurements and the behaviour of a game do not depend on other work.
+- Priority yields only the CPU; it does not prevent running out of memory. In that case, reduce the number of parallel jobs.
+- No priority above normal is offered.
+  - Reason: raised, the build would run before the application the user is working in and stall it. On Linux and macOS, raising a process above normal needs administrator rights.
+
 ### Deciding what changed
 
 For each step (compiling one source, linking one executable), cuno records the following, as of when the step last succeeded.

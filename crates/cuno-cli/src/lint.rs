@@ -115,7 +115,9 @@ pub fn lint(
             target,
             &compiler,
             settings.jobs.get() as usize,
-            &cuno_build::exec::SystemSpawner,
+            &cuno_build::exec::SystemSpawner {
+                priority: settings.priority,
+            },
             &settings.dependency_sources,
             &members,
             shell,
@@ -291,7 +293,7 @@ fn analyse(
             &analysed,
             &tool,
             &is_ours,
-            &SystemRunner::with_limit(SOURCE_LIMIT),
+            &SystemRunner::with_limit(SOURCE_LIMIT).at(settings.priority),
         )
     });
     drop(scratch);

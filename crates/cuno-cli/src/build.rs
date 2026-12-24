@@ -440,6 +440,9 @@ pub fn build(
         None => env.clone(),
     };
     let jobs = settings.jobs.get() as usize;
+    let spawner = SystemSpawner {
+        priority: settings.priority,
+    };
     let bundled = bundled::expand(&settings.home).map_err(boxed)?;
     // A workspace's steps run in its root; its members' rules need no
     // `allow-build` (`docs/en/specs/manifest.md`, "What is shared").
@@ -465,7 +468,7 @@ pub fn build(
             jobs,
             started,
             toolchain: Toolchain::new(selected, prepared),
-            spawner: &SystemSpawner,
+            spawner: &spawner,
             sources: &settings.dependency_sources,
             runs_in,
             members: &members,
