@@ -212,6 +212,21 @@ impl Step {
     pub fn run_args(&self) -> impl Iterator<Item = &OsString> {
         self.args.iter().chain(&self.dependency)
     }
+
+    /// The step as it runs when the build has `jobs` slots: one that takes
+    /// every slot has `<option> <jobs>` after its other arguments. What
+    /// runs and what `-v` shows both come from here.
+    pub fn as_run(&self, jobs: usize) -> std::borrow::Cow<'_, Step> {
+        match &self.whole_machine {
+            None => std::borrow::Cow::Borrowed(self),
+            Some(option) => std::borrow::Cow::Owned(Step {
+                dependency: (self.dependency.iter().cloned())
+                    .chain([option.clone(), jobs.to_string().into()])
+                    .collect(),
+                ..self.clone()
+            }),
+        }
+    }
 }
 
 /// Every step of a build, in an order where each comes after those it

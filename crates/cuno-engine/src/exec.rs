@@ -10,6 +10,7 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use cuno_core::Env;
+use cuno_core::priority::Priority;
 
 use crate::deps;
 use crate::graph::{Graph, Quoting, Step, StepKind};
@@ -67,8 +68,9 @@ fn response_path(step: &Step) -> PathBuf {
 /// The process `step` runs, in `cwd`: its color flags first, so a color
 /// flag of the user's own, later, wins; then its arguments, or `@` and the
 /// response file the step was given them in before it was spawned.
-fn command(step: &Step, cwd: &Path) -> Command {
+fn command(step: &Step, cwd: &Path, priority: Priority) -> Command {
     let mut command = Command::new(&step.program);
+    priority.apply(&mut command);
     command.args(&step.color);
     match step.response {
         None => {
@@ -146,8 +148,7 @@ fn gnu_quoted(arg: &[u16], out: &mut Vec<u16>) {
 
 impl Spawner for SystemSpawner {
     fn run(&self, step: &Step, env: &Env, cwd: &Path) -> io::Result<Output> {
-        let mut command = command(step, cwd);
-        self.priority.apply(&mut command);
+        let mut command = command(step, cwd, self.priority);
         let output = command
             .env_clear()
             .envs(env.vars())
@@ -171,8 +172,7 @@ impl Spawner for SystemSpawner {
         on_line: &mut dyn FnMut(&[u8]),
     ) -> io::Result<Output> {
         use std::io::{BufRead, Read};
-        let mut command = command(step, cwd);
-        self.priority.apply(&mut command);
+        let mut command = command(step, cwd, self.priority);
         let mut child = command
             .env_clear()
             .envs(env.vars())
@@ -272,7 +272,9 @@ enum Report {
 }
 
 /// Runs `graph` with `env` in `cwd`, at most `jobs` steps at a time, each
-/// once every step it waits for has succeeded. With `records`, a step is
+/// once every step it waits for has succeeded. A step with
+/// [`Step::whole_machine`] runs alone, with `<option> <jobs>` after its
+/// arguments. With `records`, a step is
 /// skipped when it is up to date (a link's inputs are the objects, so it
 /// runs when one of them changed) (`docs/en/specs/build.md`, "Deciding what changed"), and recorded when
 /// it succeeds. After a failure no step starts; the steps running are
@@ -338,7 +340,10 @@ pub fn execute(
                         continue;
                     }
                     // A step that takes every slot waits for the others to
-                    // end, and nothing after it starts in the meantime.
+                    // end, and nothing after it starts in the meantime: the
+                    // loop stops rather than going on to the next step,
+                    // which would keep the slots busy and put this step off
+                    // to the end of the build.
                     if step.whole_machine.is_some() {
                         if running > 0 {
                             break;
@@ -532,24 +537,13 @@ fn perform(
         process: SystemTime::now(),
         probe: records.and_then(|_| crate::state::start_probe(&step.output)),
     };
-    // As it is shown, so what is kept is what was shown.
     // A step that takes every slot runs with the job count after its
-    // arguments; the record below is made from the step as planned, so the
-    // count is no part of the command it is judged by.
-    let told;
-    let ran = match &step.whole_machine {
-        Some(option) => {
-            told = Step {
-                dependency: (step.dependency.iter().cloned())
-                    .chain([option.clone(), jobs.to_string().into()])
-                    .collect(),
-                ..step.clone()
-            };
-            &told
-        }
-        None => step,
-    };
-    let output = without_echo(step, run(ran, (env, rule_env), cwd, spawner, on_line));
+    // arguments. The record below is made from the step as planned, so the
+    // count is no part of the command it is judged by, and another `-j`
+    // does not run it again.
+    let ran = step.as_run(jobs);
+    // As it is shown, so what is kept is what was shown.
+    let output = without_echo(step, run(&ran, (env, rule_env), cwd, spawner, on_line));
 
     if !output.success {
         return (output, Vec::new());
@@ -1455,10 +1449,15 @@ mod tests {
         now: AtomicUsize,
         most: AtomicUsize,
         started: Mutex<Vec<String>>,
-        /// Each step's name, how many were running once it started, and the
-        /// arguments it ran with.
-        seen: Mutex<Vec<(String, usize, Vec<std::ffi::OsString>)>>,
+        /// The steps running now, by name.
+        running: Mutex<Vec<String>>,
+        /// Each step's start, in the order they started.
+        seen: Mutex<Vec<Start>>,
     }
+
+    /// A step's name, the others running when it started, and the
+    /// arguments it ran with.
+    type Start = (String, Vec<String>, Vec<std::ffi::OsString>);
 
     impl Spawner for Fake {
         fn run(&self, step: &Step, _env: &Env, _cwd: &Path) -> io::Result<Output> {
@@ -1467,9 +1466,17 @@ mod tests {
             let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
             self.most.fetch_max(now, Ordering::SeqCst);
             let args = step.run_args().cloned().collect();
-            self.seen.lock().unwrap().push((name.clone(), now, args));
+            {
+                let mut running = self.running.lock().unwrap();
+                self.seen
+                    .lock()
+                    .unwrap()
+                    .push((name.clone(), running.clone(), args));
+                running.push(name.clone());
+            }
             let ms = if name.starts_with("fast") { 1 } else { self.ms };
             std::thread::sleep(Duration::from_millis(ms));
+            self.running.lock().unwrap().retain(|n| *n != name);
             self.now.fetch_sub(1, Ordering::SeqCst);
             Ok(Output {
                 success: !name.contains("bad"),
@@ -1532,9 +1539,16 @@ mod tests {
     /// steps running before it (`docs/en/specs/build.md`, "Parallelism and
     /// priority").
     ///
+    /// It is the second to start: the steps after it in the list wait for
+    /// it rather than taking the slots it waits for, which would put it
+    /// off to the end of the build.
+    ///
     /// Mutations:
     /// - start it beside other steps
-    /// - start other steps beside it
+    /// - start one other step, or any, beside it
+    /// - let the steps after it start while it waits (`continue` for
+    ///   `break`)
+    /// - never give its slots back
     /// - leave the option or the count out
     ///
     /// Each makes this test fail.
@@ -1554,17 +1568,23 @@ mod tests {
         let (result, _) = run(&graph, 3, &fake);
         assert_eq!(result, Ok(()));
         let seen = fake.seen.lock().unwrap().clone();
-        let (_, at_start, args) = seen.iter().find(|(n, ..)| n == "whole").unwrap();
-        assert_eq!(*at_start, 1, "it started beside another: {seen:?}");
-        assert_eq!(args, &["--parallel", "3"].map(std::ffi::OsString::from));
-        // Each other step started before it or after it ended, so the
-        // running count at any start after it is again its own.
         let order: Vec<&str> = seen.iter().map(|(n, ..)| n.as_str()).collect();
-        let at = order.iter().position(|n| *n == "whole").unwrap();
-        assert!(
-            seen[at + 1..].iter().all(|(_, now, _)| *now <= 2),
-            "a step started beside it: {seen:?}"
-        );
+        assert_eq!(order[..2], ["s0", "whole"], "{seen:?}");
+        let mut rest = order[2..].to_vec();
+        rest.sort_unstable();
+        assert_eq!(rest, ["s2", "s3"], "{seen:?}");
+        for (name, others, args) in &seen {
+            if name == "whole" {
+                assert_eq!(others, &[] as &[String], "it started beside another");
+                assert_eq!(args, &["--parallel", "3"].map(std::ffi::OsString::from));
+            } else {
+                assert!(
+                    !others.iter().any(|o| o == "whole"),
+                    "{name} started beside it"
+                );
+                assert_eq!(args, &[] as &[std::ffi::OsString], "{name}");
+            }
+        }
     }
 
     /// A step starts only after every step it waits for has finished.
