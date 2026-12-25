@@ -1,6 +1,6 @@
 # cuno 0.2.0
 
-*2026-11-29 · Release*
+*2026-11-29* `Release`
 
 ![cuno 0.2.0](../../../assets/news/thumbnail.svg)
 

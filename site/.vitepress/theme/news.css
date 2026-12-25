@@ -94,3 +94,72 @@
 html.dark .vp-doc img[src*="/thumbnail."] {
   content: url('/news/thumbnail-dark.svg');
 }
+
+/* A post's label (Release, Article) is the code span after its date, in
+ * the list and under the post's title; the site shows it as a badge. */
+.vp-doc ul > li:has(> img:first-child) > a + code,
+.vp-doc h1 + p > em + code {
+  display: inline-block;
+  margin-left: 0.25rem;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background-color: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  font-family: var(--vp-font-family-base);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+  vertical-align: 0.1em;
+}
+
+/* Each kind of label in its own color (set by NewsLabels.vue). */
+.vp-doc ul > li:has(> img:first-child) > a + code.news-label-release,
+.vp-doc h1 + p > em + code.news-label-release {
+  background-color: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+}
+
+.vp-doc ul > li:has(> img:first-child) > a + code.news-label-article,
+.vp-doc h1 + p > em + code.news-label-article {
+  background-color: var(--vp-c-green-soft);
+  color: var(--vp-c-green-1);
+}
+
+/* The buttons above the list that show one kind only. */
+.news-filter {
+  display: flex;
+  gap: 0.5rem;
+  margin: 1.5rem 0 1rem;
+}
+
+.news-filter button {
+  padding: 0.25rem 0.9rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 999px;
+  color: var(--vp-c-text-2);
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: border-color 0.25s, color 0.25s, background-color 0.25s;
+}
+
+.news-filter button:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-text-1);
+}
+
+.news-filter button[aria-pressed='true'] {
+  border-color: transparent;
+  background-color: var(--vp-c-default-soft);
+  color: var(--vp-c-text-1);
+}
+
+.news-filter button.news-filter-release[aria-pressed='true'] {
+  background-color: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+}
+
+.news-filter button.news-filter-article[aria-pressed='true'] {
+  background-color: var(--vp-c-green-soft);
+  color: var(--vp-c-green-1);
+}

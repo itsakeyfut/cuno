@@ -10,7 +10,7 @@
 //! ```text
 //! # cuno 0.7.0
 //!
-//! *2026-12-18 · Release*
+//! *2026-12-18* `Release`
 //!
 //! ![cuno 0.7.0](../../../assets/news/cuno-0-7-0/thumbnail.png)
 //! ```
@@ -18,7 +18,7 @@
 //! and the list has an entry per post, its summary under it:
 //!
 //! ```text
-//! - ![cuno 0.7.0](../../../assets/news/cuno-0-7-0/thumbnail.png) [cuno 0.7.0](cuno-0-7-0.md) 2026-12-18 · Release\
+//! - ![cuno 0.7.0](../../../assets/news/cuno-0-7-0/thumbnail.png) [cuno 0.7.0](cuno-0-7-0.md) 2026-12-18 `Release`\
 //!   Tests run GoogleTest, Catch2 and doctest suites, ...
 //! ```
 
@@ -70,8 +70,11 @@ fn image(text: &str) -> Option<(&str, &str)> {
 }
 
 /// `<date> · <label>`.
+/// `<date> `<label>``: the label is a code span, which the site shows
+/// as a badge.
 fn date_and_label(text: &str) -> Option<(String, String)> {
-    let (date, label) = text.split_once(" · ")?;
+    let (date, label) = text.split_once(' ')?;
+    let label = label.strip_prefix('`')?.strip_suffix('`')?;
     Some((date.to_owned(), label.to_owned()))
 }
 
@@ -89,15 +92,15 @@ fn posts(lang: &str) -> BTreeMap<String, Entry> {
             .replace("\r\n", "\n");
         let mut lines = text.lines().filter(|l| !l.is_empty());
         let shape =
-            "a post opens with `# <title>`, `*<date> · <label>*` and `![<alt>](<thumbnail>)`";
+            "a post opens with `# <title>`, `*<date>* `<label>`` and `![<alt>](<thumbnail>)`";
         let title = lines.next().and_then(|l| l.strip_prefix("# "));
         let dated = lines
             .next()
             .and_then(|l| between(l, "*", "*"))
-            .map(|(d, _)| d);
+            .map(|(date, rest)| format!("{date}{rest}"));
         let thumbnail = lines.next().and_then(image).map(|(p, _)| p);
         let (Some(title), Some((date, label)), Some(thumbnail)) =
-            (title, dated.and_then(date_and_label), thumbnail)
+            (title, dated.as_deref().and_then(date_and_label), thumbnail)
         else {
             panic!("docs/{lang}/news/{name}: {shape}");
         };
@@ -122,7 +125,7 @@ fn list(lang: &str) -> Vec<(String, Entry)> {
         .unwrap()
         .replace("\r\n", "\n");
     let lines: Vec<&str> = text.lines().collect();
-    let shape = "`- ![<alt>](<thumbnail>) [<title>](<file>) <date> · <label>\\` and its summary indented on the next line";
+    let shape = "`- ![<alt>](<thumbnail>) [<title>](<file>) <date> `<label>`\\` and its summary indented on the next line";
     lines
         .iter()
         .enumerate()
