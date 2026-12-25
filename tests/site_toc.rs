@@ -4,7 +4,9 @@
 //! and the specs index) follow the same order.
 //!
 //! The sidebar lists pages by their path under `docs/<lang>/`. Everything
-//! under `docs/{en,ja}/` is published except `index.md`, the home page.
+//! under `docs/{en,ja}/` is published except `index.md`, the home page. The
+//! news posts under `news/` are published with no sidebar: their list is
+//! `news/README.md`, which `tests/site_news.rs` holds.
 
 use std::path::{Path, PathBuf};
 
@@ -42,12 +44,13 @@ fn markdown_files(base: &Path, dir: &Path, out: &mut Vec<String>) {
     }
 }
 
-/// The published pages of one language: everything but the home page.
+/// The pages of one language the sidebar lists: everything but the home
+/// page and the news.
 fn pages(lang: &str) -> Vec<String> {
     let base = root().join("docs").join(lang);
     let mut out = Vec::new();
     markdown_files(&base, &base, &mut out);
-    out.retain(|page| page != "index.md");
+    out.retain(|page| page != "index.md" && !page.starts_with("news/"));
     out.sort();
     out
 }
