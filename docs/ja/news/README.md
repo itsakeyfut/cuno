@@ -2,6 +2,8 @@
 
 cuno のリリースと記事です。新しいものから並べています。
 
+- ![cuno 0.7.0](../../../assets/news/thumbnail.svg) [cuno 0.7.0](cuno-0-7-0.md) 2026-12-18 · リリース\
+  GoogleTest、Catch2、doctest のテストが `cuno test` で動くようになり、テストには時間制限が付きました。サニタイザとカバレッジはプロファイルの 1 行で使え、`cuno bench` でベンチマークも測れます。
 - ![cuno 0.6.0](../../../assets/news/thumbnail.svg) [cuno 0.6.0](cuno-0-6-0.md) 2026-12-15 · リリース\
   複数のパッケージをまとめてビルドするワークスペースと、Visual Studio と VS Code との連携が加わりました。プリコンパイルヘッダ、ユニティビルド、独自のプロファイル、`[alias]` も使えます。
 - ![cuno 0.5.0](../../../assets/news/thumbnail.svg) [cuno 0.5.0](cuno-0-5-0.md) 2026-12-09 · リリース\

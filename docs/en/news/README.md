@@ -2,6 +2,8 @@
 
 cuno releases and articles, newest first.
 
+- ![cuno 0.7.0](../../../assets/news/thumbnail.svg) [cuno 0.7.0](cuno-0-7-0.md) 2026-12-18 · Release\
+  GoogleTest, Catch2 and doctest tests now run with `cuno test`, and tests now have a time limit. Sanitizers and coverage take one line in a profile, and `cuno bench` measures benchmarks too.
 - ![cuno 0.6.0](../../../assets/news/thumbnail.svg) [cuno 0.6.0](cuno-0-6-0.md) 2026-12-15 · Release\
   Workspaces that build several packages together have arrived, along with integration with Visual Studio and VS Code. Precompiled headers, unity builds, your own profiles and `[alias]` are available too.
 - ![cuno 0.5.0](../../../assets/news/thumbnail.svg) [cuno 0.5.0](cuno-0-5-0.md) 2026-12-09 · Release\
