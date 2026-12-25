@@ -2,6 +2,8 @@
 
 cuno のリリースと記事です。新しいものから並べています。
 
+- ![cuno 0.6.0](../../../assets/news/thumbnail.svg) [cuno 0.6.0](cuno-0-6-0.md) 2026-12-15 · リリース\
+  複数のパッケージをまとめてビルドするワークスペースと、Visual Studio と VS Code との連携が加わりました。プリコンパイルヘッダ、ユニティビルド、独自のプロファイル、`[alias]` も使えます。
 - ![cuno 0.5.0](../../../assets/news/thumbnail.svg) [cuno 0.5.0](cuno-0-5-0.md) 2026-12-09 · リリース\
   いよいよ Linux と macOS でも、Windows と同じように cuno が動くようになりました。レシピインデックスには GLFW、Box2D、glm、stb、EnTT の 5 つのライブラリが加わりました。
 - ![cuno 0.4.0](../../../assets/news/thumbnail.svg) [cuno 0.4.0](cuno-0-4-0.md) 2026-12-06 · リリース\

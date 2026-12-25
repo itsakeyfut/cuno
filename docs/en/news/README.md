@@ -2,6 +2,8 @@
 
 cuno releases and articles, newest first.
 
+- ![cuno 0.6.0](../../../assets/news/thumbnail.svg) [cuno 0.6.0](cuno-0-6-0.md) 2026-12-15 · Release\
+  Workspaces that build several packages together have arrived, along with integration with Visual Studio and VS Code. Precompiled headers, unity builds, your own profiles and `[alias]` are available too.
 - ![cuno 0.5.0](../../../assets/news/thumbnail.svg) [cuno 0.5.0](cuno-0-5-0.md) 2026-12-09 · Release\
   At last, cuno runs on Linux and macOS just as it does on Windows. Five libraries have joined the recipe index: GLFW, Box2D, glm, stb and EnTT.
 - ![cuno 0.4.0](../../../assets/news/thumbnail.svg) [cuno 0.4.0](cuno-0-4-0.md) 2026-12-06 · Release\
