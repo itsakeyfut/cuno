@@ -50,6 +50,15 @@ pub struct LinkInput<'a> {
     pub coverage: bool,
 }
 
+/// Whether link.exe links incrementally: only an unoptimized link that
+/// carries none of `/PROFILE`, AddressSanitizer and `/LTCG`, which make it
+/// ignore `/INCREMENTAL` with a warning on every link. In an optimized
+/// program every call would go through its jump table. See
+/// `docs/en/specs/build.md`, "Incremental linking".
+fn incremental(profile: &ProfileSettings, coverage: bool) -> bool {
+    profile.opt_level == OptLevel::O0 && !coverage && !profile.sanitize.address && !profile.lto
+}
+
 /// What a link makes (`docs/en/specs/build.md`, "Linking" and "Building a
 /// library").
 #[derive(Clone, Copy, Debug)]
@@ -627,7 +636,11 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
     if profile.debug_info {
         push(&mut args, &["/DEBUG"]);
         match input.kind.family() {
-            // link.exe links incrementally under /DEBUG; lld does not.
+            // link.exe links incrementally under /DEBUG unless told not to;
+            // lld cannot.
+            Family::Msvc if incremental(profile, input.coverage) => {
+                push(&mut args, &["/INCREMENTAL"]);
+            }
             Family::Msvc => push(&mut args, &["/INCREMENTAL:NO"]),
             Family::Llvm | Family::Gnu => {}
         }
@@ -1117,6 +1130,89 @@ mod tests {
         }
     }
 
+    /// link.exe links incrementally only in an unoptimized link without
+    /// `/PROFILE`, AddressSanitizer or `/LTCG`, and lld never does
+    /// (`docs/en/specs/build.md`, "Incremental linking").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - drop the `opt-level` check (the `opt-level = 2` case)
+    /// - drop the coverage, AddressSanitizer or LTO check (that case)
+    /// - give clang-cl `/INCREMENTAL` too
+    #[test]
+    fn only_an_unoptimized_msvc_link_without_profile_asan_or_ltcg_is_incremental() {
+        let b = build();
+        let dev = ProfileSettings {
+            debug_info: true,
+            ..profile()
+        };
+        let linked = |kind: CompilerKind, profile: &ProfileSettings, coverage: bool| {
+            let input = LinkInput {
+                kind,
+                target: windows(),
+                version: Version {
+                    major: 19,
+                    minor: 52,
+                    patch: 0,
+                },
+                build: &b,
+                profile,
+                output: Linked::Executable {
+                    subsystem: Subsystem::Console,
+                    of_shared: false,
+                    libraries_at: ".",
+                },
+                cxx: true,
+                lto_object: Path::new("obj/app.lto.o"),
+                run_dirs: &[],
+                sanitizer_dir: None,
+                coverage,
+            };
+            link_args(&input, &[PathBuf::from("a.obj")], Path::new("app.exe"))
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .filter(|a| a.starts_with("/INCREMENTAL"))
+                .collect::<Vec<_>>()
+        };
+        let optimized = ProfileSettings {
+            opt_level: OptLevel::O2,
+            ..dev
+        };
+        let asan = ProfileSettings {
+            sanitize: Sanitizers {
+                address: true,
+                undefined: false,
+            },
+            ..dev
+        };
+        let ubsan = ProfileSettings {
+            sanitize: Sanitizers {
+                address: false,
+                undefined: true,
+            },
+            ..dev
+        };
+        let lto = ProfileSettings { lto: true, ..dev };
+        let cases: [(&str, &ProfileSettings, bool, &[&str]); 6] = [
+            ("dev", &dev, false, &["/INCREMENTAL"]),
+            ("opt-level = 2", &optimized, false, &["/INCREMENTAL:NO"]),
+            ("coverage", &dev, true, &["/INCREMENTAL:NO"]),
+            ("address", &asan, false, &["/INCREMENTAL:NO"]),
+            ("undefined only", &ubsan, false, &["/INCREMENTAL"]),
+            ("lto", &lto, false, &["/INCREMENTAL:NO"]),
+        ];
+        for (name, profile, coverage, want) in cases {
+            assert_eq!(
+                linked(CompilerKind::Msvc, profile, coverage),
+                want,
+                "{name}"
+            );
+        }
+        // Without debug information link.exe does not link incrementally,
+        // and lld never does.
+        assert!(linked(CompilerKind::Msvc, &profile(), false).is_empty());
+        assert!(linked(CompilerKind::ClangCl, &dev, false).is_empty());
+    }
+
     /// A DLL links with each driver's switch for one, its import library
     /// named to the linker and, with debug information, its PDB beside it;
     /// no subsystem, and no `/NOIMPLIB`. Paths go to the GNU-style drivers
@@ -1153,7 +1249,7 @@ mod tests {
                     "/IMPLIB:lib/m.lib",
                     "/PDB:lib/m.pdb",
                     "/DEBUG",
-                    "/INCREMENTAL:NO",
+                    "/INCREMENTAL",
                 ],
             ),
             (
