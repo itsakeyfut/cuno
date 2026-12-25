@@ -154,7 +154,7 @@ fn milestones_released() -> Vec<u32> {
         let Some(n) = m.strip_prefix('M').and_then(|n| n.parse::<u32>().ok()) else {
             continue;
         };
-        if version.strip_prefix('v').is_some_and(released) {
+        if version.strip_prefix('v').is_some_and(&released) {
             latest = latest.max(Some(n));
         }
     }
