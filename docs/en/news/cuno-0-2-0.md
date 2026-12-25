@@ -8,8 +8,6 @@ Would you like to use cuno with GCC, not just MSVC and clang? Starting with 0.2.
 
 With this release, **GCC** joins MSVC, clang and clang-cl. And cuno can now **install, update and remove itself**.
 
-This post goes through what has changed since 0.1.0, one thing at a time and in detail. What was already there in 0.1.0 is covered in the [0.1.0 post](cuno-0-1-0.md).
-
 ## GCC is here
 
 From the very beginning, cuno has cared about "treating every major compiler the same way". 0.1.0 started with MSVC and LLVM on Windows, but with GCC still missing, I could not say that promise was kept.
