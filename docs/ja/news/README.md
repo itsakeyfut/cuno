@@ -2,6 +2,8 @@
 
 cuno のリリースと記事です。新しいものから並べています。
 
+- ![cuno 0.5.0](../../../assets/news/thumbnail.svg) [cuno 0.5.0](cuno-0-5-0.md) 2026-12-09 · リリース\
+  いよいよ Linux と macOS でも、Windows と同じように cuno が動くようになりました。レシピインデックスには GLFW、Box2D、glm、stb、EnTT の 5 つのライブラリが加わりました。
 - ![cuno 0.4.0](../../../assets/news/thumbnail.svg) [cuno 0.4.0](cuno-0-4-0.md) 2026-12-06 · リリース\
   すでにある C/C++ のライブラリを、`cuno add` の 1 行で使えるようになりました。`cuno add sdl3` と `cuno run` だけで、SDL3 を CMake でビルドして動かします。レシピインデックス、ライセンスの表示、`cuno vendor`、カスタムルールも加わりました。
 - ![cuno 0.3.0](../../../assets/news/thumbnail.svg) [cuno 0.3.0](cuno-0-3-0.md) 2026-12-01 · リリース\

@@ -2,6 +2,8 @@
 
 cuno releases and articles, newest first.
 
+- ![cuno 0.5.0](../../../assets/news/thumbnail.svg) [cuno 0.5.0](cuno-0-5-0.md) 2026-12-09 · Release\
+  At last, cuno runs on Linux and macOS just as it does on Windows. Five libraries have joined the recipe index: GLFW, Box2D, glm, stb and EnTT.
 - ![cuno 0.4.0](../../../assets/news/thumbnail.svg) [cuno 0.4.0](cuno-0-4-0.md) 2026-12-06 · Release\
   Existing C/C++ libraries are now usable with a single line: `cuno add`. Just `cuno add sdl3` and `cuno run`, and cuno builds SDL3 with CMake and runs it. The recipe index, license display, `cuno vendor` and custom rules have arrived too.
 - ![cuno 0.3.0](../../../assets/news/thumbnail.svg) [cuno 0.3.0](cuno-0-3-0.md) 2026-12-01 · Release\
