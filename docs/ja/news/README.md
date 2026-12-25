@@ -2,6 +2,8 @@
 
 cuno のリリースと記事です。新しいものから並べています。
 
+- ![cuno のビルドエンジンと Ninja](../../../assets/news/build-engine-and-ninja/engine.svg) [cuno のビルドエンジンと Ninja](build-engine-and-ninja.md) 2026-12-25 `記事`\
+  0.8.0 の開発の途中の報告です。cuno のエンジンを Ninja と同じ速さにするために試したこと、速くなったことと代わりに失ったもの、やめたことを、実験の結果とともにお話しします。
 - ![cuno 0.7.0](../../../assets/news/thumbnail.svg) [cuno 0.7.0](cuno-0-7-0.md) 2026-12-18 `リリース`\
   GoogleTest、Catch2、doctest のテストが `cuno test` で動くようになり、テストには時間制限が付きました。サニタイザとカバレッジはプロファイルの 1 行で使え、`cuno bench` でベンチマークも測れます。
 - ![cuno 0.6.0](../../../assets/news/thumbnail.svg) [cuno 0.6.0](cuno-0-6-0.md) 2026-12-15 `リリース`\

@@ -95,6 +95,11 @@ html.dark .vp-doc img[src*="/thumbnail."] {
   content: url('/news/thumbnail-dark.svg');
 }
 
+/* A post's own light thumbnail, with its dark one beside it. */
+html.dark .vp-doc img[src*="/engine."] {
+  content: url('/news/build-engine-and-ninja/engine-dark.svg');
+}
+
 /* A post's label (Release, Article) is the code span after its date, in
  * the list and under the post's title; the site shows it as a badge. */
 .vp-doc ul > li:has(> img:first-child) > a + code,

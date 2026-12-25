@@ -2,6 +2,8 @@
 
 cuno releases and articles, newest first.
 
+- ![cuno's build engine and Ninja](../../../assets/news/build-engine-and-ninja/engine.svg) [cuno's build engine and Ninja](build-engine-and-ninja.md) 2026-12-25 `Article`\
+  A report from the middle of 0.8.0's development. I talk about what I tried to make cuno's engine as fast as Ninja, what got faster and what was lost in exchange, and what I dropped, along with the results of the experiments.
 - ![cuno 0.7.0](../../../assets/news/thumbnail.svg) [cuno 0.7.0](cuno-0-7-0.md) 2026-12-18 `Release`\
   GoogleTest, Catch2 and doctest tests now run with `cuno test`, and tests now have a time limit. Sanitizers and coverage take one line in a profile, and `cuno bench` measures benchmarks too.
 - ![cuno 0.6.0](../../../assets/news/thumbnail.svg) [cuno 0.6.0](cuno-0-6-0.md) 2026-12-15 `Release`\
