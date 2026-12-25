@@ -404,16 +404,19 @@ With Linux Clang's LTO, `<n>` is passed to the linking driver as `-O<n>`. The dr
 
 #### Incremental linking
 
-With MSVC, a link with `debug-info = true` and `opt-level = 0` gets `/INCREMENTAL`, so that the linker rewrites the previous executable. It stays `/INCREMENTAL:NO`, though, when any of the following holds.
+With MSVC, an executable's link with `debug-info = true` and `opt-level = 0` gets `/INCREMENTAL`, so that the linker rewrites the previous executable. It stays `/INCREMENTAL:NO`, though, when any of the following holds.
 
-- `coverage = true` (a link that gets `/PROFILE`)
+- the link of a `kind = "shared"` package's DLL
+- a link that gets `/PROFILE` (a test executable with `coverage = true`)
 - `sanitize` contains `"address"`
 - `lto = true` (`/LTCG`)
 
-The linker writes a `.ilk`, which it uses to replace only the objects that changed, beside the executable (`target/<profile>/`).
+The linker writes a `.ilk`, which it uses to replace only the objects that changed, beside the executable.
 
 - Reason: in a build after one source is edited, the link takes most of the time. For a package of 5,000 sources, the link took 6.41 of the build's 7.54 seconds, and 1.29 seconds with `/INCREMENTAL` (cl 19.52; #875).
-- Reason: in the three cases above, the linker ignores `/INCREMENTAL` and warns on every link (LNK4075, LNK4300).
+- Reason: cuno removes a DLL's import library before each link ([Building a library](#building-a-library)), so the linker takes the exports to have changed and falls back to a normal link.
+- A DLL's link also gets `/ILK:` naming a file beside its PDB (`lib/<name>.ilk`). Under `/INCREMENTAL:NO` the linker deletes the `.ilk` of its output's name. Without it, the `.ilk` of the same package's executable of the same name would be deleted on every DLL link.
+- Reason: in the other three cases, the linker ignores `/INCREMENTAL` and warns on every link (LNK4075).
 - Reason: in an optimized program, every function call goes through a jump table, which changes the numbers of `cuno bench` and of profilers. So it is limited to `opt-level = 0`.
 - The `.ilk` is not recorded as an output of the step. If it is gone, the linker only falls back to a normal link, and the executable it makes is the same. When objects are added or removed, or the link options change, the linker also falls back to a normal link.
 - When `link-flags` holds `/OPT:REF` or the like, the linker also warns and ignores `/INCREMENTAL`. cuno passes the flags as written.
