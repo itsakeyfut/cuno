@@ -68,7 +68,16 @@ export default defineConfig({
       // The pages live in docs/, outside this directory, so the `vue` their
       // compiled output imports would be looked for in docs/node_modules.
       // Resolve it from here, where npm installed it.
-      alias: [{ find: /^vue(\/.*)?$/, replacement: `${SITE}node_modules/vue$1` }],
+      alias: [
+        { find: /^vue(\/.*)?$/, replacement: `${SITE}node_modules/vue$1` },
+        // The outline's entries fold under their `##` (#1102). VitePress's
+        // own outline item cannot fold, so the theme's takes its place
+        // wherever the default theme imports it.
+        {
+          find: /^.*\/VPDocOutlineItem\.vue$/,
+          replacement: `${SITE}.vitepress/theme/OutlineItem.vue`,
+        },
+      ],
     },
   },
   markdown: {
@@ -110,6 +119,9 @@ export default defineConfig({
     // The wordmark already spells the name, so the title text beside it is off.
     logo: { light: '/logo-wordmark.svg', dark: '/logo-wordmark-dark.svg' },
     siteTitle: false,
+    // `###` headings too, folded under their `##` by the theme's outline
+    // item (theme/OutlineItem.vue).
+    outline: { level: [2, 3] },
     search: { provider: 'local' },
     socialLinks: [{ icon: 'github', link: REPOSITORY }],
   },
