@@ -129,6 +129,8 @@ gcc = ">=13"
 
 フラグは `Cuno.toml` に書いてください（[ツールチェーンの仕様](../specs/toolchain.md#解決の方法)）。
 
+**Linux では、mold か lld を入れるとリンクが速くなります。** GCC と Clang のリンクに、`PATH` にある `ld.mold`、なければ `ld.lld` を使います（LTO とサニタイザのリンクを除く）。どちらもなければ、システムの `ld` でリンクします。ソースを 1 つ直したビルドでは、リンクが時間の大半を占めるので、違いがはっきり出ます。Ubuntu なら `sudo apt install mold` で入ります。どのリンカを使うかは `cuno doctor` が示します（[ビルドの仕様](../specs/build.md#linux-のリンカ)）。
+
 ## MSVC（cl）
 
 Windows で何も選ばなければ使われるコンパイラです。
