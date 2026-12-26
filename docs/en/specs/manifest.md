@@ -301,9 +301,9 @@ Values of `linker`:
 
 | Value | Meaning |
 |---|---|
-| `default` | Links with the driver's default linker (the system's `ld`). Default |
+| `default` | cuno chooses no linker, and the driver's default links (on Linux, normally the system's `ld`). Default |
 | `mold` | Links with mold. GCC 12.1 or later, or Clang. Links fast in a build after editing one source |
-| `lld` | Links with lld |
+| `lld` | Links with lld. Not with GCC's LTO (`lto = true`) |
 
 `mold` and `lld` can be written only for builds that target Linux. A project that also targets other OSes writes them in `[platform.linux.build]`. Both linkers differ from GNU `ld` in things such as how static libraries are searched, and do not always make the same program ([Build specification](build.md#the-linker-on-linux)).
 

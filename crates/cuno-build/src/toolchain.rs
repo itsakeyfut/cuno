@@ -494,18 +494,18 @@ impl ReadyFor {
         }
     }
 
-    /// Whether the compiler itself runs afterwards, so the temporary
-    /// directory it writes in must be usable: only for a build. Lint runs
-    /// clang-tidy, and doctor runs nothing more.
-    /// Whether it links, and so needs the chosen linker: a build, and
-    /// doctor, which reports it.
-    fn links(self) -> bool {
+    /// Whether it needs the linker `[build] linker` chooses: a build links,
+    /// and doctor reports the linker. Check and lint link nothing.
+    fn needs_linker(self) -> bool {
         match self {
             ReadyFor::Build | ReadyFor::Doctor => true,
             ReadyFor::Check | ReadyFor::Lint => false,
         }
     }
 
+    /// Whether the compiler itself runs afterwards, so the temporary
+    /// directory it writes in must be usable: only for a build. Lint runs
+    /// clang-tidy, and doctor runs nothing more.
     fn runs_the_compiler(self) -> bool {
         match self {
             ReadyFor::Build | ReadyFor::Check => true,
@@ -746,7 +746,7 @@ pub fn steps(
     // The linker the project chose, refused before anything compiles where
     // it cannot link; doctor also says which it is (`docs/en/specs/build.md`,
     // "The linker on Linux").
-    if let Some(package) = package.filter(|_| ready_for.links()) {
+    if let Some(package) = package.filter(|_| ready_for.needs_linker()) {
         let manifest = &package.manifest;
         let build = manifest.build_settings(
             cuno_manifest::Os::from(target.os()),

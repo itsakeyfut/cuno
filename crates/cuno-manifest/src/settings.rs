@@ -787,10 +787,12 @@ impl Manifest {
     /// This manifest, a dependency's, as its build uses it within the build
     /// of `root` for `os`, the OS the build targets (`dependencies.md`,
     /// "Building together with dependencies"): the root's profiles, and the
-    /// root's `runtime`, `exceptions` and `rtti` in every layer. Also
-    /// returns, as the spec words them, a warning for each of those values
-    /// of its own that differs from the root's in a layer the build uses,
-    /// and for each profile it has.
+    /// root's `runtime`, `exceptions`, `rtti` and `linker` in every layer.
+    /// Also returns, as the spec words them, a warning for each of its own
+    /// `runtime`, `exceptions` and `rtti` that differs from the root's in a
+    /// layer the build uses, and for each profile it has. Its own `linker`
+    /// is dropped without a warning: it decides only how a program links,
+    /// and the program is the root's.
     pub fn as_dependency_of(mut self, root: &Manifest, os: Os) -> (Manifest, Vec<String>) {
         // Every field is named, so that a field added to `Manifest` does not
         // compile until this match decides whether a dependency's build
@@ -1185,7 +1187,8 @@ enum BuildLayer<'a> {
 }
 
 /// `own`, a layer of a dependency's, with the keys that decide binary
-/// compatibility taken from `root`, the root's same layer. Every field is
+/// compatibility, and the linker, taken from `root`, the root's same
+/// layer. Every field is
 /// named, so a key added to `[build]` does not compile until it is placed
 /// on one side or the other.
 fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
@@ -1217,8 +1220,9 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         lib_dirs,
         link_flags,
         runtime: root.runtime,
-        // The program links with one linker, the root's (`dependencies.md`,
-        // "Building together with dependencies").
+        // A dependency's shared library is part of the root's program and
+        // links as the program does (`dependencies.md`, "Building together
+        // with dependencies").
         linker: root.linker,
         exceptions: root.exceptions,
         rtti: root.rtti,

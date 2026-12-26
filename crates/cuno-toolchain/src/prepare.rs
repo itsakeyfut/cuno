@@ -534,16 +534,13 @@ pub fn chosen_linker(
     host: HostOs,
     run: &dyn Runner,
 ) -> Result<Option<PathBuf>, ToolchainError> {
-    let name = match linker {
-        Linker::Default => return Ok(None),
-        Linker::Mold => "mold",
-        Linker::Lld => "lld",
-    };
-    let linker_text = linker.as_str();
+    if linker == Linker::Default {
+        return Ok(None);
+    }
+    // `mold` or `lld`, as written, which also names the program `ld.<name>`.
+    let name = linker.as_str();
     if target.os() != TargetOs::Linux {
-        return Err(ToolchainError::LinkerNotForTarget {
-            linker: linker_text,
-        });
+        return Err(ToolchainError::LinkerNotForTarget { linker: name });
     }
     let gcc = selected.kind == CompilerKind::Gcc;
     if gcc && linker == Linker::Mold && (selected.version.major, selected.version.minor) < (12, 1) {
@@ -570,7 +567,7 @@ pub fn chosen_linker(
     match found {
         Some(path) => Ok(Some(path)),
         None => Err(ToolchainError::LinkerNotFound {
-            linker: linker_text,
+            linker: name,
             compiler: selected.kind.name(),
         }),
     }

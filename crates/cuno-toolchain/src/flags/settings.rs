@@ -61,7 +61,8 @@ choices!(
 choices!(
     /// `linker`: the linker GCC and Clang link with on Linux
     /// (`docs/en/specs/build.md`, "The linker on Linux").
-    Linker { /// The driver's own, the system's `ld`.
+    Linker { /// No choice: cuno passes no linker, and the driver's own links (on
+    /// Linux, normally the system's `ld`).
     Default = "default", /// mold.
     Mold = "mold", /// lld.
     Lld = "lld" }

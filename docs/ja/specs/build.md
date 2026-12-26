@@ -424,7 +424,7 @@ MSVC では、`debug-info = true` かつ `opt-level = 0` の実行ファイル�
 
 #### Linux のリンカ
 
-Linux の GCC と Clang では、`[build] linker`（[設定ファイルの仕様](manifest.md#build)）で選んだリンカでリンクする。`"mold"` なら `-fuse-ld=mold`、`"lld"` なら `-fuse-ld=lld` を、そのパッケージのすべてのリンク（実行ファイル、`shared` のライブラリ、テストの実行ファイル）に付ける。cuno 形式の依存の `shared` のライブラリも、ルートの `linker` でリンクする（[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)）。既定の `"default"` では何も付けず、ドライバの既定のリンカ（システムの `ld`）でリンクする。
+Linux の GCC と Clang では、`[build] linker`（[設定ファイルの仕様](manifest.md#build)）で選んだリンカでリンクする。`"mold"` なら `-fuse-ld=mold`、`"lld"` なら `-fuse-ld=lld` を、そのパッケージのすべてのリンク（実行ファイル、`shared` のライブラリ、テストの実行ファイル）に付ける。cuno 形式の依存の `shared` のライブラリも、ルートの `linker` でリンクする（[依存ライブラリの仕様](dependencies.md#依存とともにビルドする)）。既定の `"default"` では何も付けず、ドライバの既定のリンカ（Linux では、ふつうシステムの `ld`）でリンクする。
 
 - LTO とサニタイザのプロファイルでも、選んだリンカを使う。プロファイルごとに変えるときは `[profile.<名前>.build] linker` に書く。
 - リンカは、ドライバと同じ順で探す。まずドライバ自身のディレクトリ（ドライバに `-print-prog-name=ld.mold` / `-print-prog-name=ld.lld` で聞く）、なければ `PATH`。見つからなければ、ビルドの前にエラー（終了コード 3）。

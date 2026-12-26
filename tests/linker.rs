@@ -84,6 +84,9 @@ fn a_chosen_linker_links_the_program_and_its_shared_dependency() {
     let Some(here) = here::here() else { return };
     let mut ran = 0;
     for (compiler, driver) in [("gcc", &here.gcc), ("clang", &here.clang)] {
+        // What each writes into `.comment`: mold its name and version, lld
+        // `Linker: ` and its own (`Linker: Ubuntu LLD 18.1.3`). GNU ld
+        // writes neither.
         for (linker, mark) in [("mold", "mold"), ("lld", "Linker: ")] {
             let Some(path) = found(driver, linker) else {
                 continue;

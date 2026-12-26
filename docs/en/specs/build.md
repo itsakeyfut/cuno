@@ -424,7 +424,7 @@ The linker writes a `.ilk`, which it uses to replace only the objects that chang
 
 #### The linker on Linux
 
-With GCC and Clang on Linux, links use the linker chosen with `[build] linker` ([Configuration files specification](manifest.md#build)). `"mold"` gives `-fuse-ld=mold` and `"lld"` gives `-fuse-ld=lld` to every link of the package (executables, `shared` libraries, test executables). The `shared` libraries of cuno-format dependencies are linked with the root's `linker` too ([Dependencies specification](dependencies.md#building-together-with-dependencies)). The default, `"default"`, gives nothing, and the driver's default linker (the system's `ld`) links.
+With GCC and Clang on Linux, links use the linker chosen with `[build] linker` ([Configuration files specification](manifest.md#build)). `"mold"` gives `-fuse-ld=mold` and `"lld"` gives `-fuse-ld=lld` to every link of the package (executables, `shared` libraries, test executables). The `shared` libraries of cuno-format dependencies are linked with the root's `linker` too ([Dependencies specification](dependencies.md#building-together-with-dependencies)). The default, `"default"`, gives nothing, and the driver's default linker (on Linux, normally the system's `ld`) links.
 
 - The chosen linker is used in LTO and sanitizer profiles too. To change it per profile, write it in `[profile.<name>.build] linker`.
 - The linker is looked for in the driver's order: first in the driver's own directories (the driver is asked with `-print-prog-name=ld.mold` / `-print-prog-name=ld.lld`), then on `PATH`. When it is not found, it is an error before the build (exit code 3).

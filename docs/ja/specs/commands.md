@@ -733,7 +733,7 @@ error: --target is not supported yet
 ```
 
 - `Selected`: 選ばれたコンパイラ、そのバージョン、選ばれた理由（`--compiler`、`CUNO_COMPILER`、設定ファイルのどれか、または `automatic selection`）。次の行に実行ファイルの場所。
-- `Using`: 使う MSVC のツールセット（cl のバージョンと Visual Studio の場所。MSVC を選んだときは `Selected` の行が兼ねる）と Windows SDK。Linux で `[build] linker` に `"mold"` か `"lld"` を選んだときは、そのリンカ（`dev` プロファイルで決まる値。`Using linker mold 2.30.0 (/usr/bin/ld.mold)`。場所はドライバが見つけたもの。[ビルドの仕様](build.md#linux-のリンカ)）。ドライバが見つけられなければ、ビルドと同じエラーを問題として出す。
+- `Using`: 使う MSVC のツールセット（cl のバージョンと Visual Studio の場所。MSVC を選んだときは `Selected` の行が兼ねる）と Windows SDK。Linux で `[build] linker` に `"mold"` か `"lld"` を選んだときは、そのリンカ（`dev` プロファイルで決まる値。`Using linker mold 2.30.0 (/usr/bin/ld.mold)`。場所は、ビルドと同じ順で探して見つけたもの。[ビルドの仕様](build.md#linux-のリンカ)）。見つからなければ、ビルドと同じエラーを問題として出す。
 - `Accepted`: Clang を選んだとき、MSVC 標準ライブラリがそれを受け付けたこと（[ツールチェーンの仕様](toolchain.md#コンパイラの最低バージョン)）。
 - `Found`: clang-format と clang-tidy。
 - `Info`: 選ぼうとしたもの以外のコンパイラ。そのコンパイラを選んだら使われるもののバージョン、見つからなければ `not found`、見つかったが使えなければ `not usable` とその理由（cuno の最低バージョンを満たさない、など）。
