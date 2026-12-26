@@ -9,11 +9,12 @@ use cuno_toolchain::compiler::{CompilerKind, Dependencies, PchScheme};
 use cuno_toolchain::flags::{
     BuildSettings, Lang, LinkInput, Linked, Mode, Pch, ProfileSettings, Subsystem, archive_args,
     archiver, color_args, compile_args, dependency_args, header_language, library_files, link_args,
-    pch_args, shared_library_files, static_library_file,
+    links_incrementally, pch_args, shared_library_files, static_library_file,
 };
 use cuno_toolchain::{Target, Version};
 
 use cuno_engine::deps::Headers;
+use cuno_engine::graph::Incremental;
 
 use crate::input::CompileSettings;
 use crate::layout::Layout;
@@ -604,6 +605,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             dependency,
             response: None,
             whole_machine: None,
+            incremental: None,
         });
         cxx.push(source.lang == Lang::Cxx);
         steps.len() - 1
@@ -899,6 +901,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 dependency: Vec::new(),
                 response: cuno_toolchain::flags::response::archive_quoting(layout.target(), p.kind),
                 whole_machine: None,
+                incremental: None,
             });
         }
         // The DLL beside the executables, where Windows looks for it; the
@@ -959,6 +962,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 dependency: Vec::new(),
                 response: cuno_toolchain::flags::response::link_quoting(layout.target(), p.kind),
                 whole_machine: None,
+                incremental: None,
             });
         }
     }
@@ -986,6 +990,20 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             // (testing.md, "Coverage").
             coverage: purpose.test && p.link.1.coverage,
         };
+        let reads = libraries(layout.target(), p.kind, p.link.0);
+        // An incremental link is reset when a library it reads changed
+        // (`docs/en/specs/build.md`, "Incremental linking"). link.exe names
+        // its `.ilk` after the output, beside it.
+        let incremental = links_incrementally(&input).then(|| Incremental {
+            ilk: exe.with_extension("ilk"),
+            libraries: (with_dependencies(&objects).into_iter())
+                .chain(reads.iter().cloned())
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("lib"))
+                })
+                .collect(),
+        });
         steps.push(Step {
             package: p.package.to_owned(),
             kind: StepKind::Link { bin: name },
@@ -995,7 +1013,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             after,
             echo: None,
             headers: None,
-            reads: libraries(layout.target(), p.kind, p.link.0),
+            reads,
             searched: p.link.0.lib_dirs.clone(),
             looked_for: p
                 .link
@@ -1010,6 +1028,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             dependency: Vec::new(),
             response: cuno_toolchain::flags::response::link_quoting(layout.target(), p.kind),
             whole_machine: None,
+            incremental,
         });
     }
     Graph { steps }
@@ -1699,6 +1718,111 @@ mod tests {
             };
             assert_eq!(files[0].extension().unwrap(), expected, "{kind:?}");
             assert!(g.steps[4..].iter().all(|s| s.headers.is_none()), "{kind:?}");
+        }
+    }
+
+    /// An MSVC dev build's executable link names its `.ilk` beside it and
+    /// the static libraries it reads (a dependency's archive and a
+    /// `lib-dirs` library), so a changed library can make it link in full;
+    /// the DLL's link, a release build and clang-cl name none
+    /// (`docs/en/specs/build.md`, "Incremental linking").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - never set it, or set it on every link
+    /// - leave out the dependency's archive or the `lib-dirs` library
+    /// - name the `.ilk` after anything but the executable
+    #[test]
+    fn an_incremental_link_names_its_ilk_and_its_libraries() {
+        let root = tempfile::tempdir().unwrap();
+        let prebuilt = root.path().join("prebuilt");
+        std::fs::create_dir_all(&prebuilt).unwrap();
+        std::fs::write(prebuilt.join("pre.lib"), "").unwrap();
+        let target = Target::native(HostOs::Windows).unwrap();
+        let libraries = [DependencyLibrary {
+            file: PathBuf::from("C:/p/target/debug/lib/geo.lib"),
+            cxx: false,
+        }];
+        let planned = |kind: CompilerKind, profile: Profile| {
+            let layout = Layout::new(
+                &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
+                profile,
+                Path::new("C:/p"),
+                HostOs::Windows,
+                target,
+            );
+            let compile = |lang, purpose: Purpose| {
+                compile_settings(
+                    None,
+                    kind,
+                    profile,
+                    lang,
+                    target,
+                    Path::new(BUNDLED),
+                    purpose.test,
+                    purpose.mode,
+                )
+            };
+            let mut link = compile(Lang::C, PROGRAM);
+            link.build.links = vec!["pre".into()];
+            link.build.lib_dirs = vec![prebuilt.clone()];
+            let sources = c_sources();
+            let g = plan(&Plan {
+                package: "app",
+                sources: &sources,
+                products: Products::Programs {
+                    mode: Mode::Compile,
+                    library: Some(Library::Shared("app")),
+                },
+                layout: &layout,
+                kind,
+                version: Version {
+                    major: 19,
+                    minor: 52,
+                    patch: 0,
+                },
+                program: Path::new("C:/vc/cl.exe"),
+                sanitizer_runtime: None,
+                compile: &compile,
+                link: (&link.build, &link.profile),
+                color: false,
+                dependency_libraries: &libraries,
+                run_dirs: &[],
+                unity: None,
+                pch: None,
+            });
+            g.steps
+                .into_iter()
+                .filter(|s| matches!(s.kind, StepKind::Link { .. } | StepKind::LinkShared { .. }))
+                .map(|s| {
+                    (
+                        matches!(s.kind, StepKind::Link { .. }),
+                        s.output,
+                        s.incremental,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        for (exe, output, incremental) in planned(CompilerKind::Msvc, Profile::DEV) {
+            if !exe {
+                assert_eq!(incremental, None, "the DLL");
+                continue;
+            }
+            let incremental = incremental.expect("the executable's link");
+            assert_eq!(incremental.ilk, output.with_extension("ilk"));
+            let names: Vec<_> = (incremental.libraries.iter())
+                .map(|l| l.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            assert!(names.contains(&"geo.lib".to_owned()), "{names:?}");
+            assert!(names.contains(&"pre.lib".to_owned()), "{names:?}");
+            assert!(names.iter().all(|n| n.ends_with(".lib")), "{names:?}");
+        }
+        for (kind, profile) in [
+            (CompilerKind::Msvc, Profile::RELEASE),
+            (CompilerKind::ClangCl, Profile::DEV),
+        ] {
+            for (_, _, incremental) in planned(kind, profile) {
+                assert_eq!(incremental, None, "{kind:?} {profile:?}");
+            }
         }
     }
 

@@ -509,6 +509,33 @@ pub fn ninja_stage(line: &[u8]) -> Option<String> {
     Some(format!("build {}/{}", number(done)?, number(total)?))
 }
 
+/// Removes an incremental link's `.ilk` when a library it reads changed
+/// since its record, or when it has no record, so the linker links in full
+/// (`docs/en/specs/build.md`, "Incremental linking"). A changed object
+/// passed to the link directly leaves the `.ilk`: the linker sees it.
+fn reset_incremental(
+    records: &Records,
+    step: &Step,
+    incremental: &crate::graph::Incremental,
+) -> Result<(), String> {
+    let library_changed = match records.changed_inputs(step) {
+        None => true,
+        Some(changed) => changed.iter().any(|input| {
+            (incremental.libraries.iter()).any(|library| records.same_file(input, library))
+        }),
+    };
+    if !library_changed {
+        return Ok(());
+    }
+    match std::fs::remove_file(&incremental.ilk) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
+            "could not remove {}: {e}",
+            incremental.ilk.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Runs `step` and, with `records`, records it when it succeeds, as
 /// having read what it [`Step::reads`], the outputs of the steps it
 /// `waited` for, and every header its compiler named; with the files dated
@@ -527,6 +554,17 @@ fn perform(
     records: Option<&Records>,
     on_line: &mut dyn FnMut(&[u8]),
 ) -> (Output, Vec<PathBuf>) {
+    if let (Some(records), Some(incremental)) = (records, &step.incremental)
+        && let Err(message) = reset_incremental(records, step, incremental)
+    {
+        let output = Output {
+            success: false,
+            stdout: Vec::new(),
+            stderr: format!("{message}\n").into_bytes(),
+        };
+        return (output, Vec::new());
+    }
+
     if let Some(records) = records {
         records.forget(step);
     }
@@ -1261,6 +1299,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         };
         let env = Env::default();
         // Both stand-ins: the first in the order is taken.
@@ -1342,6 +1381,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         };
         let env = Env::default();
         let installs = Installs(vec![
@@ -1386,6 +1426,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         };
         let shared = step(StepKind::LinkShared {
             lib: "app".into(),
@@ -1437,6 +1478,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         }
     }
 
@@ -1556,6 +1598,7 @@ mod tests {
     fn a_whole_machine_step_runs_alone_and_is_told_the_jobs() {
         let whole = Step {
             whole_machine: Some("--parallel".into()),
+            incremental: None,
             ..step("whole", &[])
         };
         let graph = Graph {
@@ -2077,6 +2120,7 @@ mod tests {
         let chain = Graph {
             steps: vec![Step {
                 whole_machine: Some("--parallel".into()),
+                incremental: None,
                 ..graph.steps[0].clone()
             }],
         };
