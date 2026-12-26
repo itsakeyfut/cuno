@@ -358,7 +358,7 @@ Linux の clang も同じく、C++ では clang と同じディレクトリの `
 | `kind = "shared"` のパッケージの実行ファイルの import ライブラリ（`subsystem` の引数の直後。Windows だけ） | `/NOIMPLIB /NOEXP` | `/NOIMPLIB` | `-Wl,/noimplib` | なし（`ld` は求められなければ作らない） |
 | `subsystem = "windows"`（Windows だけ） | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `-Wl,/subsystem:windows -Wl,/entry:mainCRTStartup` | `-mwindows` |
 | `runtime` `dynamic` / `static` | なし（コンパイルで指定） | なし（コンパイルで指定） | なし（コンパイルで指定） | どちらも C では `-static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic`、C++ では `-static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic`（GCC 14 以上は `-lstdc++` の前に `-lstdc++exp`） |
-| `debug-info = true` | `/DEBUG /INCREMENTAL:NO`（`opt-level = 0` では `/DEBUG /INCREMENTAL`。[インクリメンタルリンク](#インクリメンタルリンク)） | `/DEBUG` | `-g` | `-g` |
+| `debug-info = true` | `/DEBUG /INCREMENTAL:NO` | `/DEBUG` | `-g` | `-g` |
 | `lto = true` | `/LTCG` | `-flto`、`/opt:lldlto=<n>` | `-flto -Wl,/opt:lldlto=<n>`（Linux では `-flto -O<n>`） | `-flto=auto` |
 | `link-flags` | `/link` の後に最後にそのまま | `/link` の後に最後にそのまま | ひとつずつ `-Xlinker <flag>` として最後に | ひとつずつ `-Xlinker <flag>` として最後に |
 
@@ -401,26 +401,6 @@ macOS の Clang で `debug-info = true` かつ `lto = true` なら、リンク�
 - `dsymutil` で `.dSYM` は作らない。LTO なしのとき（デバッグ情報は `target/` の `.o` を指す）と同じく、デバッグ情報は `target/` に置く。`target/` を消すとデバッグ情報も消えるのも同じ。
 
 Linux の Clang の LTO では、`<n>` を `-O<n>` としてリンクのドライバに渡す。ドライバはそれを LTO のプラグインに渡し（`-plugin-opt=O<n>`）、リンク時の最適化の段階にする。指定しないと `2` で最適化する。lld ではなくシステムの `ld` と、Clang の LTO のプラグイン（`LLVMgold.so`）でリンクする（Ubuntu 24.04 の Clang 18 で確認）。
-
-#### インクリメンタルリンク
-
-MSVC では、`debug-info = true` かつ `opt-level = 0` の実行ファイルのリンクに `/INCREMENTAL` を付け、前回の実行ファイルを書き換えてリンクさせる。ただし、次のどれかのときは `/INCREMENTAL:NO` のまま。
-
-- `kind = "shared"` の DLL のリンク
-- `/PROFILE` を付けるリンク（`coverage = true` のテストの実行ファイル）
-- `sanitize` に `"address"` がある
-- `lto = true`（`/LTCG`）
-
-リンカは、変わったオブジェクトだけを入れ替えるための `.ilk` を、実行ファイルの隣に作る。
-
-- 理由: ソースを 1 つ直したビルドでは、リンクが時間の大半を占める。5,000 ソースのパッケージでは、ビルドの 7.54 秒のうちリンクが 6.41 秒で、`/INCREMENTAL` では 1.29 秒になった（cl 19.52。#875）。
-- 理由: DLL は、cuno がリンクの前に毎回 import ライブラリを消す（[ライブラリの作成](#ライブラリの作成)）ので、リンカはエクスポートが変わったと判断してふつうのリンクに戻る。
-- DLL のリンクには、PDB の隣（`lib/<名前>.ilk`）を指す `/ILK:` も付ける。`/INCREMENTAL:NO` のリンカは、出力と同じ名前の `.ilk` を消す。指定しないと、同じパッケージの同じ名前の実行ファイルの `.ilk` が、DLL のリンクのたびに消える。
-- 理由: 残りの 3 つでは、リンカは `/INCREMENTAL` を無視し、リンクのたびに警告（LNK4075）を出す。
-- 理由: 最適化したプログラムでは、すべての関数の呼び出しがジャンプ表を通るようになり、`cuno bench` やプロファイラの数字が変わる。そのため `opt-level = 0` に限る。
-- `.ilk` は手順の出力として記録しない。消えても、リンカがふつうのリンクに戻るだけで、できる実行ファイルは同じ。オブジェクトを足したり消したり、リンクのオプションが変わったりしたときも、リンカがふつうのリンクに戻る。
-- `link-flags` に `/OPT:REF` などを書いたときも、リンカは警告を出して `/INCREMENTAL` を無視する。cuno は書かれたとおりに渡す。
-- clang-cl と Windows の clang は lld でリンクする。lld にはインクリメンタルリンクがないので、変わらない。
 
 #### Linux のリンカ
 
@@ -492,7 +472,7 @@ Windows では、リンクとアーカイブ（[ライブラリの作成](#ラ�
 - `/SUBSYSTEM:CONSOLE`: 指定しないと、リンカは `main` がなく `WinMain` があるプログラムを GUI として黙ってリンクし、コンソールのないプログラムができる。明示すると `main` がないことがリンクエラーとして分かる。
 - `-Xlinker`: `-Wl,` は値をカンマで分けるため、`/OPT:REF,ICF` のようなカンマを含むリンカのフラグが壊れる。
 - `/opt:lldlto=<n>`: LTO ではリンク時に最適化し直す。lld はこれを指定しないと `opt-level` によらず `2` で最適化する。
-- `/INCREMENTAL:NO`: MSVC のリンカは `/DEBUG` で既定でインクリメンタルリンクになる。使う場合を [インクリメンタルリンク](#インクリメンタルリンク) に限り、それ以外では明示して止める。
+- `/INCREMENTAL:NO`: MSVC のリンカは `/DEBUG` で既定でインクリメンタルリンクになり、`.ilk` を作る（lld はしない）。コンパイラによらず同じ出力にするため。
 - `_HAS_EXCEPTIONS=0`: 例外を無効にしたとき、コンパイラによらず標準ライブラリが例外を投げない実装を使うようにする。
 - `/we4530`、`/we4541`、`-Werror=rtti`: 例外や RTTI を無効にしたとき、clang は `try` / `throw` や `typeid` / `dynamic_cast` をエラーにするが、cl と clang-cl は警告だけ出して、デストラクタが実行されない・実行時に落ちるプログラムを作る。どのコンパイラでもビルドの段階で止めるため。ただし cl は、`try` のない `throw` だけはどのフラグでも検出できない。
 - `pedantic` は規格への厳密な準拠を求めるため、clang・clang-cl は Windows SDK の `IID_PPV_ARGS` 等が使う `__uuidof` を拡張として指摘する（`warnings-as-errors` と合わせるとエラー）。cl は指摘しない。cl では `/std:c++20` 以降と C の規格指定がすでに `/permissive-` を含むため、`pedantic` と `all` の違いは小さい。
