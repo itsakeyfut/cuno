@@ -441,7 +441,7 @@ error: linker = "mold" needs GCC 12.1 or later; gcc is 11.4.0
 help: set linker = "lld", or use a newer GCC
 ```
 
-- GCC で `lto = true` と `"lld"` が同じリンクに効くとエラー（終了コード 3）。lld は GCC の LTO のオブジェクトを読めず、リンクが分かりにくいエラーで失敗する。
+- GCC で `lto = true` と `"lld"` が同じリンクに効くとエラー（終了コード 3）。lld は GCC の LTO のプラグインを使えない。cuno は GCC の LTO のオブジェクトに通常の機械語も入れる（`-ffat-lto-objects`）ので、lld はその機械語でリンクを通し、LTO のないプログラムが黙ってできる（GCC 13.3、lld 18.1.3 で確認）。
 
 ```text
 error: linker = "lld" cannot link GCC's LTO objects (lto = true in profile `release`)
@@ -463,7 +463,7 @@ help: write it in [platform.linux.build]
   - 同じ関数を持つ静的ライブラリが 2 つあると、GNU の `ld` と mold・lld で、選ばれる定義が変わる。どれも警告しない。
   - 解決できない関数を持つ共有ライブラリにリンクすると、GNU の `ld` と lld はリンクで失敗するが、mold はリンクを通し、プログラムは実行中に止まる。
   - 自動で選ぶと、mold を入れたマシンと入れていないマシン（CI など）で、同じ `Cuno.toml` から別のプログラムができる。`Cuno.toml` に書けば、プロジェクトをビルドする全員が同じリンカでリンクし、ないときはエラーになる。
-- 理由: LTO とサニタイザでも同じリンカを使うのは、プロファイルによって黙ってリンカが変わり、上の違いが dev と release で出ないようにするため。Clang の AddressSanitizer で、sanitize した共有ライブラリを読むプログラムは、mold でリンクすると起動に失敗する（`__start_asan_globals` が定義されない。mold 2.30）。そのプロファイルでは `linker = "default"` か `"lld"` を書く。
+- 理由: LTO とサニタイザでも同じリンカを使うのは、プロファイルによって黙ってリンカが変わり、上の違いが dev と release で出ないようにするため。Clang の AddressSanitizer で、sanitize した共有ライブラリを読むプログラムを mold でリンクすると、起動に失敗することがある（`__start_asan_globals` が定義されない。mold 2.30 で、CMake でビルドした `shared` のレシピを読むプログラムで確認）。そうなったプロファイルでは `linker = "default"` か `"lld"` を書く。
 - 理由: ドライバと同じ順で探すのは、ドライバが `PATH` より先に自分のディレクトリを探すため。cuno が `PATH` だけで探すと、示したものと違うリンカでリンクすることがある。`PATH` も探すのは、GCC が自分のディレクトリにないリンカを `-print-prog-name` で示さず、リンクのときに `PATH` から使うため（GCC 13 で確認）。
 
 #### レスポンスファイル

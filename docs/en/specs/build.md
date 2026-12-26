@@ -441,7 +441,7 @@ error: linker = "mold" needs GCC 12.1 or later; gcc is 11.4.0
 help: set linker = "lld", or use a newer GCC
 ```
 
-- With GCC, `lto = true` and `"lld"` on the same link is an error (exit code 3). lld cannot read GCC's LTO objects, and the link fails with an unclear error.
+- With GCC, `lto = true` and `"lld"` on the same link is an error (exit code 3). lld cannot use GCC's LTO plugin. cuno puts ordinary machine code in GCC's LTO objects too (`-ffat-lto-objects`), so lld links that code, and a program without LTO is made silently (checked with GCC 13.3 and lld 18.1.3).
 
 ```text
 error: linker = "lld" cannot link GCC's LTO objects (lto = true in profile `release`)
@@ -463,7 +463,7 @@ help: write it in [platform.linux.build]
   - When two static libraries define the same function, GNU `ld` and mold or lld pick different definitions. None of them warns.
   - When linking against a shared library with a function that cannot be resolved, GNU `ld` and lld fail the link, but mold lets the link through and the program stops while running.
   - Choosing automatically would make different programs from the same `Cuno.toml` on a machine with mold installed and one without (CI, for example). Written in `Cuno.toml`, the linker is the same for everyone who builds the project, and its absence is an error.
-- Reason: the same linker is used for LTO and sanitizers too, so that the linker does not change silently with the profile and the differences above do not show up between dev and release. With Clang's AddressSanitizer, a program that loads a sanitized shared library fails to start when linked with mold (`__start_asan_globals` is left undefined; mold 2.30). In that profile, write `linker = "default"` or `"lld"`.
+- Reason: the same linker is used for LTO and sanitizers too, so that the linker does not change silently with the profile and the differences above do not show up between dev and release. With Clang's AddressSanitizer, a program that loads a sanitized shared library can fail to start when linked with mold (`__start_asan_globals` is left undefined; seen with mold 2.30, in a program that loads a `shared` recipe built by CMake). In a profile where that happens, write `linker = "default"` or `"lld"`.
 - Reason: the linker is looked for in the driver's order because the driver looks in its own directories before `PATH`. If cuno searched only `PATH`, the link could use a different linker from the one shown. `PATH` is searched too because GCC does not name, with `-print-prog-name`, a linker outside its own directories, and uses one from `PATH` when it links (checked with GCC 13).
 
 #### Response files

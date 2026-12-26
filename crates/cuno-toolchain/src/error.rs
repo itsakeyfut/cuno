@@ -27,8 +27,9 @@ pub enum ToolchainError {
         /// The GCC's version.
         version: Version,
     },
-    /// `linker = "lld"` on a GCC link with LTO, whose objects lld cannot
-    /// read.
+    /// `linker = "lld"` on a GCC link with LTO. lld cannot use GCC's LTO
+    /// plugin, and links the machine code cuno also puts in the objects
+    /// (`-ffat-lto-objects`): a program without LTO, made silently.
     LldCannotLinkGccLto {
         /// The profile that turns LTO on.
         profile: String,
