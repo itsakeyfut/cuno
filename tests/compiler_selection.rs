@@ -85,6 +85,7 @@ fn probe(
         link_flags: vec![],
         flags: vec![],
         runtime: Runtime::Dynamic,
+        linker: cuno_toolchain::flags::Linker::Default,
         exceptions: true,
         rtti,
     };

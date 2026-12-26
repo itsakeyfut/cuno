@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use cuno_core::CunoError;
 use cuno_toolchain::TargetOs;
 use cuno_toolchain::compiler::CompilerKind;
-use cuno_toolchain::flags::{Lang, OptLevel, Runtime, Standard, Subsystem, Warnings};
+use cuno_toolchain::flags::{Lang, Linker, OptLevel, Runtime, Standard, Subsystem, Warnings};
 use cuno_toolchain::select::{Constraints, VersionReq};
 use serde::Deserialize;
 
@@ -231,6 +231,8 @@ pub struct BuildTable {
     pub link_flags: Option<Vec<String>>,
     /// `runtime`.
     pub runtime: Option<Runtime>,
+    /// `linker`.
+    pub linker: Option<Linker>,
     /// `exceptions`.
     pub exceptions: Option<bool>,
     /// `rtti`.
@@ -564,6 +566,7 @@ fn table_over(base: &BuildTable, own: BuildTable) -> BuildTable {
         lib_dirs,
         link_flags,
         runtime,
+        linker,
         exceptions,
         rtti,
         rules,
@@ -598,6 +601,7 @@ fn table_over(base: &BuildTable, own: BuildTable) -> BuildTable {
         lib_dirs: paths(&base.lib_dirs, lib_dirs),
         link_flags: list(&base.link_flags, link_flags),
         runtime: runtime.or(base.runtime),
+        linker: linker.or(base.linker),
         exceptions: exceptions.or(base.exceptions),
         rtti: rtti.or(base.rtti),
         rules: base.rules.iter().cloned().chain(rules).collect(),
@@ -1100,6 +1104,7 @@ pub(crate) struct RawBuild {
     lib_dirs: Option<Vec<PathBuf>>,
     link_flags: Option<Vec<String>>,
     runtime: Option<String>,
+    linker: Option<String>,
     exceptions: Option<bool>,
     rtti: Option<bool>,
     precompiled_header: Option<PathBuf>,
@@ -2774,6 +2779,12 @@ impl Check<'_> {
                 Runtime::parse,
                 Runtime::ALL,
             )?,
+            linker: self.choice(
+                &format!("{prefix}.linker"),
+                raw.linker,
+                Linker::parse,
+                Linker::ALL,
+            )?,
             exceptions: raw.exceptions,
             rtti: raw.rtti,
             rules: self.rules(&format!("{prefix}.rule"), raw.rule)?,
@@ -3344,6 +3355,7 @@ indent-width = 2
                 lib_dirs: Some(vec![r.join("lib")]),
                 link_flags: Some(vec!["/X".into()]),
                 runtime: Some(Runtime::Static),
+                linker: None,
                 exceptions: Some(false),
                 rtti: Some(false),
                 rules: Vec::new(),
@@ -4115,6 +4127,24 @@ indent-width = 2
             let m = read(&with(&format!("[build]\nwarnings = \"{warnings}\"\n"))).unwrap();
             assert_eq!(m.value.build.warnings, Some(expected));
         }
+        for (linker, expected) in [
+            ("default", Linker::Default),
+            ("mold", Linker::Mold),
+            ("lld", Linker::Lld),
+        ] {
+            let m = read(&with(&format!("[build]\nlinker = \"{linker}\"\n"))).unwrap();
+            assert_eq!(m.value.build.linker, Some(expected));
+        }
+        let refused = read(&with("[build]\nlinker = \"gold\"\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("`build.linker` is \"gold\"")
+                && ["default", "mold", "lld"]
+                    .iter()
+                    .all(|v| refused.contains(v)),
+            "{refused}"
+        );
         for (runtime, expected) in [("dynamic", Runtime::Dynamic), ("static", Runtime::Static)] {
             let m = read(&with(&format!("[build]\nruntime = \"{runtime}\"\n"))).unwrap();
             assert_eq!(m.value.build.runtime, Some(expected));

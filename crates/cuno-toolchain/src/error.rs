@@ -13,6 +13,31 @@ const BUILD_TOOLS_HELP: &str = "install Build Tools for Visual Studio with the \
 /// A toolchain problem.
 #[derive(Clone, Debug)]
 pub enum ToolchainError {
+    /// `linker` chose a linker the driver cannot find
+    /// (`docs/en/specs/build.md`, "The linker on Linux").
+    LinkerNotFound {
+        /// The value written, `mold` or `lld`.
+        linker: &'static str,
+        /// The compiler's name.
+        compiler: &'static str,
+    },
+    /// `linker = "mold"` with a GCC before 12.1, which does not take
+    /// `-fuse-ld=mold`.
+    MoldNeedsNewerGcc {
+        /// The GCC's version.
+        version: Version,
+    },
+    /// `linker = "lld"` on a GCC link with LTO, whose objects lld cannot
+    /// read.
+    LldCannotLinkGccLto {
+        /// The profile that turns LTO on.
+        profile: String,
+    },
+    /// A `linker` other than `default` for a target that is not Linux.
+    LinkerNotForTarget {
+        /// The value written.
+        linker: &'static str,
+    },
     /// vswhere.exe is not where every Visual Studio 2017+ installer puts it.
     VswhereMissing {
         /// Where it was looked for.
@@ -186,6 +211,22 @@ pub enum ToolchainError {
 impl fmt::Display for ToolchainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ToolchainError::LinkerNotFound { linker, compiler } => write!(
+                f,
+                "linker = \"{linker}\" was chosen, but {compiler} cannot find ld.{linker}"
+            ),
+            ToolchainError::MoldNeedsNewerGcc { version } => write!(
+                f,
+                "linker = \"mold\" needs GCC 12.1 or later; gcc is {version}"
+            ),
+            ToolchainError::LldCannotLinkGccLto { profile } => write!(
+                f,
+                "linker = \"lld\" cannot link GCC's LTO objects (lto = true in profile `{profile}`)"
+            ),
+            ToolchainError::LinkerNotForTarget { linker } => write!(
+                f,
+                "linker = \"{linker}\" is only for GCC and Clang on Linux"
+            ),
             ToolchainError::VswhereMissing { path } => {
                 write!(f, "vswhere.exe was not found at {}", path.display())
             }
@@ -415,6 +456,18 @@ impl CunoError for ToolchainError {
 
     fn help(&self) -> Option<String> {
         match self {
+            ToolchainError::LinkerNotFound { linker, .. } => Some(format!(
+                "install {linker}, or set linker = \"default\""
+            )),
+            ToolchainError::MoldNeedsNewerGcc { .. } => {
+                Some("set linker = \"lld\", or use a newer GCC".to_owned())
+            }
+            ToolchainError::LldCannotLinkGccLto { profile } => Some(format!(
+                "set linker = \"mold\" or \"default\" for this profile, in [profile.{profile}.build]"
+            )),
+            ToolchainError::LinkerNotForTarget { .. } => {
+                Some("write it in [platform.linux.build]".to_owned())
+            }
             ToolchainError::UnknownCompiler { .. } | ToolchainError::UnsupportedCompiler { .. } => {
                 Some(format!("choose {}", crate::compiler::CompilerKind::names()))
             }

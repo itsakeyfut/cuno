@@ -59,6 +59,14 @@ choices!(
     Static = "static" }
 );
 choices!(
+    /// `linker`: the linker GCC and Clang link with on Linux
+    /// (`docs/en/specs/build.md`, "The linker on Linux").
+    Linker { /// The driver's own, the system's `ld`.
+    Default = "default", /// mold.
+    Mold = "mold", /// lld.
+    Lld = "lld" }
+);
+choices!(
     /// `[[bin]] subsystem`.
     Subsystem { /// A console program.
     Console = "console", /// A program without a console window.
@@ -140,6 +148,8 @@ pub struct BuildSettings {
     pub flags: Vec<String>,
     /// `runtime`.
     pub runtime: Runtime,
+    /// `linker`, the root's for a dependency.
+    pub linker: Linker,
     /// `exceptions`.
     pub exceptions: bool,
     /// `rtti`.

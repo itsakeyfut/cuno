@@ -497,6 +497,15 @@ impl ReadyFor {
     /// Whether the compiler itself runs afterwards, so the temporary
     /// directory it writes in must be usable: only for a build. Lint runs
     /// clang-tidy, and doctor runs nothing more.
+    /// Whether it links, and so needs the chosen linker: a build, and
+    /// doctor, which reports it.
+    fn links(self) -> bool {
+        match self {
+            ReadyFor::Build | ReadyFor::Doctor => true,
+            ReadyFor::Check | ReadyFor::Lint => false,
+        }
+    }
+
     fn runs_the_compiler(self) -> bool {
         match self {
             ReadyFor::Build | ReadyFor::Check => true,
@@ -733,6 +742,36 @@ pub fn steps(
     }
     if let Some(sdk) = &prepared.sdk {
         sink.status("Using", format!("Windows SDK {}", sdk.version));
+    }
+    // The linker the project chose, refused before anything compiles where
+    // it cannot link; doctor also says which it is (`docs/en/specs/build.md`,
+    // "The linker on Linux").
+    if let Some(package) = package.filter(|_| ready_for.links()) {
+        let manifest = &package.manifest;
+        let build = manifest.build_settings(
+            cuno_manifest::Os::from(target.os()),
+            cuno_manifest::CompilerName::from(selected.kind),
+            profile,
+        );
+        let lto = manifest.profile_settings(profile).lto;
+        match prepare::chosen_linker(
+            &selected,
+            target,
+            build.linker,
+            lto,
+            profile.as_str(),
+            &prepared.env,
+            host,
+            runner,
+        ) {
+            Ok(Some(path)) if ready_for == ReadyFor::Doctor => {
+                let name = build.linker.as_str();
+                let described = prepare::linker_description(name, &path, &prepared.env, runner);
+                sink.status("Using", format!("linker {described}"));
+            }
+            Ok(_) => {}
+            Err(error) => report(sink, boxed(error))?,
+        }
     }
 
     // The probe compiles with the build's include path, so its command line

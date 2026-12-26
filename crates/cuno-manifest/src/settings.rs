@@ -941,6 +941,7 @@ impl Manifest {
             link_flags: Vec::new(),
             flags: Vec::new(),
             runtime: DEFAULT_RUNTIME,
+            linker: cuno_toolchain::flags::Linker::Default,
             exceptions: DEFAULT_EXCEPTIONS,
             rtti: DEFAULT_RTTI,
         };
@@ -966,6 +967,9 @@ impl Manifest {
                 .extend(table.lib_dirs.iter().flatten().cloned());
             out.link_flags
                 .extend(table.link_flags.iter().flatten().cloned());
+            if let Some(v) = table.linker {
+                out.linker = v;
+            }
             if let Some(v) = table.runtime {
                 out.runtime = v;
             }
@@ -1189,6 +1193,7 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         lib_dirs,
         link_flags,
         runtime: _,
+        linker: _,
         exceptions: _,
         rtti: _,
         rules,
@@ -1207,6 +1212,9 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         lib_dirs,
         link_flags,
         runtime: root.runtime,
+        // The program links with one linker, the root's (`dependencies.md`,
+        // "Building together with dependencies").
+        linker: root.linker,
         exceptions: root.exceptions,
         rtti: root.rtti,
         // A package's rules are its own, run where it is (`build.md`,
@@ -2032,6 +2040,7 @@ mod tests {
                 link_flags: vec![],
                 flags: vec![],
                 runtime: Runtime::Dynamic,
+                linker: cuno_toolchain::flags::Linker::Default,
                 exceptions: true,
                 rtti: true,
             }
@@ -2771,5 +2780,34 @@ target-dir = \"link/out\"
         assert_eq!(apple.flags, ["-fcolor-diagnostics"]);
         assert!(m.constraints.apple_clang.is_some());
         assert!(m.constraints.clang.is_none());
+    }
+
+    /// `linker` layers as the other single values do, defaults to the
+    /// driver's own, and a dependency links with the root's, whatever it
+    /// writes, without a warning (`docs/en/specs/manifest.md`, "`[build]`";
+    /// `docs/en/specs/dependencies.md`, "Building together with
+    /// dependencies").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - leave `linker` out of the layering
+    /// - keep a dependency's own `linker`
+    #[test]
+    fn linker_layers_and_a_dependency_takes_the_root_s() {
+        use cuno_toolchain::flags::Linker;
+        let m = manifest(
+            "app",
+            "[platform.linux.build]\nlinker = \"mold\"\n\
+             [profile.release.build]\nlinker = \"lld\"\n",
+        );
+        let at =
+            |m: &Manifest, os, profile| m.build_settings(os, CompilerName::Gcc, profile).linker;
+        assert_eq!(at(&m, Os::Linux, Profile::DEV), Linker::Mold);
+        assert_eq!(at(&m, Os::Linux, Profile::RELEASE), Linker::Lld);
+        assert_eq!(at(&m, Os::Windows, Profile::DEV), Linker::Default);
+        let dep = manifest("dep", "[build]\nlinker = \"lld\"\n");
+        let (taken, said) = dep.as_dependency_of(&m, Os::Linux);
+        assert_eq!(said, Vec::<String>::new());
+        assert_eq!(at(&taken, Os::Linux, Profile::DEV), Linker::Mold);
+        assert_eq!(at(&taken, Os::Linux, Profile::RELEASE), Linker::Lld);
     }
 }
