@@ -120,6 +120,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         }
     }
 

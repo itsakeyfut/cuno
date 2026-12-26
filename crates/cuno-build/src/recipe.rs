@@ -479,6 +479,7 @@ pub(crate) fn plan_recipe(
         dependency: Vec::new(),
         response: None,
         whole_machine: None,
+        incremental: None,
     };
     let configure = graph.steps.len();
     // A configure starts from nothing: what an earlier version, compiler or
@@ -817,6 +818,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         };
         let ok = exec::Output {
             success: true,

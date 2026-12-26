@@ -50,6 +50,30 @@ pub struct LinkInput<'a> {
     pub coverage: bool,
 }
 
+/// Whether the link is MSVC's incremental one (`docs/en/specs/build.md`,
+/// "Incremental linking"), which the build must also know: a library that
+/// changed makes it remove the linker's `.ilk` first.
+///
+/// Only an unoptimized MSVC executable with debug information and no
+/// `link-flags` qualifies. In an optimized program every call would go
+/// through the jump table. `/PROFILE`, AddressSanitizer and `/LTCG` make
+/// link.exe ignore `/INCREMENTAL` with a warning on every link. `link-flags`
+/// can do the same in many spellings, name another `.ilk`, or add a library
+/// cuno does not know to compare. A DLL never qualifies: cuno removes its
+/// import library before each link, so link.exe sees changed exports and
+/// links it in full.
+pub fn links_incrementally(input: &LinkInput<'_>) -> bool {
+    let profile = input.profile;
+    input.kind == CompilerKind::Msvc
+        && profile.debug_info
+        && matches!(input.output, Linked::Executable { .. })
+        && profile.opt_level == OptLevel::O0
+        && !input.coverage
+        && !profile.sanitize.address
+        && !profile.lto
+        && input.build.link_flags.is_empty()
+}
+
 /// The `-fuse-ld` a GCC or Clang link for Linux gets for `linker`: none
 /// for the driver's own (`docs/en/specs/build.md`, "The linker on Linux").
 /// Every link takes it, in every profile, so a program does not change
@@ -638,13 +662,27 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 let mut arg = OsString::from("/PDB:");
                 arg.push(pdb);
                 args.push(arg);
+                // A DLL links in full, and link.exe then deletes the `.ilk`
+                // of its output's name: the package's executable's, which
+                // links incrementally beside it. Naming the DLL's own beside
+                // its PDB leaves the executable's alone (build.md,
+                // "Incremental linking").
+                if input.kind.family() == Family::Msvc {
+                    let mut arg = OsString::from("/ILK:");
+                    arg.push(pdb.with_extension("ilk"));
+                    args.push(arg);
+                }
             }
         }
     }
     if profile.debug_info {
         push(&mut args, &["/DEBUG"]);
         match input.kind.family() {
-            // link.exe links incrementally under /DEBUG; lld does not.
+            // link.exe links incrementally under /DEBUG unless told not to;
+            // lld cannot.
+            Family::Msvc if links_incrementally(input) => {
+                push(&mut args, &["/INCREMENTAL"]);
+            }
             Family::Msvc => push(&mut args, &["/INCREMENTAL:NO"]),
             Family::Llvm | Family::Gnu => {}
         }
@@ -1229,6 +1267,182 @@ mod tests {
         );
     }
 
+    /// link.exe links incrementally only in an unoptimized executable's link
+    /// without `/PROFILE`, AddressSanitizer, `/LTCG` or `link-flags`; lld
+    /// never does (`docs/en/specs/build.md`, "Incremental
+    /// linking").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - drop the `opt-level` check, or let `opt-level = 1`, `3` or `"s"` in
+    /// - drop the coverage, AddressSanitizer or LTO check, or widen the
+    ///   AddressSanitizer check to any sanitizer
+    /// - read the profile's `coverage` instead of the link's `/PROFILE`
+    /// - let a DLL link incrementally
+    /// - give clang-cl or Windows clang `/INCREMENTAL`
+    /// - let some `link-flags` keep it
+    /// - leave a GUI or a C program out
+    /// - drop the `debug-info` check
+    #[test]
+    fn only_an_unoptimized_msvc_executable_without_profile_asan_or_ltcg_is_incremental() {
+        let b = build();
+        let dev = ProfileSettings {
+            debug_info: true,
+            ..profile()
+        };
+        let executable = Linked::Executable {
+            subsystem: Subsystem::Console,
+            of_shared: false,
+            libraries_at: ".",
+        };
+        let all = |kind: CompilerKind,
+                   build: &BuildSettings,
+                   profile: &ProfileSettings,
+                   output: Linked<'_>,
+                   coverage: bool| {
+            let input = LinkInput {
+                kind,
+                target: windows(),
+                version: Version {
+                    major: 19,
+                    minor: 52,
+                    patch: 0,
+                },
+                build,
+                profile,
+                output,
+                cxx: true,
+                lto_object: Path::new("obj/app.lto.o"),
+                run_dirs: &[],
+                sanitizer_dir: None,
+                coverage,
+            };
+            link_args(&input, &[PathBuf::from("a.obj")], Path::new("app.exe"))
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let linked = |profile: &ProfileSettings, output: Linked<'_>, coverage: bool| {
+            all(CompilerKind::Msvc, &b, profile, output, coverage)
+                .into_iter()
+                .filter(|a| a.starts_with("/INCREMENTAL"))
+                .collect::<Vec<_>>()
+        };
+        for (level, want) in [
+            (OptLevel::O0, "/INCREMENTAL"),
+            (OptLevel::O1, "/INCREMENTAL:NO"),
+            (OptLevel::O2, "/INCREMENTAL:NO"),
+            (OptLevel::O3, "/INCREMENTAL:NO"),
+            (OptLevel::Size, "/INCREMENTAL:NO"),
+        ] {
+            let p = ProfileSettings {
+                opt_level: level,
+                ..dev
+            };
+            assert_eq!(linked(&p, executable, false), [want], "{level:?}");
+        }
+        let asan = ProfileSettings {
+            sanitize: Sanitizers {
+                address: true,
+                undefined: false,
+            },
+            ..dev
+        };
+        let ubsan = ProfileSettings {
+            sanitize: Sanitizers {
+                address: false,
+                undefined: true,
+            },
+            ..dev
+        };
+        let lto = ProfileSettings { lto: true, ..dev };
+        // A coverage profile's program gets no `/PROFILE`; only its test
+        // executables do.
+        let coverage_profile = ProfileSettings {
+            coverage: true,
+            ..dev
+        };
+        let dll = Linked::Shared {
+            import: Some(Path::new("lib/m.lib")),
+            pdb: Some(Path::new("lib/m.pdb")),
+        };
+        let cases: [(&str, &ProfileSettings, Linked<'_>, bool, &str); 6] = [
+            ("/PROFILE", &dev, executable, true, "/INCREMENTAL:NO"),
+            (
+                "coverage profile, no /PROFILE",
+                &coverage_profile,
+                executable,
+                false,
+                "/INCREMENTAL",
+            ),
+            ("address", &asan, executable, false, "/INCREMENTAL:NO"),
+            ("undefined only", &ubsan, executable, false, "/INCREMENTAL"),
+            ("lto", &lto, executable, false, "/INCREMENTAL:NO"),
+            ("dll", &dev, dll, false, "/INCREMENTAL:NO"),
+        ];
+        for (name, profile, output, coverage, want) in cases {
+            assert_eq!(linked(profile, output, coverage), [want], "{name}");
+        }
+        // Any `link-flags` turns it off, whatever they hold.
+        for flag in [
+            "/WX",
+            "-OPT:REF",
+            "/ILK:mine.ilk",
+            "ext/pre.lib",
+            "/LIBPATH:profile",
+        ] {
+            let mut with = build();
+            with.link_flags = vec![flag.to_owned()];
+            let args = all(CompilerKind::Msvc, &with, &dev, executable, false);
+            assert_eq!(
+                args.iter()
+                    .filter(|a| a.starts_with("/INCREMENTAL"))
+                    .collect::<Vec<_>>(),
+                ["/INCREMENTAL:NO"],
+                "{flag}"
+            );
+        }
+        // A GUI program and a C program link incrementally as well.
+        let gui = Linked::Executable {
+            subsystem: Subsystem::Windows,
+            of_shared: false,
+            libraries_at: ".",
+        };
+        assert_eq!(linked(&dev, gui, false), ["/INCREMENTAL"], "gui");
+        let c_program = LinkInput {
+            kind: CompilerKind::Msvc,
+            target: windows(),
+            version: Version {
+                major: 19,
+                minor: 52,
+                patch: 0,
+            },
+            build: &b,
+            profile: &dev,
+            output: executable,
+            cxx: false,
+            lto_object: Path::new("obj/app.lto.o"),
+            run_dirs: &[],
+            sanitizer_dir: None,
+            coverage: false,
+        };
+        assert!(links_incrementally(&c_program), "c");
+        // Without debug information link.exe does not link incrementally,
+        // and lld never does.
+        assert!(linked(&profile(), executable, false).is_empty());
+        let no_debug = LinkInput {
+            profile: &profile(),
+            ..c_program
+        };
+        assert!(!links_incrementally(&no_debug), "no debug information");
+        for kind in [CompilerKind::ClangCl, CompilerKind::Clang] {
+            let args = all(kind, &b, &dev, executable, false);
+            assert!(
+                !args.iter().any(|a| a.contains("INCREMENTAL")),
+                "{kind:?}: {args:?}"
+            );
+        }
+    }
+
     /// A DLL links with each driver's switch for one, its import library
     /// named to the linker and, with debug information, its PDB beside it;
     /// no subsystem, and no `/NOIMPLIB`. Paths go to the GNU-style drivers
@@ -1264,6 +1478,7 @@ mod tests {
                     "/link",
                     "/IMPLIB:lib/m.lib",
                     "/PDB:lib/m.pdb",
+                    "/ILK:lib/m.ilk",
                     "/DEBUG",
                     "/INCREMENTAL:NO",
                 ],
@@ -2131,7 +2346,7 @@ mod tests {
         build.links = vec!["m".into()];
         let paths: Vec<String> = objects
             .iter()
-            .chain([&exe, &lto_object, &import, &pdb])
+            .chain([&exe, &lto_object, &import, &pdb, &pdb.with_extension("ilk")])
             .chain(&run_dirs)
             .chain(&build.lib_dirs)
             .map(|p| p.to_str().unwrap().to_owned())

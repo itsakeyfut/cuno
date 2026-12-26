@@ -137,6 +137,7 @@ mod tests {
             dependency,
             response: None,
             whole_machine: None,
+            incremental: None,
         }
     }
 

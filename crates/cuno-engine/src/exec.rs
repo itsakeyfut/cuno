@@ -509,6 +509,37 @@ pub fn ninja_stage(line: &[u8]) -> Option<String> {
     Some(format!("build {}/{}", number(done)?, number(total)?))
 }
 
+/// Removes an incremental link's `.ilk` when a library it reads changed
+/// since its record, so the linker links in full (`docs/en/specs/build.md`,
+/// "Incremental linking"). A changed object passed to the link directly
+/// leaves the `.ilk`: the linker sees it.
+///
+/// Without a readable record the `.ilk` goes too. A link removes its
+/// record before it runs, so a failed or interrupted link leaves the `.ilk`
+/// of an earlier one with nothing to say which library changed since.
+fn reset_incremental(
+    records: &Records,
+    step: &Step,
+    incremental: &crate::graph::Incremental,
+) -> Result<(), String> {
+    let library_changed = match records.changed_inputs(step) {
+        None => true,
+        Some(changed) => changed.iter().any(|input| {
+            (incremental.libraries.iter()).any(|library| records.same_file(input, library))
+        }),
+    };
+    if !library_changed {
+        return Ok(());
+    }
+    match std::fs::remove_file(&incremental.ilk) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
+            "could not remove {}: {e}",
+            incremental.ilk.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Runs `step` and, with `records`, records it when it succeeds, as
 /// having read what it [`Step::reads`], the outputs of the steps it
 /// `waited` for, and every header its compiler named; with the files dated
@@ -527,6 +558,18 @@ fn perform(
     records: Option<&Records>,
     on_line: &mut dyn FnMut(&[u8]),
 ) -> (Output, Vec<PathBuf>) {
+    // Before `forget`: the check reads the record this removes.
+    if let (Some(records), Some(incremental)) = (records, &step.incremental)
+        && let Err(message) = reset_incremental(records, step, incremental)
+    {
+        let output = Output {
+            success: false,
+            stdout: Vec::new(),
+            stderr: format!("{message}\n").into_bytes(),
+        };
+        return (output, Vec::new());
+    }
+
     if let Some(records) = records {
         records.forget(step);
     }
@@ -1261,6 +1304,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         };
         let env = Env::default();
         // Both stand-ins: the first in the order is taken.
@@ -1342,6 +1386,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         };
         let env = Env::default();
         let installs = Installs(vec![
@@ -1386,6 +1431,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         };
         let shared = step(StepKind::LinkShared {
             lib: "app".into(),
@@ -1437,6 +1483,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         }
     }
 
@@ -1556,6 +1603,7 @@ mod tests {
     fn a_whole_machine_step_runs_alone_and_is_told_the_jobs() {
         let whole = Step {
             whole_machine: Some("--parallel".into()),
+            incremental: None,
             ..step("whole", &[])
         };
         let graph = Graph {
@@ -2007,6 +2055,125 @@ mod tests {
         );
     }
 
+    /// Before an incremental link runs, its `.ilk` is kept when only an
+    /// object it reads changed, and removed when a library changed (with
+    /// the same size), when there is no record, or when the record cannot
+    /// be read; a `.ilk` that cannot be removed fails the step before it
+    /// starts (`docs/en/specs/build.md`, "Incremental linking").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - never remove it, or always remove it, or remove it on any change
+    /// - forget the record before the check
+    /// - keep it without a record, or with an unreadable one
+    /// - ignore a failed removal
+    #[test]
+    fn an_incremental_link_starts_without_its_ilk_only_when_a_library_changed() {
+        struct Sees(PathBuf, Mutex<Vec<bool>>);
+        impl Spawner for Sees {
+            fn run(&self, _: &Step, _: &Env, _: &Path) -> io::Result<Output> {
+                self.1.lock().unwrap().push(self.0.is_file());
+                Ok(Output {
+                    success: true,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (object, library, exe) = (root.join("a.obj"), root.join("l.lib"), root.join("app.exe"));
+        let ilk = root.join("app.ilk");
+        let link = Step {
+            kind: StepKind::Link { bin: "app".into() },
+            output: exe.clone(),
+            incremental: Some(crate::graph::Incremental {
+                ilk: ilk.clone(),
+                libraries: vec![library.clone()],
+            }),
+            ..step("link", &[])
+        };
+        let records = || Records::new([OsStr::new("v1")], &[], cuno_core::NameCase::Insensitive);
+        let back = |path: &Path| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+                .unwrap();
+        };
+        // The link as last recorded, reading the object and the library.
+        let recorded = || {
+            for (path, text) in [(&object, "obj 1"), (&library, "lib 1"), (&exe, "exe")] {
+                std::fs::write(path, text).unwrap();
+                back(path);
+            }
+            records()
+                .record(
+                    &link,
+                    &[object.clone(), library.clone()],
+                    &[],
+                    std::time::SystemTime::now(),
+                )
+                .unwrap();
+            std::fs::write(&ilk, "ilk").unwrap();
+        };
+        let graph = Graph {
+            steps: vec![link.clone()],
+        };
+        let ran = |edit: &dyn Fn()| {
+            recorded();
+            edit();
+            let seen = Sees(ilk.clone(), Mutex::new(Vec::new()));
+            let result = execute(
+                &graph,
+                (&Env::default(), &Env::default()),
+                root,
+                1,
+                &seen,
+                Some(&records()),
+                &mut |_| {},
+            );
+            (result.is_ok(), seen.1.into_inner().unwrap())
+        };
+        let changed = |path: &PathBuf, text: &str| {
+            std::fs::write(path, text).unwrap();
+            back(path);
+        };
+        assert_eq!(
+            ran(&|| changed(&object, "obj 2")),
+            (true, vec![true]),
+            "an object"
+        );
+        assert_eq!(
+            ran(&|| changed(&library, "lib 2")),
+            (true, vec![false]),
+            "a library"
+        );
+        let state = crate::state::state_path(&exe);
+        assert_eq!(
+            ran(&|| {
+                changed(&object, "obj 3");
+                std::fs::remove_file(&state).unwrap();
+            }),
+            (true, vec![false]),
+            "no record"
+        );
+        assert_eq!(
+            ran(&|| {
+                changed(&object, "obj 4");
+                std::fs::write(&state, "not a record").unwrap();
+            }),
+            (true, vec![false]),
+            "an unreadable record"
+        );
+        let (ok, seen) = ran(&|| {
+            changed(&library, "lib 3");
+            std::fs::remove_file(&ilk).unwrap();
+            std::fs::create_dir(&ilk).unwrap();
+        });
+        assert!(!ok && seen.is_empty(), "a .ilk that cannot be removed");
+    }
+
     /// `SystemSpawner` starts a step at the priority it holds: below
     /// normal for `Low`, normal for `Normal` (`docs/en/specs/build.md`,
     /// "Parallelism and priority").
@@ -2077,6 +2244,7 @@ mod tests {
         let chain = Graph {
             steps: vec![Step {
                 whole_machine: Some("--parallel".into()),
+                incremental: None,
                 ..graph.steps[0].clone()
             }],
         };
