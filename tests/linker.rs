@@ -123,17 +123,32 @@ fn a_chosen_linker_links_the_program_and_its_shared_dependency() {
             );
         }
     }
-    eprintln!("{ran} linker cases ran");
+    // CI installs both linkers, so there every case runs.
+    if std::env::var_os("CI").is_some() {
+        assert_eq!(ran, 4, "mold and lld should both be found on CI");
+    }
 }
 
-/// GCC's LTO with `linker = "lld"` stops before anything is built, with
-/// cuno's error and exit code 3, not lld's.
+/// GCC's LTO with `linker = "lld"`, chosen for the release profile alone,
+/// stops the release build before anything is built, with cuno's error and
+/// exit code 3, not lld's, and leaves the dev build alone.
 ///
-/// Mutation: drop the LTO check; this test fails.
+/// Mutations run, each making this test fail:
+/// - drop the LTO check
+/// - check the dev profile's settings whatever the build's
 #[test]
 fn lld_with_gcc_s_lto_is_refused_before_the_build() {
     let Some(here) = here::here() else { return };
-    let p = project("lld");
+    let p = project("default");
+    let manifest = p.path().join("app/Cuno.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text + "\n[profile.release.build]\nlinker = \"lld\"\n",
+    )
+    .unwrap();
+    let dev = cuno_in_app(&p, &here, &["build", "--compiler", "gcc"]);
+    assert_eq!(dev.code, Some(0), "{}", dev.stderr);
     let run = cuno_in_app(&p, &here, &["build", "--compiler", "gcc", "--release"]);
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     assert!(
@@ -225,5 +240,46 @@ fn members_must_agree_on_the_linker_of_a_shared_library_they_share() {
     assert!(
         links.iter().all(|l| l.contains("-fuse-ld=mold")),
         "{links:#?}"
+    );
+}
+
+/// A chosen linker the driver cannot find, on `PATH` or beside it, stops
+/// the build before anything compiles, with exit code 3 and the spec's
+/// error and help. The machine's GCC is reached through a directory of
+/// links that holds no `ld.mold`.
+///
+/// Mutation: drop the refusal from the build; this test fails.
+#[test]
+fn a_chosen_linker_that_cannot_be_found_stops_the_build() {
+    let Some(here) = here::here() else { return };
+    let p = project("mold");
+    let bin = p.path().join("no-mold-bin");
+    std::fs::create_dir(&bin).unwrap();
+    for tool in ["gcc", "g++", "cc", "as", "ld", "ar"] {
+        let Some(path) = std::env::split_paths(&here.path)
+            .map(|dir| dir.join(tool))
+            .find(|candidate| candidate.is_file())
+        else {
+            continue;
+        };
+        std::os::unix::fs::symlink(path, bin.join(tool)).unwrap();
+    }
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+    cmd.args(["build", "--compiler", "gcc"])
+        .current_dir(p.path().join("app"));
+    let run = p.run_command_with(cmd, &[("PATH", bin.to_str().unwrap())]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("error: linker = \"mold\" was chosen, but gcc cannot find ld.mold")
+            && run
+                .stderr
+                .contains("help: install mold, or set linker = \"default\""),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        !p.path().join("app/target/debug/obj").exists(),
+        "nothing was compiled"
     );
 }

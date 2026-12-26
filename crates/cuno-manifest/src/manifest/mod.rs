@@ -4230,6 +4230,30 @@ indent-width = 2
         assert_eq!(empty.lint.preset, LintPreset::Recommended);
     }
 
+    /// A layer over another, as `[workspace.build]` over a `[base]`'s,
+    /// keeps the other's `linker` unless it sets its own
+    /// (`manifest.md`, "Settings layering").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - drop the lower layer's `linker`
+    /// - let the lower layer's win over the upper's
+    #[test]
+    fn a_layer_keeps_the_linker_below_unless_it_sets_one() {
+        let base = BuildTable {
+            linker: Some(Linker::Mold),
+            ..BuildTable::default()
+        };
+        assert_eq!(
+            table_over(&base, BuildTable::default()).linker,
+            Some(Linker::Mold)
+        );
+        let own = BuildTable {
+            linker: Some(Linker::Lld),
+            ..BuildTable::default()
+        };
+        assert_eq!(table_over(&base, own).linker, Some(Linker::Lld));
+    }
+
     /// A layer over another keeps `unity` unless it sets it, and appends
     /// its `unity-exclude` to the other's, as every list
     /// (`manifest.md`, "Settings layering").

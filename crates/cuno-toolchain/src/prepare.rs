@@ -2077,8 +2077,13 @@ End of search list.
     /// GCC before 12.1, lld with GCC's LTO, any target but Linux
     /// (`docs/en/specs/build.md`, "The linker on Linux").
     ///
+    /// Each error's help is the spec's.
+    ///
     /// Mutations run, each making this test fail:
     /// - look the linker up on `PATH` instead of asking the driver first
+    /// - take a driver's absolute answer that names no file
+    /// - name GCC in Clang's error
+    /// - change any help
     /// - take the driver's bare-name answer as found, or skip `PATH` after it
     /// - drop the GCC version check, or compare the major version alone
     /// - drop the LTO check, or apply it to Clang
@@ -2139,6 +2144,40 @@ End of search list.
             refused(&gcc(13, 3), linux, Linker::Mold, false, &missing),
             "linker = \"mold\" was chosen, but gcc cannot find ld.mold"
         );
+        assert_eq!(
+            refused(&linux_clang(), linux, Linker::Lld, false, &missing),
+            "linker = \"lld\" was chosen, but clang cannot find ld.lld"
+        );
+        let nowhere = prints(&format!("{}\n", dir.path().join("gone").display()));
+        assert!(ask(&gcc(13, 3), linux, Linker::Mold, false, &nowhere).is_err());
+        let help = |s: &Selected, target, linker, lto, run: &Prints| {
+            cuno_core::CunoError::help(&ask(s, target, linker, lto, run).unwrap_err())
+        };
+        assert_eq!(
+            help(&gcc(13, 3), linux, Linker::Mold, false, &missing).as_deref(),
+            Some("install mold, or set linker = \"default\"")
+        );
+        assert_eq!(
+            help(&gcc(11, 4), linux, Linker::Mold, false, &found).as_deref(),
+            Some("set linker = \"lld\", or use a newer GCC")
+        );
+        assert_eq!(
+            help(&gcc(13, 3), linux, Linker::Lld, true, &found).as_deref(),
+            Some(
+                "set linker = \"mold\" or \"default\" for this profile, in [profile.release.build]"
+            )
+        );
+        assert_eq!(
+            help(
+                &linux_clang(),
+                Target::native(HostOs::Windows).unwrap(),
+                Linker::Mold,
+                false,
+                &found
+            )
+            .as_deref(),
+            Some("write it in [platform.linux.build]")
+        );
         // GCC names only its own directories; collect2 also searches
         // `PATH`, as the check does. Found as a Windows host finds a
         // program, by name, so the test runs on any machine.
@@ -2192,6 +2231,8 @@ End of search list.
     ///
     /// Mutations run, each making this test fail:
     /// - take the first word instead of the first number
+    /// - read past the first line
+    /// - take the version of a `--version` that failed
     /// - drop the path
     #[test]
     fn doctor_describes_the_linker_by_its_version_and_place() {
@@ -2217,6 +2258,24 @@ End of search list.
         );
         assert_eq!(
             linker_description("mold", path, &env, &prints("")),
+            "mold (/usr/bin/ld.lld)"
+        );
+        assert_eq!(
+            linker_description("mold", path, &env, &prints("mold\nbuilt 2026 9.9\n")),
+            "mold (/usr/bin/ld.lld)"
+        );
+        struct Fails;
+        impl Runner for Fails {
+            fn run(&self, _: &Path, _: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
+                Ok(crate::Output {
+                    success: false,
+                    stdout: b"mold 2.30.0\n".to_vec(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        assert_eq!(
+            linker_description("mold", path, &env, &Fails),
             "mold (/usr/bin/ld.lld)"
         );
     }
