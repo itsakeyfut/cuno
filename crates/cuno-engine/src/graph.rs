@@ -201,12 +201,13 @@ pub struct Step {
     /// (`docs/en/specs/build.md`, "Parallelism and priority").
     pub whole_machine: Option<OsString>,
     /// For a link that rewrites its previous output (MSVC's incremental
-    /// link), the file that lets it and the libraries it reads; `None`
-    /// for every other step.
+    /// link), the file to remove before it runs and the libraries whose
+    /// change calls for that; `None` for every other step.
     pub incremental: Option<Incremental>,
 }
 
-/// What an incremental link needs reset when it must link in full.
+/// The linker's `.ilk` of an incremental link, and the libraries that
+/// make cuno remove it so the link is a full one.
 ///
 /// link.exe tells a static library member's change by the compile time in
 /// the object, to the second, and misses a library rebuilt within the same
@@ -217,8 +218,8 @@ pub struct Incremental {
     /// The linker's own record of the previous link, removed to make it
     /// link in full.
     pub ilk: PathBuf,
-    /// The static libraries the link reads, whichever step or tool made
-    /// them.
+    /// The `.lib` files the link reads, import libraries included,
+    /// whichever step or tool made them.
     pub libraries: Vec<PathBuf>,
 }
 

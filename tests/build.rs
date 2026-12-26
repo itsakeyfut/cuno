@@ -2574,7 +2574,7 @@ fn an_msvc_dev_build_links_its_executable_incrementally_and_its_dll_in_full() {
     }
 }
 
-/// Writes `value` into `source` and dates it back past the settle window,
+/// Replaces `source` with `text` and dates it back past the settle window,
 /// so the next build sees the edit at once and builds follow each other
 /// within a second or two.
 fn edit_now(source: &std::path::Path, text: &str) {

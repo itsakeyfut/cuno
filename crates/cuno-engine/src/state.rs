@@ -1528,7 +1528,7 @@ mod tests {
     }
 
     /// `changed_inputs` names the recorded inputs whose content changed or
-    /// that are gone, none when nothing changed, and answers nothing for a
+    /// that are gone, none when nothing changed, and returns `None` for a
     /// step without a record; a time that moved with the same content is no
     /// change (`docs/en/specs/build.md`, "Incremental linking").
     ///

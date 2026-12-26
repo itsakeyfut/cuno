@@ -54,13 +54,14 @@ pub struct LinkInput<'a> {
 /// "Incremental linking"), which the build must also know: a library that
 /// changed makes it remove the linker's `.ilk` first.
 ///
-/// Only an unoptimized MSVC executable with debug information qualifies.
-/// In an optimized program every call would go through the jump table.
-/// `/PROFILE`, AddressSanitizer, `/LTCG` and the `link-flags` in
-/// `CANCELS_INCREMENTAL` make link.exe ignore `/INCREMENTAL` with a
-/// warning on every link, which `/WX` turns into a failure. A DLL never
-/// qualifies: cuno removes its import library before each link, so
-/// link.exe sees changed exports and links it in full.
+/// Only an unoptimized MSVC executable with debug information and no
+/// `link-flags` qualifies. In an optimized program every call would go
+/// through the jump table. `/PROFILE`, AddressSanitizer and `/LTCG` make
+/// link.exe ignore `/INCREMENTAL` with a warning on every link. `link-flags`
+/// can do the same in many spellings, name another `.ilk`, or add a library
+/// cuno does not know to compare. A DLL never qualifies: cuno removes its
+/// import library before each link, so link.exe sees changed exports and
+/// links it in full.
 pub fn links_incrementally(input: &LinkInput<'_>) -> bool {
     let profile = input.profile;
     input.kind == CompilerKind::Msvc
@@ -70,17 +71,8 @@ pub fn links_incrementally(input: &LinkInput<'_>) -> bool {
         && !input.coverage
         && !profile.sanitize.address
         && !profile.lto
-        && !input.build.link_flags.iter().any(|flag| {
-            let flag = flag.to_ascii_uppercase();
-            CANCELS_INCREMENTAL.iter().any(|c| flag.starts_with(c))
-        })
+        && input.build.link_flags.is_empty()
 }
-
-/// The link.exe options that make it ignore `/INCREMENTAL`, as written in
-/// upper case, matched at the start of a `link-flags` entry.
-const CANCELS_INCREMENTAL: [&str; 6] = [
-    "/OPT:REF", "/OPT:ICF", "/OPT:LBR", "/ORDER:", "/LTCG", "/PROFILE",
-];
 
 /// The `-fuse-ld` a GCC or Clang link for Linux gets for `linker`: none
 /// for the driver's own (`docs/en/specs/build.md`, "The linker on Linux").
@@ -1276,8 +1268,8 @@ mod tests {
     }
 
     /// link.exe links incrementally only in an unoptimized executable's link
-    /// without `/PROFILE`, AddressSanitizer or `/LTCG`, before the user's
-    /// `link-flags`; lld never does (`docs/en/specs/build.md`, "Incremental
+    /// without `/PROFILE`, AddressSanitizer, `/LTCG` or `link-flags`; lld
+    /// never does (`docs/en/specs/build.md`, "Incremental
     /// linking").
     ///
     /// Mutations run, each making this test fail:
@@ -1286,11 +1278,10 @@ mod tests {
     ///   AddressSanitizer check to any sanitizer
     /// - read the profile's `coverage` instead of the link's `/PROFILE`
     /// - let a DLL link incrementally
-    /// - add `/INCREMENTAL` after `link-flags`
     /// - give clang-cl or Windows clang `/INCREMENTAL`
-    /// - leave any of the cancelling `link-flags` out, or match them in
-    ///   upper case only
+    /// - let some `link-flags` keep it
     /// - leave a GUI or a C program out
+    /// - drop the `debug-info` check
     #[test]
     fn only_an_unoptimized_msvc_executable_without_profile_asan_or_ltcg_is_incremental() {
         let b = build();
@@ -1391,16 +1382,13 @@ mod tests {
         for (name, profile, output, coverage, want) in cases {
             assert_eq!(linked(profile, output, coverage), [want], "{name}");
         }
-        // A `link-flags` option that makes link.exe ignore it, in any case,
-        // turns it off; others do not.
-        for (flag, want) in [
-            ("/OPT:REF", "/INCREMENTAL:NO"),
-            ("/opt:icf", "/INCREMENTAL:NO"),
-            ("/OPT:LBR", "/INCREMENTAL:NO"),
-            ("/ORDER:@order.txt", "/INCREMENTAL:NO"),
-            ("/LTCG", "/INCREMENTAL:NO"),
-            ("/PROFILE", "/INCREMENTAL:NO"),
-            ("/WX", "/INCREMENTAL"),
+        // Any `link-flags` turns it off, whatever they hold.
+        for flag in [
+            "/WX",
+            "-OPT:REF",
+            "/ILK:mine.ilk",
+            "ext/pre.lib",
+            "/LIBPATH:profile",
         ] {
             let mut with = build();
             with.link_flags = vec![flag.to_owned()];
@@ -1409,7 +1397,7 @@ mod tests {
                 args.iter()
                     .filter(|a| a.starts_with("/INCREMENTAL"))
                     .collect::<Vec<_>>(),
-                [want],
+                ["/INCREMENTAL:NO"],
                 "{flag}"
             );
         }
@@ -1438,20 +1426,14 @@ mod tests {
             coverage: false,
         };
         assert!(links_incrementally(&c_program), "c");
-        // The user's `link-flags` come after it, so theirs wins.
-        let mut theirs = build();
-        theirs.link_flags = vec!["/INCREMENTAL:NO".to_owned()];
-        let args = all(CompilerKind::Msvc, &theirs, &dev, executable, false);
-        assert_eq!(
-            args.iter()
-                .filter(|a| a.contains("INCREMENTAL"))
-                .collect::<Vec<_>>(),
-            ["/INCREMENTAL", "/INCREMENTAL:NO"]
-        );
-        assert_eq!(args.last().map(String::as_str), Some("/INCREMENTAL:NO"));
         // Without debug information link.exe does not link incrementally,
         // and lld never does.
         assert!(linked(&profile(), executable, false).is_empty());
+        let no_debug = LinkInput {
+            profile: &profile(),
+            ..c_program
+        };
+        assert!(!links_incrementally(&no_debug), "no debug information");
         for kind in [CompilerKind::ClangCl, CompilerKind::Clang] {
             let args = all(kind, &b, &dev, executable, false);
             assert!(

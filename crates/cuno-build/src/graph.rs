@@ -1721,14 +1721,15 @@ mod tests {
         }
     }
 
-    /// An MSVC dev build's executable link names its `.ilk` beside it and
-    /// the static libraries it reads (a dependency's archive and a
-    /// `lib-dirs` library), so a changed library can make it link in full;
-    /// the DLL's link, a release build and clang-cl name none
+    /// An MSVC dev build's executable links, test executables included,
+    /// name their `.ilk` beside them and the `.lib` files they read (a
+    /// dependency's library and a `lib-dirs` library), so a changed library
+    /// can make them link in full; the DLL's link, a release build and
+    /// clang-cl name none
     /// (`docs/en/specs/build.md`, "Incremental linking").
     ///
     /// Mutations run, each making this test fail:
-    /// - never set it, or set it on every link
+    /// - never set it, set it on every link, or leave test executables out
     /// - leave out the dependency's archive or the `lib-dirs` library
     /// - name the `.ilk` after anything but the executable
     #[test]
@@ -1742,7 +1743,13 @@ mod tests {
             file: PathBuf::from("C:/p/target/debug/lib/geo.lib"),
             cxx: false,
         }];
-        let planned = |kind: CompilerKind, profile: Profile| {
+        let runtime = Path::new("C:/home/cuno/test_main.c");
+        let executables = [TestExecutable {
+            name: "app".into(),
+            file: None,
+            cuno_beside: false,
+        }];
+        let planned_as = |kind: CompilerKind, profile: Profile, tests: bool| {
             let layout = Layout::new(
                 &cuno_manifest::OutputDir::for_tests(Path::new("C:/p/target")),
                 profile,
@@ -1766,13 +1773,24 @@ mod tests {
             link.build.links = vec!["pre".into()];
             link.build.lib_dirs = vec![prebuilt.clone()];
             let sources = c_sources();
+            let products = if tests {
+                Products::Tests {
+                    mode: Mode::Compile,
+                    executables: &executables,
+                    runtime,
+                    tests_runtime: runtime,
+                    framework_sources: None,
+                }
+            } else {
+                Products::Programs {
+                    mode: Mode::Compile,
+                    library: Some(Library::Shared("app")),
+                }
+            };
             let g = plan(&Plan {
                 package: "app",
                 sources: &sources,
-                products: Products::Programs {
-                    mode: Mode::Compile,
-                    library: Some(Library::Shared("app")),
-                },
+                products,
                 layout: &layout,
                 kind,
                 version: Version {
@@ -1802,11 +1820,23 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
+        let planned = |kind, profile| planned_as(kind, profile, false);
+        let test_links = planned_as(CompilerKind::Msvc, Profile::DEV, true);
+        assert!(!test_links.is_empty());
+        for (_, _, incremental) in test_links {
+            let incremental = incremental.expect("a test executable's link");
+            assert!(
+                (incremental.libraries.iter()).any(|l| l.ends_with("geo.lib")),
+                "{incremental:?}"
+            );
+        }
+        let mut executables_seen = 0;
         for (exe, output, incremental) in planned(CompilerKind::Msvc, Profile::DEV) {
             if !exe {
                 assert_eq!(incremental, None, "the DLL");
                 continue;
             }
+            executables_seen += 1;
             let incremental = incremental.expect("the executable's link");
             assert_eq!(incremental.ilk, output.with_extension("ilk"));
             let names: Vec<_> = (incremental.libraries.iter())
@@ -1816,6 +1846,7 @@ mod tests {
             assert!(names.contains(&"pre.lib".to_owned()), "{names:?}");
             assert!(names.iter().all(|n| n.ends_with(".lib")), "{names:?}");
         }
+        assert!(executables_seen > 0);
         for (kind, profile) in [
             (CompilerKind::Msvc, Profile::RELEASE),
             (CompilerKind::ClangCl, Profile::DEV),
