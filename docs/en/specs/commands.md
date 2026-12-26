@@ -733,7 +733,7 @@ One line per item, in the same form as the status lines of the other commands ([
 ```
 
 - `Selected`: the compiler chosen, its version, and why it was chosen (`--compiler`, `CUNO_COMPILER`, one of the configuration files, or `automatic selection`). Its executable on the next line.
-- `Using`: the MSVC toolset used (cl's version and the Visual Studio location; when MSVC is selected, the `Selected` line serves for it) and the Windows SDK.
+- `Using`: the MSVC toolset used (cl's version and the Visual Studio location; when MSVC is selected, the `Selected` line serves for it) and the Windows SDK. On Linux, when `"mold"` or `"lld"` is chosen in `[build] linker`, that linker (the value the `dev` profile resolves to; `Using linker mold 2.30.0 (/usr/bin/ld.mold)`; the location is the one found in the build's search order; [Build specification](build.md#the-linker-on-linux)). When it is not found, the same error as the build's is printed as a problem.
 - `Accepted`: when Clang is selected, that the MSVC standard library accepts it ([Toolchain specification](toolchain.md#minimum-compiler-versions)).
 - `Found`: clang-format and clang-tidy.
 - `Info`: the compilers other than the one asked for: the version of the copy selecting it would use, `not found` when there is none, or `not usable` with the reason when one is found but cannot be used (below cuno's minimum, for example).
@@ -742,7 +742,7 @@ One line per item, in the same form as the status lines of the other commands ([
   - It does not affect the exit code. But when the one written in `[toolchain.paths]` cannot be used, it is printed as a problem instead of `Info`.
     - Reason: so that it is not first found out when switching to that compiler.
 
-On Linux neither an MSVC toolset nor a Windows SDK is used, so there are no `Using` and `Accepted` lines. The `Info` lines are for gcc and clang only (msvc and clang-cl are not available on Linux; [Toolchain specification](toolchain.md#linux)).
+On Linux neither an MSVC toolset nor a Windows SDK is used, so the only `Using` line is the one for the linker, when one is chosen, and there is no `Accepted` line. The `Info` lines are for gcc and clang only (msvc and clang-cl are not available on Linux; [Toolchain specification](toolchain.md#linux)).
 
 ```text
     Selected gcc 13.3.0 (automatic selection)

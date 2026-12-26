@@ -288,6 +288,7 @@ mod tests {
             link_flags: vec![],
             flags: vec![],
             runtime: Runtime::Dynamic,
+            linker: crate::flags::Linker::Default,
             exceptions: true,
             rtti: false,
         };

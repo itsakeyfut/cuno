@@ -100,6 +100,7 @@ fn settings() -> (BuildSettings, ProfileSettings) {
             link_flags: vec![],
             flags: vec![],
             runtime: Runtime::Dynamic,
+            linker: cuno_toolchain::flags::Linker::Default,
             exceptions: true,
             rtti: true,
         },

@@ -25,6 +25,6 @@ pub use compile::{
 pub use link::{LinkInput, Linked, library_files, library_name, link_args};
 
 pub use settings::{
-    BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Sanitizers, Standard, Subsystem,
-    Warnings,
+    BuildSettings, Lang, Linker, OptLevel, ProfileSettings, Runtime, Sanitizers, Standard,
+    Subsystem, Warnings,
 };
