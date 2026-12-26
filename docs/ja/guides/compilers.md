@@ -159,7 +159,7 @@ cuno build
 - **`exceptions = false` でも、cl は `try` のない `throw` を検出できません。** cuno は、例外を切ったときの cl の警告をエラーに格上げして `try` / `catch` を止めますが、`try` のない `throw` だけは、cl ではどのフラグでも検出できません（[ビルドの仕様](../specs/build.md#理由)）。
 - **`warnings = "pedantic"` と `"all"` の違いは小さい**です。
   - 理由: cl では、C++20 以降と C の規格指定がすでに `/permissive-` を含むためです。
-- **リンカは `link.exe`** です。`debug-info = true` ではインクリメンタルリンクを切り（`/INCREMENTAL:NO`）、lld と同じく `.ilk` を作らないようにします。
+- **リンカは `link.exe`** です。`debug-info = true` かつ `opt-level = 0`（`dev` の既定）では、インクリメンタルリンク（`/INCREMENTAL`）で、前回の実行ファイルを書き換えて速くリンクします。実行ファイルの隣に `.ilk` ができます。DLL のリンク、最適化するプロファイル、カバレッジ、AddressSanitizer、LTO では使いません（[ビルドの仕様](../specs/build.md#インクリメンタルリンク)）。
 
 ### できないこと
 
