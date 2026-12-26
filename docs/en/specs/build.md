@@ -350,7 +350,7 @@ Linux clang likewise links C++ with the `clang++` in the same directory as clang
 | Setting | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
 | Always | `/nologo` | `/nologo` | `--target=x86_64-pc-windows-msvc` | — |
-| Linker | `link.exe` (arguments after `/link`) | `-fuse-ld=lld`, `lld-link` (arguments after `/link`) | `-fuse-ld=lld` (not specified on Linux) | GCC's `ld` (not specified) |
+| Linker | `link.exe` (arguments after `/link`) | `-fuse-ld=lld`, `lld-link` (arguments after `/link`) | `-fuse-ld=lld` on Windows (on Linux, [The linker on Linux](#the-linker-on-linux)) | GCC's `ld` (not specified; on Linux, [The linker on Linux](#the-linker-on-linux)) |
 | Output | `/Fe:<exe>` | `/Fe:<exe>` | `-o <exe>` | `-o <exe>` |
 | `links` | `<lib>.lib` | `<lib>.lib` | `-l<lib>` | `-l<lib>` |
 | `lib-dirs` | `/LIBPATH:<dir>` | `/LIBPATH:<dir>` | `-L<dir>` | `-L<dir>` |
@@ -370,7 +370,7 @@ On Linux, with `runtime = "static"`, GCC and Clang alike get `-static-libgcc`, a
 
 - Reason: as with `static` on Windows, so that the program runs where the same version of the runtime is not installed. A fully static link that takes glibc in is not made, since things like host name lookup stop working.
 
-On Linux, the arguments of the Windows-only rows (`subsystem`, the import library, `-fuse-ld=lld`, `/opt:lldlto`) are not given. `subsystem` means nothing on Linux and does nothing with either value.
+On Linux, the arguments of the Windows-only rows (`subsystem`, the import library, `/opt:lldlto`) are not given. The linker is decided by [The linker on Linux](#the-linker-on-linux). `subsystem` means nothing on Linux and does nothing with either value.
 
 Instead, an executable gets `-Wl,-rpath,$ORIGIN` and a test executable `-Wl,-rpath,$ORIGIN/../../..`, as one argument, where the `subsystem` row would go (no shell is involved, so `$ORIGIN` reaches `ld` as written). Both name the profile's directory (where a `shared` `.so` is placed; [Output](#output)).
 
@@ -422,6 +422,20 @@ The linker writes a `.ilk`, which it uses to replace only the objects that chang
 - When `link-flags` holds `/OPT:REF` or the like, the linker also warns and ignores `/INCREMENTAL`. cuno passes the flags as written.
 - clang-cl and clang on Windows link with lld. lld has no incremental linking, so nothing changes for them.
 
+#### The linker on Linux
+
+With GCC and Clang on Linux, a link with `lto = false` and no `sanitize` uses a fast linker when one is found. If `ld.mold` is on `PATH`, `-fuse-ld=mold` is given; otherwise, if `ld.lld` is, `-fuse-ld=lld`. If neither is, nothing is given and the system's `ld` links. A link with `lto = true` or with `sanitize` stays with the system's `ld`, with GCC and with Clang, whether or not mold or lld is installed.
+
+- GCC before 12.1 does not accept `-fuse-ld=mold`, so mold is skipped and lld is looked for.
+- `cuno doctor` shows which linker is used ([What `cuno doctor` prints](commands.md#what-cuno-doctor-prints)). There is no setting to choose it.
+- `-fuse-ld` is part of the link's command line, so installing or removing mold or lld relinks on the next build.
+- The links of recipes (dependencies built with CMake) are not changed. They keep CMake's default linker.
+- Reason: in a build after editing one source, the link with the system's `ld` takes most of the time. In a package of 5,000 sources, the link took 17.02 s of a 19.22 s build with GCC and 12.91 s of 14.65 s with Clang; with mold it took 2.58 s and 1.74 s, and with lld 2.98 s and 1.74 s (Ubuntu 24.04, GCC 13.3, Clang 18.1.3, mold 2.30.0, lld 18.1.3; #875). With every linker, gdb stopped in the edited source, printed variables and stepped.
+- Reason: mold comes first because it is as fast as lld or faster, and it linked in every combination tried (LTO, AddressSanitizer, coverage). lld fails GCC's LTO links.
+- Reason: sanitizer links are left unchanged because, with Clang's AddressSanitizer, a program that loads a sanitized shared library and is linked with mold has `__start_asan_globals` and `__stop_asan_globals` left undefined, and its link or its start fails (mold 2.30; lld and GNU `ld` work). The same rule holds for every compiler and every sanitizer.
+- Reason: LTO links are left unchanged because Clang's LTO optimization level is decided along the path that was verified (the system's `ld` and `LLVMgold.so`).
+- Reason: the link falls back to the system's `ld` when neither is installed because some systems have neither mold nor lld (Ubuntu 24.04's `clang` package does not include lld).
+
 #### Response files
 
 On Windows, the arguments of a link and of an archive ([Building a library](#building-a-library)) are written to a response file rather than the command line, and only `@<file>` is passed. This is always done, whatever the length. The file is written beside the output as `<output file name>.rsp`, rewritten each time the step runs. The color flags ([`--color`](commands.md#common-options)) stay on the command line.
@@ -453,7 +467,7 @@ On Windows, the arguments of a link and of an archive ([Building a library](#bui
 - `/we4530`, `/we4541`, `-Werror=rtti`: with exceptions or RTTI disabled, clang makes `try` / `throw` and `typeid` / `dynamic_cast` errors, but cl and clang-cl only warn and build a program whose destructors do not run or that crashes at run time. These stop the build on every compiler. cl still cannot detect a `throw` without a `try`, with any flag.
 - `pedantic` asks for strict conformance, so clang and clang-cl point out `__uuidof`, which the Windows SDK's `IID_PPV_ARGS` and the like use, as an extension (an error together with `warnings-as-errors`). cl does not. On cl, `/std:c++20` and later and the C standards already include `/permissive-`, so `pedantic` differs little from `all` there.
 - `-fuse-ld=lld`: without it, clang-cl uses `link.exe` and refuses LTO.
-  - It is not given on Linux: lld is not always installed (Ubuntu 24.04's `clang` package does not include it), and the system's `ld` links. `/opt:lldlto` is lld-link's syntax, which GNU `ld` reads as the name of an input file, failing the link.
+  - On Linux it is given only when lld is found ([The linker on Linux](#the-linker-on-linux)). `/opt:lldlto` is lld-link's syntax and is not given on Linux: GNU `ld` reads it as the name of an input file, failing the link.
 - `debug-info` does not use `/Zi`, because PDB writes conflict in parallel builds and it cannot be cached by sccache. `clang -g` emits CodeView and links as with `/DEBUG`.
 - `opt-level = 1` is `/O2` on MSVC, which has no equivalent level.
 - The debug C runtime (`/MDd`) is not the default, because mixing it with prebuilt dependencies causes link errors (the same policy as Rust).

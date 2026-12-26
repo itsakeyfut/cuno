@@ -350,7 +350,7 @@ Linux の clang も同じく、C++ では clang と同じディレクトリの `
 | 設定 | MSVC | clang-cl | clang | GCC |
 |---|---|---|---|---|
 | 常に | `/nologo` | `/nologo` | `--target=x86_64-pc-windows-msvc` | — |
-| リンカ | `link.exe`（`/link` の後に引数） | `-fuse-ld=lld`、`lld-link`（`/link` の後に引数） | `-fuse-ld=lld`（Linux では指定しない） | GCC の `ld`（指定しない） |
+| リンカ | `link.exe`（`/link` の後に引数） | `-fuse-ld=lld`、`lld-link`（`/link` の後に引数） | Windows では `-fuse-ld=lld`（Linux では [Linux のリンカ](#linux-のリンカ)） | GCC の `ld`（指定しない。Linux では [Linux のリンカ](#linux-のリンカ)） |
 | 出力 | `/Fe:<exe>` | `/Fe:<exe>` | `-o <exe>` | `-o <exe>` |
 | `links` | `<lib>.lib` | `<lib>.lib` | `-l<lib>` | `-l<lib>` |
 | `lib-dirs` | `/LIBPATH:<dir>` | `/LIBPATH:<dir>` | `-L<dir>` | `-L<dir>` |
@@ -370,7 +370,7 @@ Linux では、`runtime = "static"` のとき GCC・Clang とも `-static-libgcc
 
 - 理由: Windows の `static` と同じく、配った先に同じバージョンのランタイムがなくても動くように。glibc を取り込む完全な静的リンクは、ホスト名の解決などが動かなくなるため、しない。
 
-Linux では、Windows だけの行（`subsystem`、import ライブラリ、`-fuse-ld=lld`、`/opt:lldlto`）の引数を付けない。`subsystem` は Linux では意味がなく、どちらの値でも何もしない。
+Linux では、Windows だけの行（`subsystem`、import ライブラリ、`/opt:lldlto`）の引数を付けない。リンカは [Linux のリンカ](#linux-のリンカ) で決める。`subsystem` は Linux では意味がなく、どちらの値でも何もしない。
 
 代わりに、実行ファイルには `-Wl,-rpath,$ORIGIN`、テストの実行ファイルには `-Wl,-rpath,$ORIGIN/../../..` を、`subsystem` の行の位置に 1 つの引数として付ける（シェルを通さないので、`$ORIGIN` はそのまま `ld` に届く）。どちらも、そのプロファイルのディレクトリ（`shared` の `.so` を置く場所。[出力](#出力)）を指す。
 
@@ -422,6 +422,20 @@ MSVC では、`debug-info = true` かつ `opt-level = 0` の実行ファイル�
 - `link-flags` に `/OPT:REF` などを書いたときも、リンカは警告を出して `/INCREMENTAL` を無視する。cuno は書かれたとおりに渡す。
 - clang-cl と Windows の clang は lld でリンクする。lld にはインクリメンタルリンクがないので、変わらない。
 
+#### Linux のリンカ
+
+Linux の GCC と Clang では、`lto = false` で `sanitize` のないリンクに、見つかった速いリンカを使う。`PATH` に `ld.mold` があれば `-fuse-ld=mold`、なければ `ld.lld` があれば `-fuse-ld=lld` を付ける。どちらもなければ何も付けず、システムの `ld` でリンクする。`lto = true` か `sanitize` のあるリンクは、GCC でも Clang でも、mold や lld が入っているかどうかにかかわらず、システムの `ld` のまま。
+
+- GCC 12.1 より前は `-fuse-ld=mold` を受け付けないので、mold を飛ばして lld を探す。
+- どのリンカを使うかは `cuno doctor` が示す（[`cuno doctor` の出力](commands.md#cuno-doctor-の出力)）。選ぶ設定はない。
+- `-fuse-ld` はリンクのコマンドラインに入るので、mold や lld を入れたり外したりすると、次のビルドでリンクし直す。
+- レシピ（CMake でビルドする依存）のリンクは変えない。CMake の既定のリンカのまま。
+- 理由: ソースを 1 つ直したビルドでは、システムの `ld` のリンクが時間の大半を占める。5,000 ソースのパッケージでは、GCC でビルドの 19.22 秒のうち 17.02 秒、Clang で 14.65 秒のうち 12.91 秒がリンクで、mold では 2.58 秒と 1.74 秒、lld では 2.98 秒と 1.74 秒になった（Ubuntu 24.04、GCC 13.3、Clang 18.1.3、mold 2.30.0、lld 18.1.3。#875）。gdb は、どのリンカでも直したソースで止まり、変数を表示し、ステップできた。
+- 理由: mold を先にするのは、lld と同じか速く、試したすべての組み合わせ（LTO、AddressSanitizer、カバレッジ）でリンクできたため。lld は GCC の LTO のリンクに失敗する。
+- 理由: サニタイザのリンクを変えないのは、Clang の AddressSanitizer で、sanitize した共有ライブラリを読むプログラムを mold でリンクすると、`__start_asan_globals` と `__stop_asan_globals` が定義されず、リンクか起動が失敗するため（mold 2.30。lld と GNU の `ld` では動く）。どのコンパイラでも、どのサニタイザでも同じ規則にする。
+- 理由: LTO のリンクを変えないのは、Clang の LTO の最適化の段階を、確かめた経路（システムの `ld` と `LLVMgold.so`）で決めているため。
+- 理由: どちらもなければシステムの `ld` に戻るのは、mold も lld も入っていない環境があるため（Ubuntu 24.04 の `clang` のパッケージには lld が入っていない）。
+
 #### レスポンスファイル
 
 Windows では、リンクとアーカイブ（[ライブラリの作成](#ライブラリの作成)）の引数を、コマンドラインではなくレスポンスファイルに書き、`@<ファイル>` だけを渡す。長さにかかわらず常にそうする。ファイルは出力の隣に `<出力のファイル名>.rsp` として書き、手順を実行するたびに書き直す。色の指定（[`--color`](commands.md#共通オプション)）はコマンドラインに残す。
@@ -453,7 +467,7 @@ Windows では、リンクとアーカイブ（[ライブラリの作成](#ラ�
 - `/we4530`、`/we4541`、`-Werror=rtti`: 例外や RTTI を無効にしたとき、clang は `try` / `throw` や `typeid` / `dynamic_cast` をエラーにするが、cl と clang-cl は警告だけ出して、デストラクタが実行されない・実行時に落ちるプログラムを作る。どのコンパイラでもビルドの段階で止めるため。ただし cl は、`try` のない `throw` だけはどのフラグでも検出できない。
 - `pedantic` は規格への厳密な準拠を求めるため、clang・clang-cl は Windows SDK の `IID_PPV_ARGS` 等が使う `__uuidof` を拡張として指摘する（`warnings-as-errors` と合わせるとエラー）。cl は指摘しない。cl では `/std:c++20` 以降と C の規格指定がすでに `/permissive-` を含むため、`pedantic` と `all` の違いは小さい。
 - `-fuse-ld=lld`: clang-cl は指定しないと `link.exe` を使い、LTO を受け付けない。
-  - Linux では指定しない。lld はシステムに入っているとは限らず（Ubuntu 24.04 の `clang` のパッケージには入っていない）、システムの `ld` でリンクできるため。`/opt:lldlto` は lld-link の書き方で、GNU の `ld` は入力ファイルの名前として読み、リンクが失敗する。
+  - Linux では、見つかったときだけ付ける（[Linux のリンカ](#linux-のリンカ)）。`/opt:lldlto` は lld-link の書き方で、Linux では付けない。GNU の `ld` は入力ファイルの名前として読み、リンクが失敗する。
 - `debug-info` に `/Zi` を使わないのは、並列ビルドで PDB への書き込みが競合し、sccache でキャッシュできないため。`clang -g` は CodeView を出し、`/DEBUG` 相当でリンクする。
 - `opt-level = 1` は MSVC に同等の段階がないため `/O2`。
 - デバッグ版の C ランタイム（`/MDd`）は既定にしない。ビルド済みの依存と混ぜるとリンクエラーになるため（Rust と同じ方針）。
