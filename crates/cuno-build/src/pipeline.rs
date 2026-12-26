@@ -376,6 +376,7 @@ fn editor_graph(
         version: tool.selected.version,
         program: &tool.selected.executable,
         sanitizer_runtime: tool.sanitizer_runtime,
+        elf_linker: tool.elf_linker,
         compile: &for_editors,
         link: (&link.build, &link.profile),
         // compile_commands.json never carries the color flags.
@@ -1130,6 +1131,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             version: tool.selected.version,
             program: &tool.selected.executable,
             sanitizer_runtime: tool.sanitizer_runtime,
+            elf_linker: tool.elf_linker,
             compile: &compile,
             link: (&link.build, &link.profile),
             color: shell.uses_color(),
@@ -1618,6 +1620,7 @@ fn plan_dependency(
         version: tool.selected.version,
         program: &tool.selected.executable,
         sanitizer_runtime: tool.sanitizer_runtime,
+        elf_linker: tool.elf_linker,
         compile: &compile,
         link: (&link.build, &link.profile),
         color,
@@ -2486,6 +2489,7 @@ pub(crate) mod tests {
             started: Instant::now(),
             toolchain: Toolchain {
                 sanitizer_runtime: None,
+                elf_linker: &cuno_toolchain::flags::ElfLinker::System,
                 selected: gcc,
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -2685,6 +2689,7 @@ pub(crate) mod tests {
         let env = Env::from_pairs([], NameCase::host());
         let tool = Toolchain {
             sanitizer_runtime: None,
+            elf_linker: &cuno_toolchain::flags::ElfLinker::System,
             selected: clang(Version::find_in("22.1.8").unwrap()),
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -2901,6 +2906,7 @@ pub(crate) mod tests {
             started: Instant::now() - options.ago,
             toolchain: Toolchain {
                 sanitizer_runtime: None,
+                elf_linker: &cuno_toolchain::flags::ElfLinker::System,
                 selected: clang(version),
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -2944,6 +2950,7 @@ pub(crate) mod tests {
             started: Instant::now(),
             toolchain: Toolchain {
                 sanitizer_runtime: None,
+                elf_linker: &cuno_toolchain::flags::ElfLinker::System,
                 selected: clang(Version::find_in("22.1.8").unwrap()),
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -3012,6 +3019,7 @@ pub(crate) mod tests {
             started: Instant::now(),
             toolchain: Toolchain {
                 sanitizer_runtime: None,
+                elf_linker: &cuno_toolchain::flags::ElfLinker::System,
                 selected: clang(Version::find_in("22.1.8").unwrap()),
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, Some(user_dir.as_os_str())),
@@ -3283,6 +3291,7 @@ pub(crate) mod tests {
             started: Instant::now(),
             toolchain: Toolchain {
                 sanitizer_runtime: None,
+                elf_linker: &cuno_toolchain::flags::ElfLinker::System,
                 selected,
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -3672,6 +3681,7 @@ pub(crate) mod tests {
         let env = Env::from_pairs([], NameCase::Insensitive);
         let tool = Toolchain {
             sanitizer_runtime: None,
+            elf_linker: &cuno_toolchain::flags::ElfLinker::System,
             selected: clang(Version::find_in("18.1.3").unwrap()),
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -4228,6 +4238,7 @@ defines = [\"X=1\"]
         let version = Version::find_in("22.1.8").unwrap();
         let tool = Toolchain {
             sanitizer_runtime: None,
+            elf_linker: &cuno_toolchain::flags::ElfLinker::System,
             selected: clang(version),
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -4270,6 +4281,7 @@ defines = [\"X=1\"]
         let version = Version::find_in("22.1.8").unwrap();
         let tool = Toolchain {
             sanitizer_runtime: None,
+            elf_linker: &cuno_toolchain::flags::ElfLinker::System,
             selected: clang(version),
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -4312,6 +4324,7 @@ defines = [\"X=1\"]
         let version = Version::find_in("22.1.8").unwrap();
         let tool = Toolchain {
             sanitizer_runtime: None,
+            elf_linker: &cuno_toolchain::flags::ElfLinker::System,
             selected: clang(version),
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),

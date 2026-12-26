@@ -22,7 +22,7 @@ pub use compile::{
     sanitizer_dir_for_driver_link, shared_sanitizer_runtime, test_unit_per_source,
     ubsan_cxx_needs_static_runtime, unsupported_sanitizer,
 };
-pub use link::{LinkInput, Linked, library_files, library_name, link_args};
+pub use link::{ElfLinker, LinkInput, Linked, library_files, library_name, link_args};
 
 pub use settings::{
     BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Sanitizers, Standard, Subsystem,

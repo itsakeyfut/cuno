@@ -1592,11 +1592,12 @@ fn a_configured_gcc_with_no_file_is_a_problem_whatever_is_diagnosed() {
 /// `cuno doctor` on Linux selects GCC with nothing named and names Clang
 /// as the other compiler, and with `--compiler clang` the reverse, each
 /// with its version and nothing Windows-specific: no Visual Studio, Windows SDK
-/// or standard library lines, and no msvc or clang-cl. clang-format and
-/// clang-tidy, which this machine may not have, are left out of what is
-/// compared.
+/// or standard library lines, and no msvc or clang-cl. Its one `Using`
+/// line is the linker this machine has. clang-format and clang-tidy, which
+/// this machine may not have, are left out of what is compared.
 ///
 /// Mutations:
+/// - drop the linker line
 /// - give msvc an `Info` line on Linux
 /// - give clang-cl an `Info` line on Linux
 /// - report a Windows SDK there
@@ -1607,17 +1608,36 @@ fn a_configured_gcc_with_no_file_is_a_problem_whatever_is_diagnosed() {
 #[cfg(target_os = "linux")]
 fn doctor_names_gcc_and_clang_and_nothing_of_windows() {
     let Some(here) = here::here() else { return };
-    for (args, selected, path, other) in [
+    // The linker line names what this machine has (`build.md`, "The linker
+    // on Linux"): mold, then lld, then the system's ld. GCC before 12.1
+    // skips mold.
+    let path = Env::from_process();
+    let has = |name: &str| path.find_program(&[name], HostOs::Linux).is_some();
+    let gcc_takes_mold = here
+        .gcc_version
+        .split('.')
+        .map(|n| n.parse::<u32>().unwrap_or(0))
+        .take(2)
+        .collect::<Vec<_>>()
+        >= vec![12, 1];
+    let linker = |takes_mold: bool| match (takes_mold && has("ld.mold"), has("ld.lld")) {
+        (true, _) => "       Using linker mold ",
+        (false, true) => "       Using linker lld ",
+        (false, false) => "       Using linker the system's ld (neither mold nor lld found)",
+    };
+    for (args, selected, path, linker, other) in [
         (
             &["doctor"][..],
             format!("gcc {} (automatic selection)", here.gcc_version),
             here.gcc.display().to_string(),
+            linker(gcc_takes_mold),
             format!("clang {}", here.clang_version),
         ),
         (
             &["doctor", "--compiler", "clang"][..],
             format!("clang {} (--compiler)", here.clang_version),
             here.clang.display().to_string(),
+            linker(true),
             format!("gcc {}", here.gcc_version),
         ),
     ] {
@@ -1628,8 +1648,9 @@ fn doctor_names_gcc_and_clang_and_nothing_of_windows() {
             .filter(|l| !l.contains("clang-format") && !l.contains("clang-tidy"))
             .filter(|l| !l.starts_with("    Finished "))
             .collect();
+        assert_eq!(shown.len(), 4, "{args:?}:\n{}", run.stderr);
         assert_eq!(
-            shown,
+            [shown[0], shown[1], shown[3]],
             [
                 format!("    Selected {selected}"),
                 format!("             {path}"),
@@ -1638,6 +1659,7 @@ fn doctor_names_gcc_and_clang_and_nothing_of_windows() {
             "{args:?}:\n{}",
             run.stderr
         );
+        assert!(shown[2].starts_with(linker), "{args:?}:\n{}", run.stderr);
         assert!(
             run.stderr
                 .lines()

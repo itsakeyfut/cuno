@@ -1034,6 +1034,7 @@ mod tests {
         let env = Env::from_pairs([], NameCase::Insensitive);
         let tool = Toolchain {
             sanitizer_runtime: None,
+            elf_linker: &cuno_toolchain::flags::ElfLinker::System,
             selected: clang(Version::find_in("22.1.8").unwrap()),
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -1093,6 +1094,7 @@ mod tests {
             let env = Env::from_pairs([], NameCase::Insensitive);
             let tool = Toolchain {
                 sanitizer_runtime: None,
+                elf_linker: &cuno_toolchain::flags::ElfLinker::System,
                 selected: clang(Version::find_in("22.1.8").unwrap()),
                 env: &env,
                 rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -1146,6 +1148,7 @@ mod tests {
         let env = Env::from_pairs([], NameCase::Insensitive);
         let tool = Toolchain {
             sanitizer_runtime: None,
+            elf_linker: &cuno_toolchain::flags::ElfLinker::System,
             selected: clang(Version::find_in("22.1.8").unwrap()),
             env: &env,
             rule_env: crate::toolchain::RuleEnv::new(&env, None),
@@ -1221,6 +1224,7 @@ mod tests {
         let env = Env::from_pairs([], NameCase::Insensitive);
         let toolchain = |selected: &'static Selected, identity: &str| Toolchain {
             sanitizer_runtime: None,
+            elf_linker: &cuno_toolchain::flags::ElfLinker::System,
             selected,
             env: Box::leak(Box::new(env.clone())),
             rule_env: crate::toolchain::RuleEnv::new(&env, None),

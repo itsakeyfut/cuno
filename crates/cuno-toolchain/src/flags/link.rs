@@ -48,6 +48,38 @@ pub struct LinkInput<'a> {
     /// Whether it links a test executable that counts which lines run
     /// (`docs/en/specs/testing.md`, "Coverage").
     pub coverage: bool,
+    /// The linker a GCC or Clang link uses on Linux; [`ElfLinker::System`]
+    /// everywhere else.
+    pub elf_linker: &'a ElfLinker,
+}
+
+/// The linker a GCC or Clang link uses on Linux, found on `PATH` when the
+/// toolchain is prepared (`docs/en/specs/build.md`, "The linker on Linux").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ElfLinker {
+    /// `ld.mold`, at this path.
+    Mold(PathBuf),
+    /// `ld.lld`, at this path.
+    Lld(PathBuf),
+    /// Neither: the driver's own, the system's `ld`.
+    System,
+}
+
+/// The `-fuse-ld` an ELF link gets: none with LTO, whose level Clang
+/// decides through the system's `ld` and its plugin; none with a
+/// sanitizer, as mold leaves Clang's AddressSanitizer globals undefined in
+/// a program that loads a sanitized shared library; and none when neither
+/// mold nor lld was found (`docs/en/specs/build.md`, "The linker on
+/// Linux").
+fn fuse_ld(input: &LinkInput<'_>) -> Option<&'static str> {
+    if input.profile.lto || input.profile.sanitize.any() {
+        return None;
+    }
+    match input.elf_linker {
+        ElfLinker::Mold(_) => Some("-fuse-ld=mold"),
+        ElfLinker::Lld(_) => Some("-fuse-ld=lld"),
+        ElfLinker::System => None,
+    }
 }
 
 /// Whether an MSVC link that already has `/DEBUG` links incrementally
@@ -397,13 +429,13 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             // `-fms-runtime-lib` is left out: the objects already record which C
             // runtime they use, and the linker follows them.
             // On Linux, no target: the driver's default is the one cuno
-            // builds for (toolchain.md, "Linux"); and no lld, which the
-            // system may not have, since its own `ld` links as well.
+            // builds for (toolchain.md, "Linux").
             args.extend(target_switch(input.target, input.kind).map(OsString::from));
             // On macOS the driver's own, Apple's `ld` (build.md, "Linking").
             match format {
                 BinaryFormat::Coff => push(&mut args, &["-fuse-ld=lld"]),
-                BinaryFormat::Elf | BinaryFormat::MachO => {}
+                BinaryFormat::Elf => args.extend(fuse_ld(input).map(OsString::from)),
+                BinaryFormat::MachO => {}
             }
             if profile.debug_info {
                 push(&mut args, &["-g"]);
@@ -434,6 +466,9 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             }
         }
         CompilerKind::Gcc => {
+            if format == BinaryFormat::Elf {
+                args.extend(fuse_ld(input).map(OsString::from));
+            }
             if profile.debug_info {
                 push(&mut args, &["-g"]);
             }
@@ -806,6 +841,7 @@ mod tests {
                     run_dirs: &[],
                     sanitizer_dir: dir,
                     coverage: false,
+                    elf_linker: &ElfLinker::System,
                 };
                 link_args(&input, &[PathBuf::from("a.obj")], Path::new("app.exe"))
                     .iter()
@@ -893,6 +929,7 @@ mod tests {
                     run_dirs: &[],
                     sanitizer_dir: dir,
                     coverage: false,
+                    elf_linker: &ElfLinker::System,
                 };
                 link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
                     .iter()
@@ -938,6 +975,7 @@ mod tests {
             run_dirs: &[],
             sanitizer_dir: Some(Path::new("C:/llvm/lib/clang/22/lib/windows")),
             coverage: false,
+            elf_linker: &ElfLinker::System,
         };
         let args: Vec<String> = link_args(&input, &[PathBuf::from("a.obj")], Path::new("app.exe"))
             .iter()
@@ -1051,6 +1089,7 @@ mod tests {
             run_dirs: &[],
             sanitizer_dir: None,
             coverage: false,
+            elf_linker: &ElfLinker::System,
         };
         link_args(
             &input,
@@ -1149,6 +1188,130 @@ mod tests {
         }
     }
 
+    /// On Linux a GCC or Clang link without LTO or a sanitizer gets
+    /// `-fuse-ld` for the linker found, a link with either gets none, and
+    /// macOS and Windows are unchanged (`docs/en/specs/build.md`, "The
+    /// linker on Linux").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - swap mold's and lld's flags
+    /// - drop the LTO check, or the sanitizer check, or narrow it to
+    ///   AddressSanitizer
+    /// - leave GCC out, or give macOS the flag
+    #[test]
+    fn a_linux_link_uses_the_linker_found_except_with_lto_or_a_sanitizer() {
+        let b = build();
+        let mold = ElfLinker::Mold(PathBuf::from("/usr/bin/ld.mold"));
+        let lld = ElfLinker::Lld(PathBuf::from("/usr/bin/ld.lld"));
+        let fuse = |host: crate::HostOs, kind: CompilerKind, linker: &ElfLinker, lto: bool| {
+            let profile = ProfileSettings { lto, ..profile() };
+            let input = LinkInput {
+                kind,
+                target: Target::native(host).unwrap(),
+                version: Version {
+                    major: 13,
+                    minor: 3,
+                    patch: 0,
+                },
+                build: &b,
+                profile: &profile,
+                output: Linked::Executable {
+                    subsystem: Subsystem::Console,
+                    of_shared: false,
+                    libraries_at: ".",
+                },
+                cxx: true,
+                lto_object: Path::new("obj/app.lto.o"),
+                run_dirs: &[],
+                sanitizer_dir: None,
+                coverage: false,
+                elf_linker: linker,
+            };
+            link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .filter(|a| a.starts_with("-fuse-ld"))
+                .collect::<Vec<_>>()
+        };
+        let sanitized = |kind: CompilerKind, sanitize: Sanitizers| {
+            let (host, linker) = (crate::HostOs::Linux, &mold);
+            let profile = ProfileSettings {
+                sanitize,
+                ..profile()
+            };
+            let input = LinkInput {
+                kind,
+                target: Target::native(host).unwrap(),
+                version: Version {
+                    major: 13,
+                    minor: 3,
+                    patch: 0,
+                },
+                build: &b,
+                profile: &profile,
+                output: Linked::Executable {
+                    subsystem: Subsystem::Console,
+                    of_shared: false,
+                    libraries_at: ".",
+                },
+                cxx: true,
+                lto_object: Path::new("obj/app.lto.o"),
+                run_dirs: &[],
+                sanitizer_dir: None,
+                coverage: false,
+                elf_linker: linker,
+            };
+            link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .filter(|a| a.starts_with("-fuse-ld"))
+                .collect::<Vec<_>>()
+        };
+        for kind in [CompilerKind::Gcc, CompilerKind::Clang] {
+            assert_eq!(
+                fuse(crate::HostOs::Linux, kind, &mold, false),
+                ["-fuse-ld=mold"],
+                "{kind:?}"
+            );
+            assert_eq!(
+                fuse(crate::HostOs::Linux, kind, &lld, false),
+                ["-fuse-ld=lld"],
+                "{kind:?}"
+            );
+            assert!(fuse(crate::HostOs::Linux, kind, &ElfLinker::System, false).is_empty());
+            assert!(
+                fuse(crate::HostOs::Linux, kind, &mold, true).is_empty(),
+                "{kind:?} lto"
+            );
+            for sanitize in [
+                Sanitizers {
+                    address: true,
+                    undefined: false,
+                },
+                Sanitizers {
+                    address: false,
+                    undefined: true,
+                },
+            ] {
+                assert!(
+                    sanitized(kind, sanitize).is_empty(),
+                    "{kind:?} {sanitize:?}"
+                );
+            }
+        }
+        for kind in [CompilerKind::Clang, CompilerKind::AppleClang] {
+            assert!(
+                fuse(crate::HostOs::Macos, kind, &mold, false).is_empty(),
+                "{kind:?}"
+            );
+        }
+        // Windows clang links with lld whatever was found.
+        assert_eq!(
+            fuse(crate::HostOs::Windows, CompilerKind::Clang, &mold, false),
+            ["-fuse-ld=lld"]
+        );
+    }
+
     /// link.exe links incrementally only in an unoptimized executable's link
     /// without `/PROFILE`, AddressSanitizer or `/LTCG`, before the user's
     /// `link-flags`; lld never does (`docs/en/specs/build.md`, "Incremental
@@ -1195,6 +1358,7 @@ mod tests {
                 run_dirs: &[],
                 sanitizer_dir: None,
                 coverage,
+                elf_linker: &ElfLinker::System,
             };
             link_args(&input, &[PathBuf::from("a.obj")], Path::new("app.exe"))
                 .into_iter()
@@ -1810,6 +1974,7 @@ mod tests {
                 run_dirs: &[],
                 sanitizer_dir: None,
                 coverage: false,
+                elf_linker: &ElfLinker::System,
             };
             link_args(
                 &input,
@@ -1914,6 +2079,7 @@ mod tests {
                 run_dirs: &[],
                 sanitizer_dir: None,
                 coverage: false,
+                elf_linker: &ElfLinker::System,
             };
             let args: Vec<String> = link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
                 .into_iter()
@@ -1983,6 +2149,7 @@ mod tests {
                 run_dirs: &run_dirs,
                 sanitizer_dir: None,
                 coverage: false,
+                elf_linker: &ElfLinker::System,
             };
             let args: Vec<String> = link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
                 .into_iter()
@@ -2076,6 +2243,7 @@ mod tests {
                     run_dirs: &[],
                     sanitizer_dir: None,
                     coverage: false,
+                    elf_linker: &ElfLinker::System,
                 };
                 link_args(&input, &[PathBuf::from("a.o")], Path::new(out))
                     .into_iter()
@@ -2257,6 +2425,7 @@ mod tests {
                                 run_dirs: &run_dirs,
                                 sanitizer_dir: None,
                                 coverage: false,
+                                elf_linker: &ElfLinker::System,
                             };
                             let case = format!(
                                 "{host:?} {kind:?} {output:?} lto={lto} debug-info={debug_info}"

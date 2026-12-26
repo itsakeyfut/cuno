@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use cuno_toolchain::compiler::{CompilerKind, Dependencies, PchScheme};
 use cuno_toolchain::flags::{
-    BuildSettings, Lang, LinkInput, Linked, Mode, Pch, ProfileSettings, Subsystem, archive_args,
-    archiver, color_args, compile_args, dependency_args, header_language, library_files, link_args,
-    pch_args, shared_library_files, static_library_file,
+    BuildSettings, ElfLinker, Lang, LinkInput, Linked, Mode, Pch, ProfileSettings, Subsystem,
+    archive_args, archiver, color_args, compile_args, dependency_args, header_language,
+    library_files, link_args, pch_args, shared_library_files, static_library_file,
 };
 use cuno_toolchain::{Target, Version};
 
@@ -133,6 +133,9 @@ pub struct Plan<'a> {
     /// Where Linux clang's shared sanitizer runtime is, when it is used
     /// (`docs/en/specs/build.md`, "Sanitizers").
     pub sanitizer_runtime: Option<&'a Path>,
+    /// The linker its links use on Linux (`docs/en/specs/build.md`, "The
+    /// linker on Linux").
+    pub elf_linker: &'a ElfLinker,
     /// The settings a source of each language compiles with.
     pub compile: SettingsFor<'a>,
     /// The settings every link uses.
@@ -930,6 +933,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
                 run_dirs: p.run_dirs,
                 sanitizer_dir: sanitizer_dir.as_deref(),
                 coverage: false,
+                elf_linker: p.elf_linker,
             };
             steps.push(Step {
                 package: p.package.to_owned(),
@@ -985,6 +989,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
             // A test executable counts its lines when the profile enables it
             // (testing.md, "Coverage").
             coverage: purpose.test && p.link.1.coverage,
+            elf_linker: p.elf_linker,
         };
         steps.push(Step {
             package: p.package.to_owned(),
@@ -1230,6 +1235,7 @@ mod tests {
             },
             program: Path::new("C:/cl.exe"),
             sanitizer_runtime: None,
+            elf_linker: &ElfLinker::System,
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
@@ -1890,6 +1896,7 @@ mod tests {
             },
             program: Path::new("C:/m/bin/cc.exe"),
             sanitizer_runtime: None,
+            elf_linker: &ElfLinker::System,
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
@@ -1960,6 +1967,7 @@ mod tests {
                 },
                 program: Path::new("C:/m/bin/cc.exe"),
                 sanitizer_runtime: None,
+                elf_linker: &ElfLinker::System,
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color: false,
@@ -2123,6 +2131,7 @@ mod tests {
                 },
                 program: Path::new("C:/m/bin/gcc.exe"),
                 sanitizer_runtime: None,
+                elf_linker: &ElfLinker::System,
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color: false,
@@ -2213,6 +2222,7 @@ mod tests {
             },
             program: Path::new("C:/cl.exe"),
             sanitizer_runtime: None,
+            elf_linker: &ElfLinker::System,
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
@@ -2277,6 +2287,7 @@ mod tests {
                 },
                 program: Path::new("C:/clang.exe"),
                 sanitizer_runtime: None,
+                elf_linker: &ElfLinker::System,
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color,
@@ -2421,6 +2432,7 @@ mod tests {
                 },
                 program: Path::new("C:/m/bin/gcc.exe"),
                 sanitizer_runtime: None,
+                elf_linker: &ElfLinker::System,
                 compile: &compile,
                 link: (&link.build, &link.profile),
                 color: false,
@@ -2479,6 +2491,7 @@ mod tests {
             },
             program: Path::new("C:/clang.exe"),
             sanitizer_runtime: None,
+            elf_linker: &ElfLinker::System,
             compile,
             link: (&link.build, &link.profile),
             color: false,
@@ -3133,6 +3146,7 @@ mod tests {
             },
             program: Path::new("C:/clang.exe"),
             sanitizer_runtime: None,
+            elf_linker: &ElfLinker::System,
             compile: &compile,
             link: (&link.build, &link.profile),
             color: false,
