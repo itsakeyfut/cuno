@@ -358,7 +358,7 @@ Linux clang likewise links C++ with the `clang++` in the same directory as clang
 | The import library of a `kind = "shared"` package's executable (right after the `subsystem` arguments; Windows only) | `/NOIMPLIB /NOEXP` | `/NOIMPLIB` | `-Wl,/noimplib` | None (`ld` makes one only when asked) |
 | `subsystem = "windows"` (Windows only) | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` | `-Wl,/subsystem:windows -Wl,/entry:mainCRTStartup` | `-mwindows` |
 | `runtime` `dynamic` / `static` | None (given when compiling) | None (given when compiling) | None (given when compiling) | Both: for C, `-static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic`; for C++, `-static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic` (from GCC 14, `-lstdc++exp` before `-lstdc++`) |
-| `debug-info = true` | `/DEBUG /INCREMENTAL:NO` | `/DEBUG` | `-g` | `-g` |
+| `debug-info = true` | `/DEBUG /INCREMENTAL:NO` (with `opt-level = 0`, `/DEBUG /INCREMENTAL`; [Incremental linking](#incremental-linking)) | `/DEBUG` | `-g` | `-g` |
 | `lto = true` | `/LTCG` | `-flto`, `/opt:lldlto=<n>` | `-flto -Wl,/opt:lldlto=<n>` (on Linux, `-flto -O<n>`) | `-flto=auto` |
 | `link-flags` | Last after `/link`, as given | Last after `/link`, as given | Last, each as `-Xlinker <flag>` | Last, each as `-Xlinker <flag>` |
 
@@ -402,6 +402,26 @@ With Clang on macOS, when `debug-info = true` and `lto = true`, the link is give
 
 With Linux Clang's LTO, `<n>` is passed to the linking driver as `-O<n>`. The driver hands it to the LTO plugin (`-plugin-opt=O<n>`), which makes it the link-time optimization level; without it, the level is `2`. The link uses the system's `ld` and Clang's LTO plugin (`LLVMgold.so`) rather than lld (checked with Clang 18 on Ubuntu 24.04).
 
+#### Incremental linking
+
+With MSVC, an executable's link with `debug-info = true` and `opt-level = 0` gets `/INCREMENTAL`, so that the linker rewrites the previous executable. It stays `/INCREMENTAL:NO`, though, when any of the following holds.
+
+- the link of a `kind = "shared"` package's DLL
+- a link that gets `/PROFILE` (a test executable with `coverage = true`)
+- `sanitize` contains `"address"`
+- `lto = true` (`/LTCG`)
+
+The linker writes a `.ilk`, which it uses to replace only the objects that changed, beside the executable.
+
+- Reason: in a build after one source is edited, the link takes most of the time. For a package of 5,000 sources, the link took 6.41 of the build's 7.54 seconds, and 1.29 seconds with `/INCREMENTAL` (cl 19.52; #875).
+- Reason: cuno removes a DLL's import library before each link ([Building a library](#building-a-library)), so the linker takes the exports to have changed and falls back to a normal link.
+- A DLL's link also gets `/ILK:` naming a file beside its PDB (`lib/<name>.ilk`). Under `/INCREMENTAL:NO` the linker deletes the `.ilk` of its output's name. Without it, the `.ilk` of the same package's executable of the same name would be deleted on every DLL link.
+- Reason: in the other three cases, the linker ignores `/INCREMENTAL` and warns on every link (LNK4075).
+- Reason: in an optimized program, every function call goes through a jump table, which changes the numbers of `cuno bench` and of profilers. So it is limited to `opt-level = 0`.
+- The `.ilk` is not recorded as an output of the step. If it is gone, the linker only falls back to a normal link, and the executable it makes is the same. When objects are added or removed, or the link options change, the linker also falls back to a normal link.
+- When `link-flags` holds `/OPT:REF` or the like, the linker also warns and ignores `/INCREMENTAL`. cuno passes the flags as written.
+- clang-cl and clang on Windows link with lld. lld has no incremental linking, so nothing changes for them.
+
 #### Response files
 
 On Windows, the arguments of a link and of an archive ([Building a library](#building-a-library)) are written to a response file rather than the command line, and only `@<file>` is passed. This is always done, whatever the length. The file is written beside the output as `<output file name>.rsp`, rewritten each time the step runs. The color flags ([`--color`](commands.md#common-options)) stay on the command line.
@@ -428,7 +448,7 @@ On Windows, the arguments of a link and of an archive ([Building a library](#bui
 - `/SUBSYSTEM:CONSOLE`: without it, the linker silently links a program that has `WinMain` and no `main` as a GUI program, with no console. Stated, the missing `main` shows up as a link error.
 - `-Xlinker`: `-Wl,` splits its value at commas, which breaks linker flags that contain one, such as `/OPT:REF,ICF`.
 - `/opt:lldlto=<n>`: with LTO, optimization runs again at link time. Unless told, lld uses level `2` whatever `opt-level` says.
-- `/INCREMENTAL:NO`: MSVC's linker links incrementally by default under `/DEBUG` and writes a `.ilk` (lld does not). This keeps the output the same whatever the compiler.
+- `/INCREMENTAL:NO`: MSVC's linker links incrementally by default under `/DEBUG`. Incremental linking is limited to the cases in [Incremental linking](#incremental-linking), and is turned off explicitly everywhere else.
 - `_HAS_EXCEPTIONS=0`: when exceptions are disabled, the standard library uses its non-throwing implementation whatever the compiler.
 - `/we4530`, `/we4541`, `-Werror=rtti`: with exceptions or RTTI disabled, clang makes `try` / `throw` and `typeid` / `dynamic_cast` errors, but cl and clang-cl only warn and build a program whose destructors do not run or that crashes at run time. These stop the build on every compiler. cl still cannot detect a `throw` without a `try`, with any flag.
 - `pedantic` asks for strict conformance, so clang and clang-cl point out `__uuidof`, which the Windows SDK's `IID_PPV_ARGS` and the like use, as an extension (an error together with `warnings-as-errors`). cl does not. On cl, `/std:c++20` and later and the C standards already include `/permissive-`, so `pedantic` differs little from `all` there.

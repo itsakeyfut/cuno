@@ -157,7 +157,7 @@ cuno build
 - **Even with `exceptions = false`, cl cannot detect a `throw` with no `try`.** cuno raises cl's warnings for exceptions being turned off to errors to stop `try` / `catch`, but a `throw` with no `try` is something no flag makes cl detect ([Build specification](../specs/build.md#rationale)).
 - **The difference between `warnings = "pedantic"` and `"all"` is small.**
   - Reason: with cl, the standard selection for C++20 and later and for C already includes `/permissive-`.
-- **The linker is `link.exe`.** With `debug-info = true`, incremental linking is turned off (`/INCREMENTAL:NO`) so that, as with lld, no `.ilk` is made.
+- **The linker is `link.exe`.** With `debug-info = true` and `opt-level = 0` (the `dev` default), it links incrementally (`/INCREMENTAL`), rewriting the previous executable to link faster. A `.ilk` appears beside the executable. A DLL's link, an optimized profile, coverage, AddressSanitizer and LTO do not use it ([Build specification](../specs/build.md#incremental-linking)).
 
 ### What it cannot do
 
