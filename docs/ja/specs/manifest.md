@@ -64,6 +64,7 @@ links = []                 # リンクするシステムライブラリ（例: [
 lib-dirs = []              # ライブラリの検索パス
 link-flags = []            # リンカにそのまま渡すフラグ
 runtime = "dynamic"        # C ランタイムのリンク方式（dynamic / static）
+linker = "default"         # Linux のリンカ（default / mold / lld）
 exceptions = true          # C++ の例外を使うか（true / false）
 rtti = true                # C++ の RTTI を使うか（true / false）
 precompiled-header = ""    # プリコンパイルヘッダ（任意）
@@ -259,6 +260,7 @@ clang = ">=17"
 | `lib-dirs` | `[]` | ライブラリの検索パス |
 | `link-flags` | `[]` | リンカにそのまま渡すフラグ（逃げ道）。空の文字列はエラー（終了コード 3） |
 | `runtime` | `"dynamic"` | C ランタイムのリンク方式 |
+| `linker` | `"default"` | Linux の GCC と Clang でリンクに使うリンカ（[ビルドの仕様](build.md#linux-のリンカ)） |
 | `exceptions` | `true` | C++ の例外を使うか（C では無視） |
 | `rtti` | `true` | C++ の RTTI を使うか（C では無視） |
 | `precompiled-header` | なし | プリコンパイルヘッダとして扱うヘッダのパス（パッケージのルートから。[ビルドの仕様](build.md#ビルド設定)） |
@@ -294,6 +296,16 @@ clang = ">=17"
 |---|---|
 | `dynamic` | C ランタイムを DLL としてリンクする。既定値。全プロファイルでリリース版の C ランタイムを使う（デバッグ版は既定にしない。理由は [ビルドの仕様](build.md#設定とフラグの対応)） |
 | `static` | C ランタイムを実行ファイルに取り込む。配布時にランタイムの同梱が不要になる |
+
+`linker` の値:
+
+| 値 | 意味 |
+|---|---|
+| `default` | ドライバの既定のリンカ（システムの `ld`）でリンクする。既定値 |
+| `mold` | mold でリンクする。GCC 12.1 以上か Clang。ソースを 1 つ直したビルドのリンクが速い |
+| `lld` | lld でリンクする |
+
+`mold` と `lld` は、Linux に向けたビルドでだけ書ける。ほかの OS にも向けるプロジェクトは `[platform.linux.build]` に書く。どちらのリンカも、静的ライブラリの探し方などが GNU の `ld` と違い、同じプログラムを作るとは限らない（[ビルドの仕様](build.md#linux-のリンカ)）。
 
 `exceptions`:
 

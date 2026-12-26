@@ -424,17 +424,47 @@ The linker writes a `.ilk`, which it uses to replace only the objects that chang
 
 #### The linker on Linux
 
-With GCC and Clang on Linux, a link with `lto = false` and no `sanitize` uses a fast linker when one is found. If `ld.mold` is on `PATH`, `-fuse-ld=mold` is given; otherwise, if `ld.lld` is, `-fuse-ld=lld`. If neither is, nothing is given and the system's `ld` links. A link with `lto = true` or with `sanitize` stays with the system's `ld`, with GCC and with Clang, whether or not mold or lld is installed.
+With GCC and Clang on Linux, links use the linker chosen with `[build] linker` ([Configuration files specification](manifest.md#build)). `"mold"` gives `-fuse-ld=mold` and `"lld"` gives `-fuse-ld=lld` to every link of the package (executables, `shared` libraries, test executables). The `shared` libraries of cuno-format dependencies are linked with the root's `linker` too ([Dependencies specification](dependencies.md#building-together-with-dependencies)). The default, `"default"`, gives nothing, and the driver's default linker (the system's `ld`) links.
 
-- GCC before 12.1 does not accept `-fuse-ld=mold`, so mold is skipped and lld is looked for.
-- `cuno doctor` shows which linker is used ([What `cuno doctor` prints](commands.md#what-cuno-doctor-prints)). There is no setting to choose it.
-- `-fuse-ld` is part of the link's command line, so installing or removing mold or lld relinks on the next build.
-- The links of recipes (dependencies built with CMake) are not changed. They keep CMake's default linker.
-- Reason: in a build after editing one source, the link with the system's `ld` takes most of the time. In a package of 5,000 sources, the link took 17.02 s of a 19.22 s build with GCC and 12.91 s of 14.65 s with Clang; with mold it took 2.58 s and 1.74 s, and with lld 2.98 s and 1.74 s (Ubuntu 24.04, GCC 13.3, Clang 18.1.3, mold 2.30.0, lld 18.1.3; #875). With every linker, gdb stopped in the edited source, printed variables and stepped.
-- Reason: mold comes first because it is as fast as lld or faster, and it linked in every combination tried (LTO, AddressSanitizer, coverage). lld fails GCC's LTO links.
-- Reason: sanitizer links are left unchanged because, with Clang's AddressSanitizer, a program that loads a sanitized shared library and is linked with mold has `__start_asan_globals` and `__stop_asan_globals` left undefined, and its link or its start fails (mold 2.30; lld and GNU `ld` work). The same rule holds for every compiler and every sanitizer.
-- Reason: LTO links are left unchanged because Clang's LTO optimization level is decided along the path that was verified (the system's `ld` and `LLVMgold.so`).
-- Reason: the link falls back to the system's `ld` when neither is installed because some systems have neither mold nor lld (Ubuntu 24.04's `clang` package does not include lld).
+- The chosen linker is used in LTO and sanitizer profiles too. To change it per profile, write it in `[profile.<name>.build] linker`.
+- The linker is looked for in the driver's order: first in the driver's own directories (the driver is asked with `-print-prog-name=ld.mold` / `-print-prog-name=ld.lld`), then on `PATH`. When it is not found, it is an error before the build (exit code 3).
+
+```text
+error: linker = "mold" was chosen, but gcc cannot find ld.mold
+help: install mold, or set linker = "default"
+```
+
+- `"mold"` with GCC before 12.1 is an error (exit code 3). That GCC does not accept `-fuse-ld=mold`.
+
+```text
+error: linker = "mold" needs GCC 12.1 or later; gcc is 11.4.0
+help: set linker = "lld", or use a newer GCC
+```
+
+- With GCC, `lto = true` and `"lld"` on the same link is an error (exit code 3). lld cannot read GCC's LTO objects, and the link fails with an unclear error.
+
+```text
+error: linker = "lld" cannot link GCC's LTO objects (lto = true in profile `release`)
+help: set linker = "mold" or "default" for this profile, in [profile.release.build]
+```
+
+- A value other than `"default"` in effect in a build for a target other than Linux is an error (exit code 3).
+
+```text
+error: linker = "mold" is only for GCC and Clang on Linux
+help: write it in [platform.linux.build]
+```
+
+- `cuno doctor` shows the chosen linker ([What `cuno doctor` prints](commands.md#what-cuno-doctor-prints)).
+- `-fuse-ld` is part of the link's command line, so changing the setting relinks on the next build.
+- The links of recipes (dependencies built with CMake) are not changed. A recipe links with its own CMake's default linker.
+- Reason: in a build after editing one source, the link with the system's `ld` takes most of the time. In a package of 5,000 sources, the link took 17.02 s of a 19.22 s build with GCC and 12.91 s of 14.65 s with Clang; with mold it took 2.58 s and 1.74 s, and with lld 2.98 s and 1.74 s (Ubuntu 24.04, GCC 13.3, Clang 18.1.3, mold 2.30.0, lld 18.1.3; #875).
+- Reason: an installed linker is not used automatically, because mold and lld do not always make the same program as GNU `ld` (checked with mold 2.30 and lld 18.1.3).
+  - When two static libraries define the same function, GNU `ld` and mold or lld pick different definitions. None of them warns.
+  - When linking against a shared library with a function that cannot be resolved, GNU `ld` and lld fail the link, but mold lets the link through and the program stops while running.
+  - Choosing automatically would make different programs from the same `Cuno.toml` on a machine with mold installed and one without (CI, for example). Written in `Cuno.toml`, the linker is the same for everyone who builds the project, and its absence is an error.
+- Reason: the same linker is used for LTO and sanitizers too, so that the linker does not change silently with the profile and the differences above do not show up between dev and release. With Clang's AddressSanitizer, a program that loads a sanitized shared library fails to start when linked with mold (`__start_asan_globals` is left undefined; mold 2.30). In that profile, write `linker = "default"` or `"lld"`.
+- Reason: the linker is looked for in the driver's order because the driver looks in its own directories before `PATH`. If cuno searched only `PATH`, the link could use a different linker from the one shown. `PATH` is searched too because GCC does not name, with `-print-prog-name`, a linker outside its own directories, and uses one from `PATH` when it links (checked with GCC 13).
 
 #### Response files
 
@@ -467,7 +497,7 @@ On Windows, the arguments of a link and of an archive ([Building a library](#bui
 - `/we4530`, `/we4541`, `-Werror=rtti`: with exceptions or RTTI disabled, clang makes `try` / `throw` and `typeid` / `dynamic_cast` errors, but cl and clang-cl only warn and build a program whose destructors do not run or that crashes at run time. These stop the build on every compiler. cl still cannot detect a `throw` without a `try`, with any flag.
 - `pedantic` asks for strict conformance, so clang and clang-cl point out `__uuidof`, which the Windows SDK's `IID_PPV_ARGS` and the like use, as an extension (an error together with `warnings-as-errors`). cl does not. On cl, `/std:c++20` and later and the C standards already include `/permissive-`, so `pedantic` differs little from `all` there.
 - `-fuse-ld=lld`: without it, clang-cl uses `link.exe` and refuses LTO.
-  - On Linux it is given only when lld is found ([The linker on Linux](#the-linker-on-linux)). `/opt:lldlto` is lld-link's syntax and is not given on Linux: GNU `ld` reads it as the name of an input file, failing the link.
+  - On Linux it is given only when `linker = "lld"` is chosen ([The linker on Linux](#the-linker-on-linux)). `/opt:lldlto` is lld-link's syntax and is not given on Linux: GNU `ld` reads it as the name of an input file, failing the link.
 - `debug-info` does not use `/Zi`, because PDB writes conflict in parallel builds and it cannot be cached by sccache. `clang -g` emits CodeView and links as with `/DEBUG`.
 - `opt-level = 1` is `/O2` on MSVC, which has no equivalent level.
 - The debug C runtime (`/MDd`) is not the default, because mixing it with prebuilt dependencies causes link errors (the same policy as Rust).

@@ -64,6 +64,7 @@ links = []                 # System libraries to link (e.g. ["d3d12", "dxgi"])
 lib-dirs = []              # Library search paths
 link-flags = []            # Flags passed to the linker as-is
 runtime = "dynamic"        # How the C runtime is linked (dynamic / static)
+linker = "default"         # The linker on Linux (default / mold / lld)
 exceptions = true          # Whether to use C++ exceptions (true / false)
 rtti = true                # Whether to use C++ RTTI (true / false)
 precompiled-header = ""    # Precompiled header (optional)
@@ -259,6 +260,7 @@ Values of `compiler`:
 | `lib-dirs` | `[]` | Library search paths |
 | `link-flags` | `[]` | Flags passed to the linker as-is (escape hatch). An empty string is an error (exit code 3) |
 | `runtime` | `"dynamic"` | How the C runtime is linked |
+| `linker` | `"default"` | The linker used for links with GCC and Clang on Linux ([Build specification](build.md#the-linker-on-linux)) |
 | `exceptions` | `true` | Whether to use C++ exceptions (ignored for C) |
 | `rtti` | `true` | Whether to use C++ RTTI (ignored for C) |
 | `precompiled-header` | none | Path of the header to treat as the precompiled header (from the package root; [Build specification](build.md#build-settings)) |
@@ -294,6 +296,16 @@ Values of `runtime`:
 |---|---|
 | `dynamic` | Links the C runtime as a DLL. Default. All profiles use the release C runtime (the debug one is not the default; the reason is in [Build specification](build.md#settings-and-flags)) |
 | `static` | Embeds the C runtime in the executable. No need to ship the runtime when distributing |
+
+Values of `linker`:
+
+| Value | Meaning |
+|---|---|
+| `default` | Links with the driver's default linker (the system's `ld`). Default |
+| `mold` | Links with mold. GCC 12.1 or later, or Clang. Links fast in a build after editing one source |
+| `lld` | Links with lld |
+
+`mold` and `lld` can be written only for builds that target Linux. A project that also targets other OSes writes them in `[platform.linux.build]`. Both linkers differ from GNU `ld` in things such as how static libraries are searched, and do not always make the same program ([Build specification](build.md#the-linker-on-linux)).
 
 `exceptions`:
 

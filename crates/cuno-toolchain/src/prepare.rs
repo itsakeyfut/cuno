@@ -10,12 +10,11 @@ use cuno_core::Env;
 use cuno_core::child::{Child, ChildEnv, child_env};
 
 use crate::compiler::CompilerKind;
-use crate::flags::ElfLinker;
 use crate::gcc::Gcc;
 use crate::llvm::{ExplicitPaths, LlvmTool, Tool, find_llvm_tools};
 use crate::msvc::{self, Registry, VsInstallation, WindowsSdk};
 use crate::select::{Found, Selected};
-use crate::{HostOs, Runner, Target, TargetOs, ToolchainError, Version};
+use crate::{HostOs, Runner, Target, TargetOs, ToolchainError};
 
 /// What a command looks for: the compilers it may select and the LLVM
 /// tools it runs besides them. Nothing else is looked up or run, a path
@@ -277,9 +276,6 @@ pub struct Prepared {
     /// for any other compiler, or when the runtime is missing or ignores
     /// them, and the static runtime is linked.
     pub sanitizer_runtime: Option<PathBuf>,
-    /// The linker a GCC or Clang link uses on Linux ([`elf_linker`]);
-    /// [`ElfLinker::System`] for any other compiler or target.
-    pub elf_linker: ElfLinker,
 }
 
 impl Prepared {
@@ -482,7 +478,6 @@ pub fn prepare(
         let sanitizer_runtime = crate::flags::shared_sanitizer_runtime(target, selected.kind)
             .then(|| sanitizer_runtime(&selected.executable, &env, run))
             .flatten();
-        let elf_linker = elf_linker(selected.kind, selected.version, target, &env, host);
         return Ok(Prepared {
             env,
             user_path: given_path,
@@ -493,7 +488,6 @@ pub fn prepare(
             bundled_include: None,
             macos_identity,
             sanitizer_runtime,
-            elf_linker,
         });
     };
     let sdk = msvc::find_windows_sdk(env, registry)?;
@@ -517,68 +511,7 @@ pub fn prepare(
         bundled_include,
         macos_identity: Vec::new(),
         sanitizer_runtime: None,
-        elf_linker: ElfLinker::System,
     })
-}
-
-/// Whether a link by `kind` for `target` uses the linker [`elf_linker`]
-/// finds: GCC's and Clang's on Linux, which `cuno doctor` reports.
-pub fn chooses_elf_linker(kind: CompilerKind, target: Target) -> bool {
-    target.os() == TargetOs::Linux && matches!(kind, CompilerKind::Gcc | CompilerKind::Clang)
-}
-
-/// The linker a link by `kind` uses on `target`: on Linux, for GCC and
-/// Clang, `ld.mold` when it is on `PATH`, else `ld.lld`, else the system's
-/// `ld`. GCC before 12.1 does not take `-fuse-ld=mold`, so it skips mold
-/// (`docs/en/specs/build.md`, "The linker on Linux").
-pub fn elf_linker(
-    kind: CompilerKind,
-    version: Version,
-    target: Target,
-    env: &Env,
-    host: HostOs,
-) -> ElfLinker {
-    if !chooses_elf_linker(kind, target) {
-        return ElfLinker::System;
-    }
-    let takes_mold = kind != CompilerKind::Gcc || (version.major, version.minor) >= (12, 1);
-    if takes_mold && let Some(path) = env.find_program(&["ld.mold"], host) {
-        return ElfLinker::Mold(path);
-    }
-    match env.find_program(&["ld.lld"], host) {
-        Some(path) => ElfLinker::Lld(path),
-        None => ElfLinker::System,
-    }
-}
-
-/// What `cuno doctor` says links on Linux: `mold 2.30.0 (/usr/bin/ld.mold)`,
-/// `lld 18.1.3 (/usr/bin/ld.lld)`, or the system's `ld`; the version is the
-/// first number on the linker's `--version` line, and is left out when it
-/// cannot be read (`docs/en/specs/commands.md`, "What `cuno doctor`
-/// prints").
-pub fn linker_line(linker: &ElfLinker, env: &Env, run: &dyn Runner) -> String {
-    let (name, path) = match linker {
-        ElfLinker::Mold(path) => ("mold", path),
-        ElfLinker::Lld(path) => ("lld", path),
-        ElfLinker::System => return "the system's ld (neither mold nor lld found)".to_owned(),
-    };
-    let cwd = path.parent().unwrap_or(Path::new("."));
-    let version = run
-        .run_in(path, &[OsStr::new("--version")], env, cwd)
-        .ok()
-        .filter(|output| output.success)
-        .and_then(|output| {
-            let text = String::from_utf8_lossy(&output.stdout).into_owned();
-            let first = text.lines().next()?.to_owned();
-            first
-                .split_whitespace()
-                .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))
-                .map(str::to_owned)
-        });
-    match version {
-        Some(version) => format!("{name} {version} ({})", path.display()),
-        None => format!("{name} ({})", path.display()),
-    }
 }
 
 /// Where `selected`, a Clang or clang-cl, keeps the headers it ships
@@ -723,7 +656,6 @@ mod tests {
             bundled_include: None,
             macos_identity: Vec::new(),
             sanitizer_runtime: None,
-            elf_linker: ElfLinker::System,
         };
         assert_eq!(
             with_toolset.include_dirs(),
@@ -739,7 +671,6 @@ mod tests {
             bundled_include: None,
             macos_identity: Vec::new(),
             sanitizer_runtime: None,
-            elf_linker: ElfLinker::System,
         };
         assert!(without.include_dirs().is_empty());
     }
@@ -762,7 +693,6 @@ mod tests {
             bundled_include: None,
             macos_identity: Vec::new(),
             sanitizer_runtime: None,
-            elf_linker: ElfLinker::System,
         };
         let env = Env::from_pairs(
             [
@@ -802,7 +732,6 @@ mod tests {
             bundled_include: None,
             macos_identity: Vec::new(),
             sanitizer_runtime: None,
-            elf_linker: ElfLinker::System,
         };
         let gcc13 = prepared(&["/usr/include/c++/13", "/usr/include"]);
         let gcc14 = prepared(&["/usr/include/c++/14", "/usr/include"]);
@@ -2002,7 +1931,6 @@ End of search list.
             bundled_include: None,
             macos_identity: got,
             sanitizer_runtime: None,
-            elf_linker: ElfLinker::System,
         };
         assert!(prepared.identity("16.0.0").ends_with(&want));
     }
@@ -2031,84 +1959,5 @@ End of search list.
         assert!(shown.contains("relative/sdk"), "{shown}");
         let env = macos_sdk(Env::default(), HostOs::Macos, &Names("/sdk/MacOSX.sdk\n")).unwrap();
         assert_eq!(env.get("SDKROOT"), Some(OsStr::new("/sdk/MacOSX.sdk")));
-    }
-
-    /// On Linux, GCC and Clang link with `ld.mold` when it is on `PATH`,
-    /// else `ld.lld`, else the system's `ld`; GCC before 12.1 skips mold;
-    /// nothing else looks (`docs/en/specs/build.md`, "The linker on Linux").
-    /// The files are found as a Windows host finds programs, by name, so
-    /// the test runs on any machine.
-    ///
-    /// Mutations run, each making this test fail:
-    /// - look for lld first
-    /// - drop GCC's version check, or compare the major version alone
-    /// - look on macOS too
-    #[test]
-    fn linux_links_with_mold_then_lld_then_the_system_s_ld() {
-        let root = tempfile::tempdir().unwrap();
-        let mold = root.path().join("mold");
-        let lld = root.path().join("lld");
-        for (dir, name) in [(&mold, "ld.mold"), (&lld, "ld.lld")] {
-            std::fs::create_dir(dir).unwrap();
-            std::fs::write(dir.join(name), "").unwrap();
-        }
-        let env = |dirs: &[&Path]| {
-            let path = std::env::join_paths(dirs).unwrap();
-            Env::from_pairs([("PATH".into(), path)], NameCase::Insensitive)
-        };
-        let version = |major, minor| Version {
-            major,
-            minor,
-            patch: 0,
-        };
-        let linux = Target::native(HostOs::Linux).unwrap();
-        let macos = Target::native(HostOs::Macos).unwrap();
-        let found = |kind, v, target, dirs: &[&Path]| {
-            elf_linker(kind, v, target, &env(dirs), HostOs::Windows)
-        };
-        let both = [lld.as_path(), mold.as_path()];
-        let gcc13 = version(13, 3);
-        assert_eq!(
-            found(CompilerKind::Gcc, gcc13, linux, &both),
-            ElfLinker::Mold(mold.join("ld.mold"))
-        );
-        assert_eq!(
-            found(CompilerKind::Clang, version(18, 1), linux, &both),
-            ElfLinker::Mold(mold.join("ld.mold"))
-        );
-        assert_eq!(
-            found(CompilerKind::Gcc, gcc13, linux, &[lld.as_path()]),
-            ElfLinker::Lld(lld.join("ld.lld"))
-        );
-        assert_eq!(
-            found(CompilerKind::Gcc, gcc13, linux, &[]),
-            ElfLinker::System
-        );
-        for old in [version(11, 4), version(12, 0)] {
-            assert_eq!(
-                found(CompilerKind::Gcc, old, linux, &both),
-                ElfLinker::Lld(lld.join("ld.lld")),
-                "{old:?}"
-            );
-        }
-        assert_eq!(
-            found(CompilerKind::Gcc, version(12, 1), linux, &both),
-            ElfLinker::Mold(mold.join("ld.mold"))
-        );
-        assert_eq!(
-            found(CompilerKind::Clang, version(18, 1), macos, &both),
-            ElfLinker::System
-        );
-        for kind in [
-            CompilerKind::Msvc,
-            CompilerKind::ClangCl,
-            CompilerKind::AppleClang,
-        ] {
-            assert_eq!(
-                found(kind, gcc13, linux, &both),
-                ElfLinker::System,
-                "{kind:?}"
-            );
-        }
     }
 }

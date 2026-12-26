@@ -733,7 +733,7 @@ error: --target is not supported yet
 ```
 
 - `Selected`: 選ばれたコンパイラ、そのバージョン、選ばれた理由（`--compiler`、`CUNO_COMPILER`、設定ファイルのどれか、または `automatic selection`）。次の行に実行ファイルの場所。
-- `Using`: 使う MSVC のツールセット（cl のバージョンと Visual Studio の場所。MSVC を選んだときは `Selected` の行が兼ねる）と Windows SDK。Linux で GCC か Clang を選んだときは、リンクに使うリンカ（`Using linker mold 2.30.0 (/usr/bin/ld.mold)`。どちらもなければ `Using linker the system's ld (neither mold nor lld found)`。[ビルドの仕様](build.md#linux-のリンカ)）。終了コードには影響しない。
+- `Using`: 使う MSVC のツールセット（cl のバージョンと Visual Studio の場所。MSVC を選んだときは `Selected` の行が兼ねる）と Windows SDK。Linux で `[build] linker` に `"mold"` か `"lld"` を選んだときは、そのリンカ（`dev` プロファイルで決まる値。`Using linker mold 2.30.0 (/usr/bin/ld.mold)`。場所はドライバが見つけたもの。[ビルドの仕様](build.md#linux-のリンカ)）。ドライバが見つけられなければ、ビルドと同じエラーを問題として出す。
 - `Accepted`: Clang を選んだとき、MSVC 標準ライブラリがそれを受け付けたこと（[ツールチェーンの仕様](toolchain.md#コンパイラの最低バージョン)）。
 - `Found`: clang-format と clang-tidy。
 - `Info`: 選ぼうとしたもの以外のコンパイラ。そのコンパイラを選んだら使われるもののバージョン、見つからなければ `not found`、見つかったが使えなければ `not usable` とその理由（cuno の最低バージョンを満たさない、など）。
@@ -742,12 +742,11 @@ error: --target is not supported yet
   - 終了コードに影響しない。ただし `[toolchain.paths]` に書いたものが使えない場合は、`Info` の代わりに問題として出す。
     - 理由: そのコンパイラに切り替えたときに初めて分かるのを防ぐため。
 
-Linux では MSVC のツールセットも Windows SDK も使わないので、`Using` の行はリンカの 1 行だけで、`Accepted` の行は出ない。`Info` の行は gcc と clang だけ（msvc と clang-cl は Linux で使えない。[ツールチェーンの仕様](toolchain.md#linux)）。
+Linux では MSVC のツールセットも Windows SDK も使わないので、`Using` の行はリンカを選んだときの 1 行だけで、`Accepted` の行は出ない。`Info` の行は gcc と clang だけ（msvc と clang-cl は Linux で使えない。[ツールチェーンの仕様](toolchain.md#linux)）。
 
 ```text
     Selected gcc 13.3.0 (automatic selection)
              /usr/bin/gcc
-       Using linker mold 2.30.0 (/usr/bin/ld.mold)
        Found clang-format 18.1.3
        Found clang-tidy 18.1.3
         Info clang 18.1.3 (not selected)

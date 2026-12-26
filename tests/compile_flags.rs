@@ -195,7 +195,6 @@ fn build(
         run_dirs: &[],
         sanitizer_dir: None,
         coverage: false,
-        elf_linker: &cuno_toolchain::flags::ElfLinker::System,
     };
     run(
         &kind.link_driver(windows(), program, cxx),
@@ -628,7 +627,6 @@ fn console_is_stated_and_the_runtime_is_the_ones_asked_for() {
             run_dirs: &[],
             sanitizer_dir: None,
             coverage: false,
-            elf_linker: &cuno_toolchain::flags::ElfLinker::System,
         };
         let exe = dir.path().join("main.exe");
         let linked = run(

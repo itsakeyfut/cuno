@@ -17,7 +17,7 @@ use cuno_core::scratch;
 use cuno_core::{CunoError, Env, Shell};
 use cuno_manifest::{Lang, LibKind, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
-use cuno_toolchain::flags::{ElfLinker, Mode, ToolContext, check_standard};
+use cuno_toolchain::flags::{Mode, ToolContext, check_standard};
 use cuno_toolchain::gcc::find_gcc;
 use cuno_toolchain::llvm::{LlvmTool, Tool};
 
@@ -734,17 +734,6 @@ pub fn steps(
     if let Some(sdk) = &prepared.sdk {
         sink.status("Using", format!("Windows SDK {}", sdk.version));
     }
-    // The linker the build's links use: on Linux, for GCC and Clang
-    // (`docs/en/specs/build.md`, "The linker on Linux").
-    if prepare::chooses_elf_linker(selected.kind, target) {
-        sink.status(
-            "Using",
-            format!(
-                "linker {}",
-                prepare::linker_line(&prepared.elf_linker, &prepared.env, runner)
-            ),
-        );
-    }
 
     // The probe compiles with the build's include path, so its command line
     // is the build's. The headers are written there only later, by the
@@ -1050,9 +1039,6 @@ pub struct Toolchain<'a> {
     /// Where Linux clang's shared sanitizer runtime is, when it is used
     /// (`cuno_toolchain::prepare::Prepared::sanitizer_runtime`).
     pub sanitizer_runtime: Option<&'a Path>,
-    /// The linker a GCC or Clang link uses on Linux
-    /// (`cuno_toolchain::prepare::Prepared::elf_linker`).
-    pub elf_linker: &'a ElfLinker,
 }
 
 impl<'a> Toolchain<'a> {
@@ -1070,7 +1056,6 @@ impl<'a> Toolchain<'a> {
             bundled_include: prepared.bundled_include.clone(),
             identity: prepared.identity(&version),
             sanitizer_runtime: prepared.sanitizer_runtime.as_deref(),
-            elf_linker: &prepared.elf_linker,
         }
     }
 }
@@ -1193,7 +1178,6 @@ mod tests {
     fn prepared() -> Prepared {
         Prepared {
             sanitizer_runtime: None,
-            elf_linker: cuno_toolchain::flags::ElfLinker::System,
             env: Env::from_pairs(
                 [("INCLUDE".into(), "C:/msvc/include;C:/sdk/ucrt".into())],
                 NameCase::Insensitive,
