@@ -2573,3 +2573,116 @@ fn an_msvc_dev_build_links_its_executable_incrementally_and_its_dll_in_full() {
         assert!(debug.join("shr.ilk").is_file(), "the executable's .ilk");
     }
 }
+
+/// Writes `value` into `source` and dates it back past the settle window,
+/// so the next build sees the edit at once and builds follow each other
+/// within a second or two.
+fn edit_now(source: &std::path::Path, text: &str) {
+    std::fs::write(source, text).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(source)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3))
+        .unwrap();
+}
+
+/// A path dependency edited and rebuilt again and again, as fast as the
+/// builds go, reaches the program every time on MSVC. link.exe tells a
+/// library member's change by a time to the second, so cuno removes the
+/// `.ilk` when a library changed and the link is a full one
+/// (`docs/en/specs/build.md`, "Incremental linking").
+///
+/// Mutation: never remove the `.ilk`; this test fails (six of eight
+/// builds were stale by hand). The builds must follow within the same
+/// second for the mutation to show, which a slow machine may not do.
+#[test]
+#[cfg(windows)]
+fn a_path_dependency_rebuilt_in_quick_succession_reaches_the_program_on_msvc() {
+    if !here(Compiler::Msvc) {
+        return;
+    }
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"lib\" }\n",
+        )
+        .file(
+            "lib/Cuno.toml",
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[lib]\n",
+        )
+        .file("lib/include/lib.h", "#pragma once\nint two();\n")
+        .file("lib/src/two.cpp", "int two() { return 0; }\n")
+        .file(
+            "src/main.cpp",
+            "#include <cstdio>\n#include <lib.h>\nint main() { std::printf(\"%d\\n\", two()); }\n",
+        );
+    let first = project.cuno(&["build", "--compiler", "msvc"]);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
+    let program = project.path().join("target/debug/app.exe");
+    let source = project.path().join("lib/src/two.cpp");
+    for value in 1..=8 {
+        edit_now(&source, &format!("int two() {{ return {value}; }}\n"));
+        let build = project.cuno(&["build", "--compiler", "msvc"]);
+        assert_eq!(build.code, Some(0), "{}", build.stderr);
+        let run = project.run(&program, &[]);
+        assert_eq!(run.stdout.trim(), value.to_string(), "edit {value}");
+    }
+}
+
+/// A library of `links` found in `lib-dirs`, rebuilt outside the project
+/// again and again, reaches the program every time on MSVC: cuno sees its
+/// content change wherever it was built (`docs/en/specs/build.md`,
+/// "Incremental linking").
+///
+/// Mutation: never remove the `.ilk`; this test fails (eight of ten were
+/// stale by hand). As above, it needs builds within the same second.
+#[test]
+#[cfg(windows)]
+fn a_prebuilt_library_rebuilt_in_quick_succession_reaches_the_program_on_msvc() {
+    if !here(Compiler::Msvc) {
+        return;
+    }
+    let maker = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"pre\"\nversion = \"0.1.0\"\n\n[lib]\n",
+        )
+        .file("include/pre.h", "#pragma once\nint pvalue();\n")
+        .file("src/pre.cpp", "int pvalue() { return 0; }\n");
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\nlib-dirs = [\"prebuilt\"]\nlinks = [\"pre\"]\n",
+        )
+        .file(
+            "src/main.cpp",
+            "#include <cstdio>\nint pvalue();\nint main() { std::printf(\"%d\\n\", pvalue()); }\n",
+        );
+    let prebuilt = project.path().join("prebuilt");
+    std::fs::create_dir_all(&prebuilt).unwrap();
+    let make = |value: i32| {
+        edit_now(
+            &maker.path().join("src/pre.cpp"),
+            &format!("int pvalue() {{ return {value}; }}\n"),
+        );
+        let made = maker.cuno(&["build", "--compiler", "msvc"]);
+        assert_eq!(made.code, Some(0), "{}", made.stderr);
+        std::fs::copy(
+            maker.path().join("target/debug/lib/pre.lib"),
+            prebuilt.join("pre.lib"),
+        )
+        .unwrap();
+    };
+    make(0);
+    let first = project.cuno(&["build", "--compiler", "msvc"]);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
+    let program = project.path().join("target/debug/app.exe");
+    for value in 1..=8 {
+        make(value);
+        let build = project.cuno(&["build", "--compiler", "msvc"]);
+        assert_eq!(build.code, Some(0), "{}", build.stderr);
+        let run = project.run(&program, &[]);
+        assert_eq!(run.stdout.trim(), value.to_string(), "rebuild {value}");
+    }
+}
