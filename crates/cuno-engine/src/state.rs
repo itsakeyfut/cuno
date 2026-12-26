@@ -542,6 +542,27 @@ impl Records {
         Some(UpToDate { printed })
     }
 
+    /// The inputs of `step`'s record whose content is no longer what was
+    /// recorded, or that cannot be read; `None` when there is no record.
+    /// Read before the step runs, while its record is still there.
+    pub fn changed_inputs(&self, step: &Step) -> Option<Vec<PathBuf>> {
+        let text = fs::read_to_string(state_path(&step.output)).ok()?;
+        let record = {
+            let mut paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
+            parse(&text, &mut |path| paths.id(Path::new(path)))?
+        };
+        Some(
+            (record.inputs.iter())
+                .filter(|&&(id, recorded)| {
+                    let path = self.path_of(id);
+                    self.stamp_of(id, &path)
+                        .map_or(true, |now| now.hash != recorded.hash)
+                })
+                .map(|&(id, _)| self.path_of(id).to_path_buf())
+                .collect(),
+        )
+    }
+
     /// Removes `step`'s record, and what it printed last time, before it
     /// runs, so a step that then fails has none and runs again next time,
     /// and one that then prints nothing shows no stale output.
@@ -1506,6 +1527,39 @@ mod tests {
         }
     }
 
+    /// `changed_inputs` names the recorded inputs whose content changed or
+    /// that are gone, none when nothing changed, and returns `None` for a
+    /// step without a record; a time that moved with the same content is no
+    /// change (`docs/en/specs/build.md`, "Incremental linking").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - answer an empty list without a record
+    /// - compare times instead of content
+    /// - leave out an input that cannot be read
+    #[test]
+    fn changed_inputs_names_what_changed_since_the_record() {
+        let (case, _) = recorded();
+        assert_eq!(fresh().changed_inputs(&case.step), Some(Vec::new()));
+        set_time(&case.input, 2_000);
+        assert_eq!(
+            fresh().changed_inputs(&case.step),
+            Some(Vec::new()),
+            "time only"
+        );
+        fs::write(&case.input, "int edited and longer;").unwrap();
+        let changed = fresh().changed_inputs(&case.step).unwrap();
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert!(fresh().same_file(&changed[0], &case.input), "{changed:?}");
+        fs::remove_file(&case.input).unwrap();
+        assert_eq!(
+            fresh().changed_inputs(&case.step).map(|c| c.len()),
+            Some(1),
+            "gone"
+        );
+        fs::remove_file(state_path(&case.step.output)).unwrap();
+        assert_eq!(fresh().changed_inputs(&case.step), None, "no record");
+    }
+
     /// A build judges a file by what it first saw: an edit during the
     /// build is not seen by its later checks.
     ///
@@ -1568,6 +1622,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         };
         let records = fresh();
         records
@@ -2793,6 +2848,7 @@ mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         }
     }
 

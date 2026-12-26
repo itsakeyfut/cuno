@@ -200,6 +200,27 @@ pub struct Step {
     /// arguments, which are not part of the command it is judged by
     /// (`docs/en/specs/build.md`, "Parallelism and priority").
     pub whole_machine: Option<OsString>,
+    /// For a link that rewrites its previous output (MSVC's incremental
+    /// link), the file to remove before it runs and the libraries whose
+    /// change calls for that; `None` for every other step.
+    pub incremental: Option<Incremental>,
+}
+
+/// The linker's `.ilk` of an incremental link, and the libraries that
+/// make cuno remove it so the link is a full one.
+///
+/// link.exe tells a static library member's change by the compile time in
+/// the object, to the second, and misses a library rebuilt within the same
+/// second. A link whose library changed since its record therefore starts
+/// without its `.ilk` (`docs/en/specs/build.md`, "Incremental linking").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Incremental {
+    /// The linker's own record of the previous link, removed to make it
+    /// link in full.
+    pub ilk: PathBuf,
+    /// The `.lib` files the link reads, import libraries included,
+    /// whichever step or tool made them.
+    pub libraries: Vec<PathBuf>,
 }
 
 // Defined in `cuno-core`, which `cuno-toolchain` chooses it from too; here

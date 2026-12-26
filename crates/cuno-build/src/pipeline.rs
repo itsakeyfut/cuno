@@ -2366,6 +2366,7 @@ pub(crate) mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         })
     }
 
@@ -2388,6 +2389,7 @@ pub(crate) mod tests {
             dependency: Vec::new(),
             response: None,
             whole_machine: None,
+            incremental: None,
         }
     }
 
@@ -2434,6 +2436,7 @@ pub(crate) mod tests {
         shell.configure(None, true);
         let whole = Step {
             whole_machine: Some("--parallel".into()),
+            incremental: None,
             args: vec!["--build".into(), "b".into()],
             ..step_of("app")
         };
