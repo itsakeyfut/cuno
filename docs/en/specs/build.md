@@ -410,8 +410,14 @@ With MSVC, an executable's link with `debug-info = true` and `opt-level = 0` get
 - a link that gets `/PROFILE` (a test executable with `coverage = true`)
 - `sanitize` contains `"address"`
 - `lto = true` (`/LTCG`)
+- `link-flags` holds an option that makes the linker stop linking incrementally (`/OPT:REF`, `/OPT:ICF`, `/OPT:LBR`, `/ORDER:`, `/LTCG`, `/PROFILE`, in any case)
 
 The linker writes a `.ilk`, which it uses to replace only the objects that changed, beside the executable.
+
+When the contents of any static library the link reads (the libraries of dependency packages and workspace members, of recipes, and of `links` found in `lib-dirs`) changed since the previous link, cuno removes the `.ilk` before linking. The linker then falls back to a normal link.
+
+- Reason: the linker decides whether an object inside a static library changed from the compile's time written in the object, to the second. A change to a library rebuilt within the same second is missed, and the program keeps the old code (#1117). Editing a dependency library and building at once, eight times in a row, left it stale 6 times; a `lib-dirs` library rebuilt outside cuno was stale 8 times in 10. cuno records and compares a library's contents, so it sees the change wherever the library was built. Objects passed to the link directly were never missed in the same test.
+- Reason: `/Brepro`, which makes an object's time a value decided by its contents, is not used. It turns `__DATE__`, `__TIME__` and `__TIMESTAMP__` into `"1"`, and does nothing for libraries cuno does not compile.
 
 - Reason: in a build after one source is edited, the link takes most of the time. For a package of 5,000 sources, the link took 6.41 of the build's 7.54 seconds, and 1.29 seconds with `/INCREMENTAL` (cl 19.52; #875).
 - Reason: cuno removes a DLL's import library before each link ([Building a library](#building-a-library)), so the linker takes the exports to have changed and falls back to a normal link.
@@ -419,7 +425,7 @@ The linker writes a `.ilk`, which it uses to replace only the objects that chang
 - Reason: in the other three cases, the linker ignores `/INCREMENTAL` and warns on every link (LNK4075).
 - Reason: in an optimized program, every function call goes through a jump table, which changes the numbers of `cuno bench` and of profilers. So it is limited to `opt-level = 0`.
 - The `.ilk` is not recorded as an output of the step. If it is gone, the linker only falls back to a normal link, and the executable it makes is the same. When objects are added or removed, or the link options change, the linker also falls back to a normal link.
-- When `link-flags` holds `/OPT:REF` or the like, the linker also warns and ignores `/INCREMENTAL`. cuno passes the flags as written.
+- Reason: with one of those options in `link-flags`, the linker ignores `/INCREMENTAL` and warns (LNK4075). With `/WX` in `link-flags` as well, the link fails.
 - clang-cl and clang on Windows link with lld. lld has no incremental linking, so nothing changes for them.
 
 #### The linker on Linux
