@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use cuno_core::{ColorChoice, CunoError, Env, HostOs, NameCase, cuno_home, paths};
-use cuno_toolchain::flags::{BuildSettings, ProfileSettings, Sanitizers};
+use cuno_toolchain::flags::{BuildSettings, Linker, ProfileSettings, Sanitizers};
 use cuno_toolchain::llvm::ExplicitPaths;
 use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
 
@@ -1125,8 +1125,8 @@ impl Manifest {
     }
 }
 
-/// The `runtime`, `exceptions` and `rtti` a manifest sets in the layers a
-/// build for one OS uses outside a profile: a member's `[workspace.build]`,
+/// The `runtime`, `exceptions`, `rtti` and `linker` a manifest sets in the
+/// layers a build for one OS uses outside a profile: a member's `[workspace.build]`,
 /// `[build]`, then `[platform.<OS>.build]`, as [`Manifest::build_settings`]
 /// layers them.
 /// `[build.<compiler>]` holds only flags, and a dependency's profiles are
@@ -1141,6 +1141,9 @@ pub struct Compatibility {
     pub exceptions: Option<bool>,
     /// `rtti`, if written.
     pub rtti: Option<bool>,
+    /// `linker`, if written: it decides how a shared library the roots
+    /// share is linked, not its binary compatibility.
+    pub linker: Option<Linker>,
 }
 
 impl Manifest {
@@ -1157,6 +1160,7 @@ impl Compatibility {
             runtime: None,
             exceptions: None,
             rtti: None,
+            linker: None,
         };
         for layer in manifest.layers(os, None, None) {
             let BuildLayer::Table(table) = layer else {
@@ -1165,6 +1169,7 @@ impl Compatibility {
             out.runtime = table.runtime.or(out.runtime);
             out.exceptions = table.exceptions.or(out.exceptions);
             out.rtti = table.rtti.or(out.rtti);
+            out.linker = table.linker.or(out.linker);
         }
         out
     }

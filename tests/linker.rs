@@ -145,3 +145,82 @@ fn lld_with_gcc_s_lto_is_refused_before_the_build() {
         "nothing was compiled"
     );
 }
+
+/// A workspace of `app` and `tool`, both using `geo` (a library of `kind`),
+/// with `app_linker` written in `app` and `shared` in `[workspace.build]`.
+fn workspace(kind: &str, app_linker: &str, shared: &str) -> Project {
+    let linker = |value: &str| match value {
+        "" => String::new(),
+        value => format!("\n[build]\nlinker = \"{value}\"\n"),
+    };
+    let member = |name: &str, extra: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[dependencies]\ngeo = {{ path = \"../geo\" }}\n{extra}"
+        )
+    };
+    Project::new()
+        .file(
+            "Cuno.toml",
+            &format!(
+                "[workspace]\nmembers = [\"app\", \"tool\", \"geo\"]\n{}",
+                match shared {
+                    "" => String::new(),
+                    value => format!("\n[workspace.build]\nlinker = \"{value}\"\n"),
+                }
+            ),
+        )
+        .file(
+            "geo/Cuno.toml",
+            &format!("[package]\nname = \"geo\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n[lib]\nkind = \"{kind}\"\n"),
+        )
+        .file("geo/include/geo/geo.h", "#pragma once\nGEO_API int geo_area(int w, int h);\n")
+        .file("geo/src/geo.c", "#include <geo/geo.h>\nint geo_area(int w, int h) { return w * h; }\n")
+        .file("app/Cuno.toml", &member("app", &linker(app_linker)))
+        .file("app/src/main.c", "#include <geo/geo.h>\nint main(void) { return geo_area(2, 3) == 6 ? 0 : 1; }\n")
+        .file("tool/Cuno.toml", &member("tool", ""))
+        .file("tool/src/main.c", "#include <geo/geo.h>\nint main(void) { return geo_area(1, 1) == 1 ? 0 : 1; }\n")
+}
+
+/// Members built together that would link a shared library they share
+/// with different linkers are refused with the setting, the members and
+/// their values; a static library they share, which is not linked, is
+/// not; `[workspace.build] linker` reaches every member's links
+/// (`docs/en/specs/manifest.md`, "What is shared").
+///
+/// Mutations run, each making this test fail:
+/// - leave `linker` out of the members' comparison
+/// - compare it for a static library too
+/// - leave `linker` out of the settings' layering, so `[workspace.build]` does not reach a member
+#[test]
+fn members_must_agree_on_the_linker_of_a_shared_library_they_share() {
+    let Some(here) = here::here() else { return };
+    let Some(_) = found(&here.gcc, "mold") else {
+        return;
+    };
+    let build = |p: &Project| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cuno"));
+        cmd.args(["build", "--compiler", "gcc", "-v"]);
+        p.run_command_with(cmd, &[("PATH", &here.path)])
+    };
+    let refused = build(&workspace("shared", "mold", ""));
+    assert_eq!(refused.code, Some(3), "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains(
+            "the members `app` and `tool` of the workspace both use `geo`, but would build it with `linker` mold and unset"
+        ),
+        "{}",
+        refused.stderr
+    );
+    let statically = build(&workspace("static", "mold", ""));
+    assert_eq!(statically.code, Some(0), "{}", statically.stderr);
+    let agreed = build(&workspace("shared", "", "mold"));
+    assert_eq!(agreed.code, Some(0), "{}", agreed.stderr);
+    let links: Vec<&str> = (agreed.stderr.lines())
+        .filter(|l| l.contains("Running `") && l.contains(" -o ") && !l.contains(" -c "))
+        .collect();
+    assert_eq!(links.len(), 3, "{}", agreed.stderr);
+    assert!(
+        links.iter().all(|l| l.contains("-fuse-ld=mold")),
+        "{links:#?}"
+    );
+}

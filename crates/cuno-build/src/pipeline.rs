@@ -2029,9 +2029,11 @@ fn join(
 }
 
 /// Refuses members built together that would build a dependency they share
-/// with different `runtime`, `exceptions` or `rtti`: a dependency is built
+/// with different `runtime`, `exceptions` or `rtti`, or link a shared
+/// library they share with different `linker`s: a dependency is built
 /// once, with its root's settings (`docs/en/specs/manifest.md`, "What is
-/// shared").
+/// shared"). A static library has no link, so a different `linker` does
+/// not change it.
 fn same_compatibility(requests: &[Request<'_>]) -> Result<(), BuildError> {
     for (i, a) in requests.iter().enumerate() {
         for b in &requests[i + 1..] {
@@ -2052,9 +2054,21 @@ fn same_compatibility(requests: &[Request<'_>]) -> Result<(), BuildError> {
                     .collect()
             };
             let theirs_use = names(b.package);
+            let linked = |name: &str| {
+                (a.package.dependencies_in_build_order().into_iter())
+                    .chain([a.package])
+                    .find(|p| p.manifest.package.name == name)
+                    .and_then(|p| p.manifest.lib.as_ref())
+                    .is_some_and(|lib| lib.kind == cuno_manifest::LibKind::Shared)
+            };
+            let only_linker = cuno_manifest::Compatibility {
+                linker: theirs.linker,
+                ..ours
+            } == theirs;
             let Some(shared) = names(a.package)
                 .into_iter()
-                .find(|n| theirs_use.contains(n))
+                .filter(|n| theirs_use.contains(n))
+                .find(|n| !only_linker || linked(n))
             else {
                 continue;
             };
@@ -2071,8 +2085,10 @@ fn same_compatibility(requests: &[Request<'_>]) -> Result<(), BuildError> {
                     shown(ours.exceptions),
                     shown(theirs.exceptions),
                 )
-            } else {
+            } else if ours.rtti != theirs.rtti {
                 ("rtti", shown(ours.rtti), shown(theirs.rtti))
+            } else {
+                ("linker", shown(ours.linker), shown(theirs.linker))
             };
             return Err(BuildError::MembersDisagree {
                 shared,
