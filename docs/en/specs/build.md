@@ -404,29 +404,27 @@ With Linux Clang's LTO, `<n>` is passed to the linking driver as `-O<n>`. The dr
 
 #### Incremental linking
 
-With MSVC, an executable's link with `debug-info = true` and `opt-level = 0` gets `/INCREMENTAL`, so that the linker rewrites the previous executable. It stays `/INCREMENTAL:NO`, though, when any of the following holds.
-
-- the link of a `kind = "shared"` package's DLL
-- a link that gets `/PROFILE` (a test executable with `coverage = true`)
-- `sanitize` contains `"address"`
-- `lto = true` (`/LTCG`)
-- `link-flags` holds an option that makes the linker stop linking incrementally (`/OPT:REF`, `/OPT:ICF`, `/OPT:LBR`, `/ORDER:`, `/LTCG`, `/PROFILE`, in any case)
-
-The linker writes a `.ilk`, which it uses to replace only the objects that changed, beside the executable.
-
-When the contents of any static library the link reads (the libraries of dependency packages and workspace members, of recipes, and of `links` found in `lib-dirs`) changed since the previous link, cuno removes the `.ilk` before linking. The linker then falls back to a normal link.
-
-- Reason: the linker decides whether an object inside a static library changed from the compile's time written in the object, to the second. A change to a library rebuilt within the same second is missed, and the program keeps the old code (#1117). Editing a dependency library and building at once, eight times in a row, left it stale 6 times; a `lib-dirs` library rebuilt outside cuno was stale 8 times in 10. cuno records and compares a library's contents, so it sees the change wherever the library was built. Objects passed to the link directly were never missed in the same test.
-- Reason: `/Brepro`, which makes an object's time a value decided by its contents, is not used. It turns `__DATE__`, `__TIME__` and `__TIMESTAMP__` into `"1"`, and does nothing for libraries cuno does not compile.
+With MSVC, the link of an executable (a test executable included) with `debug-info = true` and `opt-level = 0` gets `/INCREMENTAL`, so that the linker rewrites the previous executable. The linker writes a `.ilk`, which it uses to replace only the objects that changed, beside the executable.
 
 - Reason: in a build after one source is edited, the link takes most of the time. For a package of 5,000 sources, the link took 6.41 of the build's 7.54 seconds, and 1.29 seconds with `/INCREMENTAL` (cl 19.52; #875).
-- Reason: cuno removes a DLL's import library before each link ([Building a library](#building-a-library)), so the linker takes the exports to have changed and falls back to a normal link.
-- A DLL's link also gets `/ILK:` naming a file beside its PDB (`lib/<name>.ilk`). Under `/INCREMENTAL:NO` the linker deletes the `.ilk` of its output's name. Without it, the `.ilk` of the same package's executable of the same name would be deleted on every DLL link.
-- Reason: in the other three cases, the linker ignores `/INCREMENTAL` and warns on every link (LNK4075).
-- Reason: in an optimized program, every function call goes through a jump table, which changes the numbers of `cuno bench` and of profilers. So it is limited to `opt-level = 0`.
-- The `.ilk` is not recorded as an output of the step. If it is gone, the linker only falls back to a normal link, and the executable it makes is the same. When objects are added or removed, or the link options change, the linker also falls back to a normal link.
-- Reason: with one of those options in `link-flags`, the linker ignores `/INCREMENTAL` and warns (LNK4075). With `/WX` in `link-flags` as well, the link fails.
 - clang-cl and clang on Windows link with lld. lld has no incremental linking, so nothing changes for them.
+
+It stays `/INCREMENTAL:NO` when any of the following holds.
+
+- The link of a `kind = "shared"` package's DLL. cuno removes the import library before each link ([Building a library](#building-a-library)), so the linker takes the exports to have changed and falls back to a normal link. A DLL's link also gets `/ILK:` naming a file beside its PDB (`lib/<name>.ilk`). Under `/INCREMENTAL:NO` the linker deletes the `.ilk` of its output's name, so without it the `.ilk` of the same package's executable of the same name would be deleted on every DLL link.
+- A link that gets `/PROFILE` (a test executable with `coverage = true`), or `lto = true` (`/LTCG`). The linker ignores `/INCREMENTAL` and warns on every link (LNK4075).
+- `sanitize` contains `"address"`. The linker ignores `/INCREMENTAL` and warns on every link (LNK4300 or LNK4075).
+- `opt-level` is not `0`. In an optimized program, every function call goes through a jump table, which changes the numbers of `cuno bench` and of profilers.
+- `link-flags` is not empty. `link-flags` can add, in many spellings, options that make the linker stop linking incrementally (`/OPT:REF`, `/FORCE`, `/RELEASE` and others, also written with `-`), another `.ilk` (`/ILK:`), and libraries cuno cannot compare. Rather than telling these apart, any entry turns it off.
+
+When the contents of any `.lib` the link reads (the libraries of dependency packages, workspace members and recipes, and the `links` found in `lib-dirs`, a DLL's import library included) changed since the previous link, cuno removes the `.ilk` before linking. It is removed too when the link's record cannot be read. The linker then falls back to a normal link.
+
+- Reason: the linker decides whether an object inside a static library changed from the compile's time written in the object, to the second. A change to a library rebuilt within the same second is missed, and the program keeps the old code (#1117). Linking with `/INCREMENTAL` and without removing the `.ilk`, editing a dependency library and building at once, eight times in a row, left the program stale 6 times; a `lib-dirs` library rebuilt outside cuno left it stale 8 times in 10. cuno records and compares a library's contents, so it sees the change wherever the library was built. Objects passed to the link directly were never missed in the same test.
+- Reason: it is removed when the record cannot be read because a link removes its record before it runs. After a failed or interrupted link, the `.ilk` of an earlier link remains with nothing to say which library changed since.
+- When the `.ilk` cannot be removed (another program holds it open, for example), the step fails. It does not link with the old `.ilk`.
+- The `.ilk` is not recorded as an output of the step. If it is gone, the linker only falls back to a normal link, and the executable it makes is the same.
+- `/Brepro`, which makes an object's time a value decided by its contents, is not used. It turns `__DATE__`, `__TIME__` and `__TIMESTAMP__` into `"1"`, and does nothing for libraries cuno does not compile.
+- Limit: a library linked by a source's `#pragma comment(lib, "...")` is unknown to cuno and not compared. Rebuilt outside cuno within the same second as the previous link, it can leave the program with its old code.
 
 #### The linker on Linux
 
