@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::compile::target_switch;
-use super::{BuildSettings, OptLevel, ProfileSettings, Runtime, Sanitizers, Subsystem};
+use super::{BuildSettings, Linker, OptLevel, ProfileSettings, Runtime, Sanitizers, Subsystem};
 use crate::compiler::{CompilerKind, Family};
 use crate::{BinaryFormat, Target, TargetOs, Version};
 
@@ -66,6 +66,19 @@ fn incremental(input: &LinkInput<'_>) -> bool {
         && !input.coverage
         && !profile.sanitize.address
         && !profile.lto
+}
+
+/// The `-fuse-ld` a GCC or Clang link for Linux gets for `linker`: none
+/// for the driver's own (`docs/en/specs/build.md`, "The linker on Linux").
+/// Every link takes it, in every profile, so a program does not change
+/// linker, and with it which archive member a symbol comes from, between
+/// profiles.
+fn fuse_ld(linker: Linker) -> Option<&'static str> {
+    match linker {
+        Linker::Default => None,
+        Linker::Mold => Some("-fuse-ld=mold"),
+        Linker::Lld => Some("-fuse-ld=lld"),
+    }
 }
 
 /// What a link makes (`docs/en/specs/build.md`, "Linking" and "Building a
@@ -403,7 +416,8 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             // On macOS the driver's own, Apple's `ld` (build.md, "Linking").
             match format {
                 BinaryFormat::Coff => push(&mut args, &["-fuse-ld=lld"]),
-                BinaryFormat::Elf | BinaryFormat::MachO => {}
+                BinaryFormat::Elf => args.extend(fuse_ld(build.linker).map(OsString::from)),
+                BinaryFormat::MachO => {}
             }
             if profile.debug_info {
                 push(&mut args, &["-g"]);
@@ -434,6 +448,9 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             }
         }
         CompilerKind::Gcc => {
+            if format == BinaryFormat::Elf {
+                args.extend(fuse_ld(build.linker).map(OsString::from));
+            }
             if profile.debug_info {
                 push(&mut args, &["-g"]);
             }
@@ -836,6 +853,7 @@ mod tests {
         );
         let static_build = BuildSettings {
             runtime: Runtime::Static,
+            linker: crate::flags::Linker::Default,
             ..build()
         };
         let clang_static = link(windows(), CompilerKind::Clang, &static_build, Some(dir));
@@ -970,6 +988,7 @@ mod tests {
             link_flags: vec![],
             flags: vec![],
             runtime: Runtime::Dynamic,
+            linker: crate::flags::Linker::Default,
             exceptions: true,
             rtti: true,
         }
@@ -1097,6 +1116,7 @@ mod tests {
         );
         let static_runtime = BuildSettings {
             runtime: Runtime::Static,
+            linker: crate::flags::Linker::Default,
             ..build()
         };
         for b in [&b, &static_runtime] {
@@ -1147,6 +1167,98 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// A GCC or Clang link for Linux gets the `-fuse-ld` of the chosen
+    /// linker on every link kind and in every profile, LTO and sanitizers
+    /// included, and none for the default; macOS and Windows are unchanged
+    /// (`docs/en/specs/build.md`, "The linker on Linux").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - swap mold's and lld's flags, or give the default one
+    /// - leave GCC out, or give macOS the flag
+    /// - leave the flag off Clang's LTO links
+    #[test]
+    fn a_linux_link_uses_the_chosen_linker_on_every_link() {
+        let args_for = |host: crate::HostOs,
+                        kind: CompilerKind,
+                        linker: Linker,
+                        profile: &ProfileSettings,
+                        output: Linked<'_>| {
+            let mut b = build();
+            b.linker = linker;
+            let input = LinkInput {
+                kind,
+                target: Target::native(host).unwrap(),
+                version: Version {
+                    major: 13,
+                    minor: 3,
+                    patch: 0,
+                },
+                build: &b,
+                profile,
+                output,
+                cxx: true,
+                lto_object: Path::new("obj/app.lto.o"),
+                run_dirs: &[],
+                sanitizer_dir: None,
+                coverage: false,
+            };
+            link_args(&input, &[PathBuf::from("a.o")], Path::new("app"))
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .filter(|a| a.starts_with("-fuse-ld"))
+                .collect::<Vec<_>>()
+        };
+        let exe = Linked::Executable {
+            subsystem: Subsystem::Console,
+            of_shared: false,
+            libraries_at: ".",
+        };
+        let so = Linked::Shared {
+            import: None,
+            pdb: None,
+        };
+        let plain = profile();
+        let lto = ProfileSettings {
+            lto: true,
+            ..profile()
+        };
+        let asan = ProfileSettings {
+            sanitize: Sanitizers {
+                address: true,
+                undefined: false,
+            },
+            ..profile()
+        };
+        for kind in [CompilerKind::Gcc, CompilerKind::Clang] {
+            for (name, profile) in [("plain", &plain), ("lto", &lto), ("asan", &asan)] {
+                for output in [exe, so] {
+                    let on = |linker| args_for(crate::HostOs::Linux, kind, linker, profile, output);
+                    assert_eq!(on(Linker::Mold), ["-fuse-ld=mold"], "{kind:?} {name}");
+                    assert_eq!(on(Linker::Lld), ["-fuse-ld=lld"], "{kind:?} {name}");
+                    assert!(on(Linker::Default).is_empty(), "{kind:?} {name}");
+                }
+            }
+        }
+        for kind in [CompilerKind::Clang, CompilerKind::AppleClang] {
+            assert!(
+                args_for(crate::HostOs::Macos, kind, Linker::Mold, &plain, exe).is_empty(),
+                "{kind:?}"
+            );
+        }
+        // Windows clang links with lld whatever is chosen; the setting is
+        // refused there before the link.
+        assert_eq!(
+            args_for(
+                crate::HostOs::Windows,
+                CompilerKind::Clang,
+                Linker::Mold,
+                &plain,
+                exe
+            ),
+            ["-fuse-ld=lld"]
+        );
     }
 
     /// link.exe links incrementally only in an unoptimized executable's link

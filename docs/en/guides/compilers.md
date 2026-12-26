@@ -129,6 +129,8 @@ Build commands warn about each one that was set.
 
 Write flags in `Cuno.toml` ([Toolchain specification](../specs/toolchain.md#how-it-is-resolved)).
 
+**On Linux, choosing mold or lld makes linking faster.** Write `linker = "mold"` (or `"lld"`) in `[platform.linux.build]` in `Cuno.toml`, and GCC and Clang links use it. In a build after editing one source, the link takes most of the time, so the bigger the program, the bigger the difference. mold works with GCC 12.1 or later or with Clang, and on Ubuntu `sudo apt install mold` installs it. When it is not installed, cuno reports an error. mold and lld differ from GNU `ld` in things such as how static libraries are searched, so being installed is not enough for cuno to use them ([Build specification](../specs/build.md#the-linker-on-linux)).
+
 ## MSVC (cl)
 
 The compiler used on Windows when nothing is selected.

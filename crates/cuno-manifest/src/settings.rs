@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use cuno_core::{ColorChoice, CunoError, Env, HostOs, NameCase, cuno_home, paths};
-use cuno_toolchain::flags::{BuildSettings, ProfileSettings, Sanitizers};
+use cuno_toolchain::flags::{BuildSettings, Linker, ProfileSettings, Sanitizers};
 use cuno_toolchain::llvm::ExplicitPaths;
 use cuno_toolchain::select::{Choices, Constraints, ProjectChoices};
 
@@ -787,10 +787,12 @@ impl Manifest {
     /// This manifest, a dependency's, as its build uses it within the build
     /// of `root` for `os`, the OS the build targets (`dependencies.md`,
     /// "Building together with dependencies"): the root's profiles, and the
-    /// root's `runtime`, `exceptions` and `rtti` in every layer. Also
-    /// returns, as the spec words them, a warning for each of those values
-    /// of its own that differs from the root's in a layer the build uses,
-    /// and for each profile it has.
+    /// root's `runtime`, `exceptions`, `rtti` and `linker` in every layer.
+    /// Also returns, as the spec words them, a warning for each of its own
+    /// `runtime`, `exceptions` and `rtti` that differs from the root's in a
+    /// layer the build uses, and for each profile it has. Its own `linker`
+    /// is dropped without a warning: it decides only how a program links,
+    /// and the program is the root's.
     pub fn as_dependency_of(mut self, root: &Manifest, os: Os) -> (Manifest, Vec<String>) {
         // Every field is named, so that a field added to `Manifest` does not
         // compile until this match decides whether a dependency's build
@@ -941,6 +943,7 @@ impl Manifest {
             link_flags: Vec::new(),
             flags: Vec::new(),
             runtime: DEFAULT_RUNTIME,
+            linker: cuno_toolchain::flags::Linker::Default,
             exceptions: DEFAULT_EXCEPTIONS,
             rtti: DEFAULT_RTTI,
         };
@@ -966,6 +969,9 @@ impl Manifest {
                 .extend(table.lib_dirs.iter().flatten().cloned());
             out.link_flags
                 .extend(table.link_flags.iter().flatten().cloned());
+            if let Some(v) = table.linker {
+                out.linker = v;
+            }
             if let Some(v) = table.runtime {
                 out.runtime = v;
             }
@@ -1121,8 +1127,8 @@ impl Manifest {
     }
 }
 
-/// The `runtime`, `exceptions` and `rtti` a manifest sets in the layers a
-/// build for one OS uses outside a profile: a member's `[workspace.build]`,
+/// The `runtime`, `exceptions`, `rtti` and `linker` a manifest sets in the
+/// layers a build for one OS uses outside a profile: a member's `[workspace.build]`,
 /// `[build]`, then `[platform.<OS>.build]`, as [`Manifest::build_settings`]
 /// layers them.
 /// `[build.<compiler>]` holds only flags, and a dependency's profiles are
@@ -1137,6 +1143,9 @@ pub struct Compatibility {
     pub exceptions: Option<bool>,
     /// `rtti`, if written.
     pub rtti: Option<bool>,
+    /// `linker`, if written: it decides how a shared library the roots
+    /// share is linked, not its binary compatibility.
+    pub linker: Option<Linker>,
 }
 
 impl Manifest {
@@ -1153,6 +1162,7 @@ impl Compatibility {
             runtime: None,
             exceptions: None,
             rtti: None,
+            linker: None,
         };
         for layer in manifest.layers(os, None, None) {
             let BuildLayer::Table(table) = layer else {
@@ -1161,6 +1171,7 @@ impl Compatibility {
             out.runtime = table.runtime.or(out.runtime);
             out.exceptions = table.exceptions.or(out.exceptions);
             out.rtti = table.rtti.or(out.rtti);
+            out.linker = table.linker.or(out.linker);
         }
         out
     }
@@ -1176,7 +1187,8 @@ enum BuildLayer<'a> {
 }
 
 /// `own`, a layer of a dependency's, with the keys that decide binary
-/// compatibility taken from `root`, the root's same layer. Every field is
+/// compatibility, and the linker, taken from `root`, the root's same
+/// layer. Every field is
 /// named, so a key added to `[build]` does not compile until it is placed
 /// on one side or the other.
 fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
@@ -1189,6 +1201,7 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         lib_dirs,
         link_flags,
         runtime: _,
+        linker: _,
         exceptions: _,
         rtti: _,
         rules,
@@ -1207,6 +1220,10 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
         lib_dirs,
         link_flags,
         runtime: root.runtime,
+        // A dependency's shared library is part of the root's program and
+        // links as the program does (`dependencies.md`, "Building together
+        // with dependencies").
+        linker: root.linker,
         exceptions: root.exceptions,
         rtti: root.rtti,
         // A package's rules are its own, run where it is (`build.md`,
@@ -2032,6 +2049,7 @@ mod tests {
                 link_flags: vec![],
                 flags: vec![],
                 runtime: Runtime::Dynamic,
+                linker: cuno_toolchain::flags::Linker::Default,
                 exceptions: true,
                 rtti: true,
             }
@@ -2771,5 +2789,34 @@ target-dir = \"link/out\"
         assert_eq!(apple.flags, ["-fcolor-diagnostics"]);
         assert!(m.constraints.apple_clang.is_some());
         assert!(m.constraints.clang.is_none());
+    }
+
+    /// `linker` layers as the other single values do, defaults to the
+    /// driver's own, and a dependency links with the root's, whatever it
+    /// writes, without a warning (`docs/en/specs/manifest.md`, "`[build]`";
+    /// `docs/en/specs/dependencies.md`, "Building together with
+    /// dependencies").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - leave `linker` out of the layering
+    /// - keep a dependency's own `linker`
+    #[test]
+    fn linker_layers_and_a_dependency_takes_the_root_s() {
+        use cuno_toolchain::flags::Linker;
+        let m = manifest(
+            "app",
+            "[platform.linux.build]\nlinker = \"mold\"\n\
+             [profile.release.build]\nlinker = \"lld\"\n",
+        );
+        let at =
+            |m: &Manifest, os, profile| m.build_settings(os, CompilerName::Gcc, profile).linker;
+        assert_eq!(at(&m, Os::Linux, Profile::DEV), Linker::Mold);
+        assert_eq!(at(&m, Os::Linux, Profile::RELEASE), Linker::Lld);
+        assert_eq!(at(&m, Os::Windows, Profile::DEV), Linker::Default);
+        let dep = manifest("dep", "[build]\nlinker = \"lld\"\n");
+        let (taken, said) = dep.as_dependency_of(&m, Os::Linux);
+        assert_eq!(said, Vec::<String>::new());
+        assert_eq!(at(&taken, Os::Linux, Profile::DEV), Linker::Mold);
+        assert_eq!(at(&taken, Os::Linux, Profile::RELEASE), Linker::Lld);
     }
 }

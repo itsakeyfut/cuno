@@ -10,6 +10,7 @@ use cuno_core::Env;
 use cuno_core::child::{Child, ChildEnv, child_env};
 
 use crate::compiler::CompilerKind;
+use crate::flags::Linker;
 use crate::gcc::Gcc;
 use crate::llvm::{ExplicitPaths, LlvmTool, Tool, find_llvm_tools};
 use crate::msvc::{self, Registry, VsInstallation, WindowsSdk};
@@ -512,6 +513,88 @@ pub fn prepare(
         macos_identity: Vec::new(),
         sanitizer_runtime: None,
     })
+}
+
+/// Where the linker `linker` chose is, for a link by `selected` for
+/// `target`, or `None` for the driver's own; refused where the spec says
+/// it cannot link (`docs/en/specs/build.md`, "The linker on Linux"). `lto`
+/// is whether the link uses LTO, in `profile`. The linker is looked for as
+/// the driver looks for it: first in the driver's own directories, which
+/// it names when asked (`-print-prog-name`), then on `PATH`, which Clang
+/// searches when answering and GCC's collect2 searches when linking.
+// Each argument is a separate input; bundling them would only rename them.
+#[allow(clippy::too_many_arguments)]
+pub fn chosen_linker(
+    selected: &Selected,
+    target: Target,
+    linker: Linker,
+    lto: bool,
+    profile: &str,
+    env: &Env,
+    host: HostOs,
+    run: &dyn Runner,
+) -> Result<Option<PathBuf>, ToolchainError> {
+    if linker == Linker::Default {
+        return Ok(None);
+    }
+    // `mold` or `lld`, as written, which also names the program `ld.<name>`.
+    let name = linker.as_str();
+    if target.os() != TargetOs::Linux {
+        return Err(ToolchainError::LinkerNotForTarget { linker: name });
+    }
+    let gcc = selected.kind == CompilerKind::Gcc;
+    if gcc && linker == Linker::Mold && (selected.version.major, selected.version.minor) < (12, 1) {
+        return Err(ToolchainError::MoldNeedsNewerGcc {
+            version: selected.version,
+        });
+    }
+    if gcc && linker == Linker::Lld && lto {
+        return Err(ToolchainError::LldCannotLinkGccLto {
+            profile: profile.to_owned(),
+        });
+    }
+    let driver = &selected.executable;
+    let cwd = driver.parent().unwrap_or(Path::new("."));
+    let ask = format!("-print-prog-name=ld.{name}");
+    let found = run
+        .run_in(driver, &[OsStr::new(&ask)], env, cwd)
+        .ok()
+        .filter(|output| output.success)
+        .map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+        // A driver that does not have it prints the name back as asked.
+        .filter(|path| path.is_absolute() && path.is_file())
+        .or_else(|| env.find_program(&[format!("ld.{name}")], host));
+    match found {
+        Some(path) => Ok(Some(path)),
+        None => Err(ToolchainError::LinkerNotFound {
+            linker: name,
+            compiler: selected.kind.name(),
+        }),
+    }
+}
+
+/// What `cuno doctor` prints for the linker at `path`, named `name`: its
+/// name, the first number on its `--version` line, and where it is, the
+/// version left out when it cannot be read (`docs/en/specs/commands.md`,
+/// "What `cuno doctor` prints").
+pub fn linker_description(name: &str, path: &Path, env: &Env, run: &dyn Runner) -> String {
+    let cwd = path.parent().unwrap_or(Path::new("."));
+    let version = run
+        .run_in(path, &[OsStr::new("--version")], env, cwd)
+        .ok()
+        .filter(|output| output.success)
+        .and_then(|output| {
+            let text = String::from_utf8_lossy(&output.stdout).into_owned();
+            let first = text.lines().next()?.to_owned();
+            first
+                .split_whitespace()
+                .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+                .map(str::to_owned)
+        });
+    match version {
+        Some(version) => format!("{name} {version} ({})", path.display()),
+        None => format!("{name} ({})", path.display()),
+    }
 }
 
 /// Where `selected`, a Clang or clang-cl, keeps the headers it ships
@@ -1959,5 +2042,241 @@ End of search list.
         assert!(shown.contains("relative/sdk"), "{shown}");
         let env = macos_sdk(Env::default(), HostOs::Macos, &Names("/sdk/MacOSX.sdk\n")).unwrap();
         assert_eq!(env.get("SDKROOT"), Some(OsStr::new("/sdk/MacOSX.sdk")));
+    }
+
+    /// A runner that answers every command with `stdout`, and records
+    /// what it was asked.
+    struct Prints {
+        stdout: String,
+        asked: std::cell::RefCell<Vec<String>>,
+    }
+    impl Runner for Prints {
+        fn run(&self, _: &Path, args: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
+            let line: Vec<String> = args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            self.asked.borrow_mut().push(line.join(" "));
+            Ok(crate::Output {
+                success: true,
+                stdout: self.stdout.clone().into_bytes(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
+    fn prints(stdout: &str) -> Prints {
+        Prints {
+            stdout: stdout.to_owned(),
+            asked: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+
+    /// The chosen linker is the driver's answer to `-print-prog-name`, and
+    /// is refused where the spec says it cannot link: missing, mold with a
+    /// GCC before 12.1, lld with GCC's LTO, any target but Linux
+    /// (`docs/en/specs/build.md`, "The linker on Linux").
+    ///
+    /// Each error's help is the spec's.
+    ///
+    /// Mutations run, each making this test fail:
+    /// - look the linker up on `PATH` instead of asking the driver first
+    /// - take a driver's absolute answer that names no file
+    /// - name GCC in Clang's error
+    /// - change any help
+    /// - take the driver's bare-name answer as found, or skip `PATH` after it
+    /// - drop the GCC version check, or compare the major version alone
+    /// - drop the LTO check, or apply it to Clang
+    /// - accept a target that is not Linux
+    #[test]
+    fn the_chosen_linker_is_the_driver_s_and_is_refused_where_it_cannot_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let mold = dir.path().join("ld.mold");
+        std::fs::write(&mold, "").unwrap();
+        let found = prints(&format!("{}\n", mold.display()));
+        let missing = prints("ld.mold\n");
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let gcc = |major, minor| Selected {
+            kind: CompilerKind::Gcc,
+            executable: "/usr/bin/gcc".into(),
+            version: Version {
+                major,
+                minor,
+                patch: 0,
+            },
+            ..selected(None)
+        };
+        let env = Env::default();
+        let ask = |s: &Selected, target, linker, lto, run: &Prints| {
+            chosen_linker(
+                s,
+                target,
+                linker,
+                lto,
+                "release",
+                &env,
+                HostOs::Windows,
+                run,
+            )
+        };
+        assert_eq!(
+            ask(&gcc(13, 3), linux, Linker::Default, false, &found).unwrap(),
+            None
+        );
+        assert!(found.asked.borrow().is_empty(), "the default asks nothing");
+        assert_eq!(
+            ask(&gcc(13, 3), linux, Linker::Mold, false, &found).unwrap(),
+            Some(mold.clone())
+        );
+        assert_eq!(
+            found.asked.borrow().as_slice(),
+            ["-print-prog-name=ld.mold"]
+        );
+        assert_eq!(
+            ask(&linux_clang(), linux, Linker::Lld, true, &found).unwrap(),
+            Some(mold.clone()),
+            "Clang links its LTO with lld"
+        );
+        let refused = |s: &Selected, target, linker, lto, run: &Prints| {
+            ask(s, target, linker, lto, run).unwrap_err().to_string()
+        };
+        assert_eq!(
+            refused(&gcc(13, 3), linux, Linker::Mold, false, &missing),
+            "linker = \"mold\" was chosen, but gcc cannot find ld.mold"
+        );
+        assert_eq!(
+            refused(&linux_clang(), linux, Linker::Lld, false, &missing),
+            "linker = \"lld\" was chosen, but clang cannot find ld.lld"
+        );
+        let nowhere = prints(&format!("{}\n", dir.path().join("gone").display()));
+        assert!(ask(&gcc(13, 3), linux, Linker::Mold, false, &nowhere).is_err());
+        let help = |s: &Selected, target, linker, lto, run: &Prints| {
+            cuno_core::CunoError::help(&ask(s, target, linker, lto, run).unwrap_err())
+        };
+        assert_eq!(
+            help(&gcc(13, 3), linux, Linker::Mold, false, &missing).as_deref(),
+            Some("install mold, or set linker = \"default\"")
+        );
+        assert_eq!(
+            help(&gcc(11, 4), linux, Linker::Mold, false, &found).as_deref(),
+            Some("set linker = \"lld\", or use a newer GCC")
+        );
+        assert_eq!(
+            help(&gcc(13, 3), linux, Linker::Lld, true, &found).as_deref(),
+            Some(
+                "set linker = \"mold\" or \"default\" for this profile, in [profile.release.build]"
+            )
+        );
+        assert_eq!(
+            help(
+                &linux_clang(),
+                Target::native(HostOs::Windows).unwrap(),
+                Linker::Mold,
+                false,
+                &found
+            )
+            .as_deref(),
+            Some("write it in [platform.linux.build]")
+        );
+        // GCC names only its own directories; collect2 also searches
+        // `PATH`, as the check does. Found as a Windows host finds a
+        // program, by name, so the test runs on any machine.
+        let on_path = Env::from_pairs(
+            [("PATH".into(), dir.path().as_os_str().to_owned())],
+            NameCase::Insensitive,
+        );
+        assert_eq!(
+            chosen_linker(
+                &gcc(13, 3),
+                linux,
+                Linker::Mold,
+                false,
+                "dev",
+                &on_path,
+                HostOs::Windows,
+                &missing
+            )
+            .unwrap(),
+            Some(mold.clone())
+        );
+        for (major, minor) in [(11, 4), (12, 0)] {
+            assert_eq!(
+                refused(&gcc(major, minor), linux, Linker::Mold, false, &found),
+                format!("linker = \"mold\" needs GCC 12.1 or later; gcc is {major}.{minor}.0")
+            );
+        }
+        assert!(ask(&gcc(12, 1), linux, Linker::Mold, false, &found).is_ok());
+        assert_eq!(
+            refused(&gcc(13, 3), linux, Linker::Lld, true, &found),
+            "linker = \"lld\" cannot link GCC's LTO objects (lto = true in profile `release`)"
+        );
+        for host in [HostOs::Windows, HostOs::Macos] {
+            assert_eq!(
+                refused(
+                    &linux_clang(),
+                    Target::native(host).unwrap(),
+                    Linker::Lld,
+                    false,
+                    &found
+                ),
+                "linker = \"lld\" is only for GCC and Clang on Linux",
+                "{host:?}"
+            );
+        }
+    }
+
+    /// Doctor names the linker with the first number of its `--version`
+    /// line and its place, and without a version when it cannot read one
+    /// (`docs/en/specs/commands.md`, "What `cuno doctor` prints").
+    ///
+    /// Mutations run, each making this test fail:
+    /// - take the first word instead of the first number
+    /// - read past the first line
+    /// - take the version of a `--version` that failed
+    /// - drop the path
+    #[test]
+    fn doctor_describes_the_linker_by_its_version_and_place() {
+        let path = Path::new("/usr/bin/ld.lld");
+        let env = Env::default();
+        assert_eq!(
+            linker_description(
+                "lld",
+                path,
+                &env,
+                &prints("Ubuntu LLD 18.1.3 (compatible with GNU linkers)\n")
+            ),
+            "lld 18.1.3 (/usr/bin/ld.lld)"
+        );
+        assert_eq!(
+            linker_description(
+                "mold",
+                path,
+                &env,
+                &prints("mold 2.30.0 (compatible with GNU ld)\n")
+            ),
+            "mold 2.30.0 (/usr/bin/ld.lld)"
+        );
+        assert_eq!(
+            linker_description("mold", path, &env, &prints("")),
+            "mold (/usr/bin/ld.lld)"
+        );
+        assert_eq!(
+            linker_description("mold", path, &env, &prints("mold\nbuilt 2026 9.9\n")),
+            "mold (/usr/bin/ld.lld)"
+        );
+        struct Fails;
+        impl Runner for Fails {
+            fn run(&self, _: &Path, _: &[&OsStr], _: &Env) -> std::io::Result<crate::Output> {
+                Ok(crate::Output {
+                    success: false,
+                    stdout: b"mold 2.30.0\n".to_vec(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        assert_eq!(
+            linker_description("mold", path, &env, &Fails),
+            "mold (/usr/bin/ld.lld)"
+        );
     }
 }

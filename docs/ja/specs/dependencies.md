@@ -447,8 +447,9 @@ error: `dependencies.<依存>` in <ファイル> cannot be in one build with `<�
 依存のコンパイルには、次の設定を使う。
 
 - 依存自身の `Cuno.toml` から: `[package]` の `c-std`・`cxx-std`、`[build]`・`[platform.<OS>.build]`（OS はルートのターゲット）・`[build.<コンパイラ>]`（ルートが選んだコンパイラ）の `defines`・`include-dirs`・`warnings`・`warnings-as-errors`・`flags`・`links`・`lib-dirs`・`link-flags`、`[lib]`。
-- ルートから: コンパイラ、プロファイル（`opt-level`・`debug-info`・`debug-assertions`・`lto`）、`runtime`・`exceptions`・`rtti`。
-  - 理由: これらはバイナリの互換性を決める。依存ごとに違うと、リンクできないか、黙って誤動作する（#419）。
+- ルートから: コンパイラ、プロファイル（`opt-level`・`debug-info`・`debug-assertions`・`lto`）、`runtime`・`exceptions`・`rtti`・`linker`。
+  - 理由: `linker` 以外は、バイナリの互換性を決める。依存ごとに違うと、リンクできないか、黙って誤動作する（#419）。
+  - 理由: `linker` は、依存の `shared` のライブラリもルートのプログラムの一部としてリンクするため。依存が書いた `linker` は警告せずに使わない（互換性を決めないので、下の警告の対象にしない）。
 - ルートの `defines`・`include-dirs`・`flags` などは、依存には渡さない。依存と共有したい定義は、ワークスペースのプロファイル（`[workspace.profile.<名前>.build]`）に書く。依存がルートと同じワークスペースのメンバーなら、それはその依存の層でもあるので、依存のビルドにも重なる（[設定ファイルの仕様](manifest.md#受け継ぐ設定)）。ワークスペースの外の依存には重ならない。
 - 依存が、使う層のどこかで `runtime`・`exceptions`・`rtti` にルートと違う値を書いていれば、無視したことを警告する。比べるのは、依存とルートそれぞれの、プロファイルの外の層（`[build]` と、ルートのターゲットの `[platform.<OS>.build]`）で決まる値（ルートが書いていなければ既定値）。ルートが `[profile.<名前>.build]` で変える値とは比べない。
 
