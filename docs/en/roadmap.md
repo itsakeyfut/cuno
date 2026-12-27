@@ -180,11 +180,12 @@ Lint rules a team sets and `cuno install` are moved to M15.
 
 ## M11: Build speed
 
-Make cuno's build as fast as Ninja running the same commands, and then faster than Ninja.
+Make cuno's build as fast as Ninja running the same commands. With speed matched to Ninja, not being wrong becomes the reason for cuno to have its own engine. cuno rebuilds on changes that a build looking only at the files it read would miss (a header with the same name appearing in a place the search reaches earlier), and does not rebuild after an edit that leaves the contents unchanged ([Build specification](specs/build.md)).
 
 - Make cuno's engine as fast as Ninja. Fix the causes found by experiment (the up-to-date check queries a step's inputs one at a time, the link record hashes every object it read, the fixed cost before the first step, and a 2-second wait that makes a build right after an edit cause a rebuild)
-- Then, experiments to become faster than Ninja: a cache that uses cuno's own records, C++20 modules, and faster linking. These three may continue after M11 is closed
-- Reason: if cuno's build is slower than Ninja on a large C++ project, there is no point in cuno having its own engine. In that case, using Ninja is the honest choice
+- Experiments to become faster: a cache that uses cuno's own records, C++20 modules, and faster linking. These three may continue after M11 is closed
+- Reason: if cuno's build is clearly slower than Ninja on a large C++ project, there is no point in cuno having its own engine. In that case, using Ninja is the honest choice. On the other hand, at the same speed as Ninja, never reporting success with stale code serves users better than a small gain in speed
+- On a large project with thousands of steps, a build after editing one source is slower than Ninja by the time spent checking whether each step is up to date (about 1 second on Godot's 2,927 steps). Narrowing this gap may continue after M11 is closed
 
 **Completion criteria**: with MSVC, clang and GCC, on generated projects of 1,000 / 5,000 sources and on a real large project (Godot), a clean build is within 5% of Ninja, a build with nothing changed takes under 0.5 seconds at 1,000 sources, and a build after changing one widely included header is within 10% of Ninja.
 
