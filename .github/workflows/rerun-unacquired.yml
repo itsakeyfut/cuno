@@ -7,12 +7,15 @@
 #
 # At most twice per run: a rerun's completion triggers this again, and
 # run_attempt bounds it. A run superseded by a newer push ends cancelled,
-# not failure, and is left. The release workflow is not covered.
+# not failure, and is left, and so is a run with a newer one for its branch.
+# The release workflow is not covered.
 #
 # workflow_run runs this file from the default branch with the
 # repository's token, also for a fork's pull request. Nothing of the
 # triggering run is checked out or run, and the values taken from its
-# event (the run's id) reach the script through env only.
+# event (the run's id, branch and event name) reach the script through env
+# only; the branch, which a fork names, goes to the API as an encoded
+# query parameter.
 name: Rerun unacquired jobs
 
 on:
@@ -36,8 +39,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN: ${{ github.event.workflow_run.id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
         run: |
-          gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" --jq .jobs > "$RUNNER_TEMP/jobs.json"
-          if bash .github/scripts/unacquired.sh < "$RUNNER_TEMP/jobs.json"; then
-            gh run rerun "$RUN" --repo "$REPO" --failed
+          # A newer run for the same branch and event means a newer push:
+          # rerunning this one would cancel it through ci.yml's concurrency.
+          newest=$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" \
+            -f branch="$BRANCH" -f event="$EVENT" -f per_page=1 --jq '.workflow_runs[0].id')
+          if [ "$newest" != "$RUN" ]; then
+            echo "leave: run $newest is newer"
+            exit 0
           fi
+          gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" --jq .jobs > "$RUNNER_TEMP/jobs.json"
+          status=0
+          bash .github/scripts/unacquired.sh < "$RUNNER_TEMP/jobs.json" || status=$?
+          case $status in
+            0) gh run rerun "$RUN" --repo "$REPO" --failed ;;
+            1) ;;
+            *) exit "$status" ;;
+          esac

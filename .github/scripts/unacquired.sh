@@ -4,20 +4,26 @@
 #
 # Reads the `jobs` array of GET /repos/{owner}/{repo}/actions/runs/{id}/jobs
 # on stdin. Prints "rerun: <jobs>" and exits 0 when every job that did not
-# succeed (or was not skipped) is either never acquired or `ci`, which fails
+# succeed and was not skipped is either never acquired or `ci`, which fails
 # because of them, and at least one was never acquired. Prints
-# "leave: <reason>" and exits 1 otherwise, and exits 2 on input it cannot
-# read.
+# "leave: <reason>" and exits 1 otherwise. Input that is not an array of
+# jobs, each with a name, a conclusion, a runner id and steps, exits 2.
+# Job names are printed with control characters replaced, so a name cannot
+# start a line the runner reads as a workflow command.
 #
 # A job was never acquired when it was cancelled with no runner and no step:
 # a job cancelled after it started, as in a run superseded by a newer push,
 # has a runner and steps.
 set -uo pipefail
 
-if ! jobs=$(jq -c 'if type == "array" then . else error("not an array") end' 2>/dev/null); then
-    echo "leave: the jobs are not a JSON array" >&2
+valid='type == "array" and length > 0 and all(.[]; type == "object"
+    and (.name | type) == "string" and has("conclusion")
+    and (.runner_id | type) == "number" and (.steps | type) == "array")'
+if ! jobs=$(jq -c "if $valid then . else error(\"not jobs\") end" 2>/dev/null) || [ -z "$jobs" ]; then
+    echo "leave: the input is not an array of jobs" >&2
     exit 2
 fi
+jobs=$(jq -c 'map(.name |= gsub("[\u0001-\u001f\u007f]"; " "))' <<< "$jobs")
 
 unacquired=$(jq -r '[.[] | select(.conclusion == "cancelled" and .runner_id == 0 and (.steps | length) == 0) | .name] | join(", ")' <<< "$jobs")
 others=$(jq -r '[.[] | select(.conclusion != "success" and .conclusion != "skipped")
