@@ -436,6 +436,7 @@ wrote target/cov/coverage/lcov.info
 - The exit code is the same with or without `--junit`. When the file cannot be written, cuno prints a `warning:` and exits with the exit code of the test results.
   - Reason: the test results have already been displayed. Failing to write the report file does not change whether the tests passed.
 - The path, like other paths on the command line, is relative to the directory where `cuno test` was run. A directory that does not exist is not made (the write fails, which is a `warning:`).
+- A path that depends on the current drive (`/x`, `C:x`) is the same error as for `cuno new` (exit code 3; [command spec](commands.md#cuno-new-path)), and nothing is built or removed.
 
 ## Benchmarks
 
