@@ -11,13 +11,14 @@ Both engines look at what changed since the last build to decide which steps to 
 | | Ninja | cuno |
 |---|---|---|
 | What it reads | A `build.ninja` written by a generator such as CMake | `Cuno.toml`, from which it plans the steps itself |
-| When a step runs again | An input file is newer than the output | Anything differs from what was recorded |
-| What it records | The step's command and its header dependencies | The step's command, the compiler's identity, the time, size and content hash of every file the step read, and that no file of the same name exists in a directory searched earlier |
+| When a step runs again | An input file is newer than the output | The recorded command or the contents of a recorded file differ |
+| What it records | The step's command and its header dependencies | The step's command, the compiler's identity, the time, size and content hash of every file the step read, and the files of the same name in every directory that could be searched |
 
 When a file's time or size differs from the record, cuno reads the file, and runs the step again if its hash differs too ([Build specification](../specs/build.md#deciding-what-changed)). As a result:
 
 - cuno notices an edit whose modification time was set back. It checks whether the time differs from the record, not whether it is newer than the output.
-- cuno does not rebuild after an edit that leaves the contents unchanged. When adding a comment leaves the object file identical, it skips the link as well.
+- cuno does not rebuild when a file is only saved again with the same contents.
+- When a source changes but the object file it compiles to does not (adding a comment with GCC, for example), cuno recompiles it and skips the link.
 - cuno rebuilds when a header of the same name appears in a directory searched earlier.
 
 ## An experiment
@@ -54,20 +55,24 @@ After its output is deleted and it builds again, Ninja also prints `B from inc_a
 
 ## Cases cuno misses
 
-cuno also misses some changes. In these cases it reports success with stale code.
+cuno also misses some changes. In these cases it reports success with stale code. The main ones are:
 
 - A file's contents change while its modification time and size stay the same. A person editing a file does not cause this, but a tool or a test that rewrites a file quickly can.
 - A header that `__has_include` did not find is created later.
 - A header was included by a name that leaves a search directory with `..` (such as `#include "../common/x.h"`), and a header of the same name is created in a directory searched earlier.
 - A file is added to the compiler's own include directories.
+- The file system's timestamps are coarser than 2 seconds, several machines build the same tree over a shared folder, or the clock is set back.
+- On Linux, only a system library that `lib-dirs` does not find (such as `libm`) is updated.
+- With MSVC's incremental linking, a library linked by `#pragma comment(lib, "...")` in a source is rebuilt outside cuno within the same second as the previous link ([Build specification](../specs/build.md#incremental-linking)).
+- The program of a custom rule's command itself (such as `glslc`) is replaced ([Build specification](../specs/build.md#custom-rules)).
 
-The reasons are in the [Build specification](../specs/build.md#deciding-what-changed). If you run into one of these cases, run `cuno clean` and build again.
+The reasons are in the [Build specification](../specs/build.md#deciding-what-changed) and the sections linked from each item. If you run into one of these cases, run `cuno clean` and build again.
 
 ## Speed
 
 ### Measurement method
 
-- **Same commands**: a `build.ninja` is written from the compile and link commands cuno planned, so Ninja runs exactly the same commands. Only the engine differs. Every run also checks that both ran the same number of steps.
+- **Same commands**: a `build.ninja` is written from the compile and link commands cuno planned, so Ninja runs exactly the same commands. Only the engine differs. Every run also compares how many steps each ran, and any difference is explained.
 - **Projects**: generated C++ projects with 1,000 and 5,000 sources (every source reads one heavy header, and half of the sources read one more shared header), and Godot 4.8 (2,927 sources). For Godot, only compilation is measured; linking is not included.
 - **Compilers**: MSVC 19.52 and clang 22.1.8 on Windows (clang-cl for Godot), and GCC 13.3 on Linux (WSL). Ninja on WSL is 1.11.1.
 - **Machine**: AMD Ryzen 9 5950X (16 cores, 32 threads), 16 GB of memory, NVMe SSD. Nothing else was running, and the number of parallel jobs was 32 (16 for GCC on WSL). Each build was timed from outside the tool, and the median of 3 to 5 runs is shown.
@@ -88,9 +93,9 @@ The time to build after appending a comment line to one source, measured with cu
 | Godot | clang-cl | 2.28 s | 1.16 s |
 | Godot | GCC | 2.27 s | 1.52 s |
 
-- With MSVC and clang, cuno was 0.05 to 0.3 seconds slower on the generated projects. Both run one compile and one link.
-- With GCC, cuno was faster. When only a comment is added, GCC writes a byte-for-byte identical object file. cuno sees this from the content hash and skips the link. For an edit that changes the contents, cuno runs the link too.
-- On Godot, cuno was about 1 second slower. This is the time spent checking each of the 2,927 steps against its record to see whether it is up to date.
+- With MSVC and clang, cuno was 0.05 to 0.3 seconds slower on the generated projects. cuno and Ninja each run one compile and one link.
+- With GCC on the generated projects, cuno was faster. When only a comment is added, GCC writes a byte-for-byte identical object file. cuno sees this from the content hash and skips the link, so cuno runs one step and Ninja two. For an edit that changes the contents, cuno runs the link too.
+- On Godot, cuno was 0.75 to 1.1 seconds slower. This is the time spent checking each of the 2,927 steps against its record to see whether it is up to date.
 
 ### Clean builds, builds after changing a header, and builds with nothing changed
 
