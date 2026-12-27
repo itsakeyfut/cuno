@@ -180,12 +180,12 @@ Lint rules a team sets and `cuno install` are moved to M15.
 
 ## M11: Build speed
 
-Make cuno's build as fast as Ninja running the same commands. With speed matched to Ninja, not being wrong becomes the reason for cuno to have its own engine. cuno rebuilds on changes that a build looking only at the files it read would miss (a header with the same name appearing in a place the search reaches earlier), and does not rebuild after an edit that leaves the contents unchanged ([Build specification](specs/build.md)).
+Make cuno's build as fast as Ninja running the same commands. Once it is as fast, the reason for cuno to have its own engine is that it does not report success with stale code. cuno rebuilds on changes that a build looking only at the files it read would miss (such as a header of the same name appearing in a directory searched earlier), and does not rebuild when a file is only saved again with the same contents. The [Build specification](specs/build.md#deciding-what-changed) describes this, including the cases cuno misses.
 
 - Make cuno's engine as fast as Ninja. Fix the causes found by experiment (the up-to-date check queries a step's inputs one at a time, the link record hashes every object it read, the fixed cost before the first step, and a 2-second wait that makes a build right after an edit cause a rebuild)
 - Experiments to become faster: a cache that uses cuno's own records, C++20 modules, and faster linking. These three may continue after M11 is closed
-- Reason: if cuno's build is clearly slower than Ninja on a large C++ project, there is no point in cuno having its own engine. In that case, using Ninja is the honest choice. On the other hand, at the same speed as Ninja, never reporting success with stale code serves users better than a small gain in speed
-- On a large project with thousands of steps, a build after editing one source is slower than Ninja by the time spent checking whether each step is up to date (about 1 second on Godot's 2,927 steps). Narrowing this gap may continue after M11 is closed
+- Reason: if cuno's build is clearly slower than Ninja on a large C++ project, there is no point in cuno having its own engine. In that case, using Ninja is the honest choice. On the other hand, at the same speed as Ninja, never reporting success with stale code serves users better than being slightly faster
+- On a large project with thousands of steps, a build after editing one source is slower than Ninja by the time spent checking whether each step is up to date (0.75 to 1.1 seconds when compiling Godot's 2,927 steps with MSVC, clang-cl and GCC, measured with 0.8.0-rc.2). Narrowing this gap may continue after M11 is closed
 
 **Completion criteria**: with MSVC, clang and GCC, on generated projects of 1,000 / 5,000 sources and on a real large project (Godot), a clean build is within 5% of Ninja, a build with nothing changed takes under 0.5 seconds at 1,000 sources, and a build after changing one widely included header is within 10% of Ninja.
 
@@ -272,7 +272,7 @@ What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#
 - A custom formatter (replacing clang-format)
 - A public package service (dependency management stage 3, `cuno package` / `publish`)
 - `cuno doc`
-- Ninja backend. If cuno's engine does not reach Ninja's speed in M11, this is chosen instead
+- Ninja backend. If cuno's engine does not meet M11's completion criteria, this is chosen instead
 - A build cache (using sccache / ccache). No milestone is set (a cache that uses cuno's own records is tried in M11)
   - Reason: when tried, sccache in every mode, and ccache depending on the user's settings, could make cuno use a stale object while reporting success (the dependency record stays stale on a cache hit, a header of the same name appearing earlier on the include path goes unnoticed, and saving a header during a compile corrupts the cache so that even `cuno clean` does not fix it). cuno does not enable a cache by default. When it is designed, a cache is used only when asked for explicitly, cuno decides how the tool behaves, and it is confirmed that nothing goes silently wrong ([design principle 9](concept.md#9-handle-complex-configuration-and-never-be-silently-wrong))
 - OS and embedded development (freestanding): building what runs with no standard library and no OS (an OS kernel, a bootloader, microcontroller firmware) from `Cuno.toml` alone. Assembly sources, freestanding settings, link settings (entry point, linker script, output format), bare-metal targets (which require cross-compilation), running `cuno run` through QEMU or a flashing tool, and guides. No milestone is set
