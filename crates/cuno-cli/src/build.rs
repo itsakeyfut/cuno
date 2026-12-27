@@ -284,7 +284,8 @@ pub enum Goal {
         filter: Option<String>,
         /// `--nocapture`.
         nocapture: bool,
-        /// `--junit`: where to write the JUnit report, as given.
+        /// `--junit`: where to write the JUnit report, as given; `build`
+        /// resolves it against the current directory.
         junit: Option<PathBuf>,
         /// `--timeout`: seconds, overriding each package's `[test]
         /// timeout`.
@@ -301,6 +302,31 @@ pub enum Goal {
         /// timeout`.
         timeout: Option<u64>,
     },
+}
+
+/// `goal` with `cuno test --junit`'s path resolved against `cwd` like every
+/// path argument, before anything is built or removed: a path that depends
+/// on the current drive is refused (`docs/en/specs/testing.md`, "JUnit
+/// report").
+fn junit_resolved(goal: Goal, cwd: &Path) -> Result<Goal, Box<dyn CunoError>> {
+    match goal {
+        Goal::Test {
+            filter,
+            nocapture,
+            junit: Some(path),
+            timeout,
+            fail_fast,
+        } => Ok(Goal::Test {
+            filter,
+            nocapture,
+            junit: Some(
+                crate::argument_path(&path, cwd).map_err(|e| Box::new(e) as Box<dyn CunoError>)?,
+            ),
+            timeout,
+            fail_fast,
+        }),
+        goal => Ok(goal),
+    }
 }
 
 /// Carries out `goal` for the project around `cwd` and returns the exit
@@ -324,6 +350,7 @@ pub fn build(
 ) -> Result<i32, Box<dyn CunoError>> {
     let started = Instant::now();
     refuse_target(args.target.as_deref())?;
+    let goal = junit_resolved(goal, cwd)?;
     let profile = profile_named(args.release, args.profile.as_deref());
     let settings = in_project_or_workspace(settings, cwd)?;
     let settings = crate::with_dependencies(
@@ -496,7 +523,7 @@ pub fn build(
         junit: Some(path), ..
     } = &goal
     {
-        let _ = std::fs::remove_file(cwd.join(path));
+        let _ = std::fs::remove_file(path);
     }
     // Coverage tools are located, and a compiler that cannot count is
     // refused, before anything is built; the earlier run's counts are
@@ -693,14 +720,13 @@ pub fn build(
         // Written once every test has run, whatever the results; a file
         // that cannot be written leaves the exit code to the tests
         // (`testing.md`, "JUnit report").
-        if let Some(path) = junit {
-            let path = cwd.join(path);
-            if let Err(e) = write_whole(&path, &cuno_test::junit::xml(&suites)) {
-                shell.warning(format!(
-                    "cannot write the JUnit report {}: {e}",
-                    path.display()
-                ));
-            }
+        if let Some(path) = junit
+            && let Err(e) = write_whole(path, &cuno_test::junit::xml(&suites))
+        {
+            shell.warning(format!(
+                "cannot write the JUnit report {}: {e}",
+                path.display()
+            ));
         }
         return Ok(if succeeded { 0 } else { 1 });
     }
