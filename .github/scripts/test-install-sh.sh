@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Tests for install.sh, run by CI on every pull request on Linux and on
-# a Mac, where it takes each system's archive.
+# Tests for install.sh, on Linux and on a Mac, where it takes each
+# system's archive. CI runs them when install.sh, this file or ci.yml
+# changes, and release.yml before every release.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

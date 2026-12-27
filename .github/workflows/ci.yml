@@ -51,19 +51,27 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          # On a pull request and on main, the files of HEAD^1..HEAD: the
-          # merge commit against its base. A release branch and a manual
-          # run always test it, and so does an unknown answer (no HEAD^1).
+          # The files a pull request changes are its merge commit against
+          # the base (HEAD^1); a push to main's are everything since the
+          # commit main was at before it, however many commits it brought.
+          # A release branch and a manual run always test install.sh, and
+          # so does an answer that cannot be had. Renames list both names,
+          # so moving install.sh away also tests it.
           case "$EVENT $REF" in
-            "pull_request "* | "push refs/heads/main") diff=yes ;;
-            *) diff=no ;;
+            "pull_request "*) base=HEAD^1 ;;
+            "push refs/heads/main") base=$BEFORE ;;
+            *) base= ;;
           esac
-          if [ "$diff" = no ]; then
+          if [ -n "$base" ] && [ "$base" != HEAD^1 ] && ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git fetch --quiet --depth=1 origin "$base" || base=
+          fi
+          if [ -z "$base" ]; then
             echo "install-sh=true" >> "$GITHUB_OUTPUT"
-          elif ! changed=$(git diff --name-only HEAD^1 HEAD); then
+          elif ! changed=$(git diff --no-renames --name-only "$base" HEAD); then
             echo "install-sh=true" >> "$GITHUB_OUTPUT"
-          elif printf '%s\n' "$changed" | grep -qxE 'install\.sh|\.github/scripts/test-install-sh\.sh|\.github/workflows/ci\.yml'; then
+          elif grep -qxE 'install\.sh|\.github/scripts/test-install-sh\.sh|\.github/workflows/ci\.yml' <<< "$changed"; then
             echo "install-sh=true" >> "$GITHUB_OUTPUT"
           else
             echo "install-sh=false" >> "$GITHUB_OUTPUT"
@@ -155,7 +163,8 @@ jobs:
   # with nothing failed. release.yml runs the same test before a release.
   install-sh:
     needs: changes
-    if: needs.changes.outputs.install-sh == 'true'
+    # Skipped only on an explicit false, so a missing answer runs it.
+    if: needs.changes.outputs.install-sh != 'false'
     strategy:
       fail-fast: false
       matrix:
