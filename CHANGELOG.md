@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.8.0-rc.1] - 2026-12-23
+## [0.8.0-rc.2] - 2026-12-27
 
 Builds are as fast as Ninja running the same commands. A build that
 changes nothing takes 0.12 s on a generated 1,000-source C++ project
@@ -15,7 +15,9 @@ with MSVC, and a build after one source changes takes 6.3 s on 5,000
 sources. Measured on 2026-12-14, before this release's work began, the
 same builds took 2.35 s and 24.5 s. The toolchain's detection is remembered between builds,
 files are stat'ed without being opened on Windows, and every step's
-check is answered from one records file per profile.
+check is answered from one records file per profile. With MSVC's
+incremental link, a build after one source changes now takes 2.4 s on
+the same 5,000 sources.
 
 ### cuno's engine and Ninja
 
@@ -54,18 +56,32 @@ Ninja's tenth of a second.
 cuno keeps its own engine because it knows the project and Ninja does
 not, and because a build tool that reports success with stale code is
 worse than a slow one. Being level with Ninja on the same commands is
-where this release stops; the next aim is to build games faster than
-Ninja can, by doing less work rather than the same work faster: a
-cache keyed on cuno's own records, a shorter link on MSVC, C++20
-modules, and starting the longest chain of steps first.
+where this release stops. Past that, the time is the compilers' own:
+starting the longest chain of steps first can gain under 2%, a cache
+keyed on cuno's records could serve an object older than a header that
+appeared since, and C++20 modules are a way to build projects that use
+them, not a way to build the same sources faster.
 
 ### Added
 
 - `cuno new` and `cuno init` take a C and a C++ standard together,
   `--std c17,c++20`, and write both keys; the sample is C++ calling C.
+- On a terminal, a build shows a progress line: a bar, the count of
+  steps done out of those it runs, and the packages running.
+- `cuno --version` names the commit cuno was built from, its date and
+  the target.
+- `[build] linker` chooses the linker on Linux: `"default"`, `"mold"`
+  or `"lld"`. `cuno doctor` shows the choice.
+- `--priority` and `[build] priority` choose whether build steps run
+  at low priority (the default) or normal.
 
 ### Changed
 
+- On MSVC, an unoptimized executable with debug information and no
+  `link-flags` links incrementally (`/INCREMENTAL`), and links in full
+  when a library it reads changed since the last link.
+- Build steps run below normal priority by default, so the machine
+  stays usable during a build.
 - A build keeps the records of its steps in one file per profile,
   `target/<profile>/.cuno-records`, beside each step's own record.
 - What cuno learns from `cl.exe` is remembered in the output directory
@@ -78,6 +94,8 @@ modules, and starting the longest chain of steps first.
 
 ### Fixed
 
+- A recipe's CMake build ignored `-j` and ran Ninja's default
+  parallelism; it now takes every job slot while nothing else runs.
 - A generated header rewritten with the same time and size under
   another spelling of its path (MSVC lowercases paths, clang keeps the
   `#include` case, and an 8.3 short name is a third) left its object
