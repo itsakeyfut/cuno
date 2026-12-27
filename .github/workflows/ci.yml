@@ -247,14 +247,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # install.sh as a user runs it, on Linux and on a Mac, where it takes
-      # the macOS archive and checks it with shasum. A step here rather than
-      # a job of its own, so a run asks for no second macOS runner, which
-      # GitHub often failed to give; only when `changes` says so, as
-      # install.sh rarely changes. release.yml runs it before a release.
-      - name: Test install.sh
-        if: runner.os != 'Windows' && needs.changes.outputs.install-sh != 'false'
-        run: bash .github/scripts/test-install-sh.sh
       - name: Install toolchain
         run: |
           rustup toolchain install stable --profile minimal --component clippy
@@ -363,6 +355,16 @@ jobs:
             *) cargo test --locked --workspace --no-fail-fast || status=1 ;;
           esac
           exit "$status"
+      # install.sh as a user runs it, on Linux and on a Mac, where it takes
+      # the macOS archive and checks it with shasum. A step here rather than
+      # a job of its own, so a run asks for no second macOS runner, which
+      # GitHub often failed to give; only when `changes` says so, as
+      # install.sh rarely changes. release.yml runs it before a release.
+      # Last, and even after a failed step, so a failure here and the
+      # tests' results are both reported.
+      - name: Test install.sh
+        if: ${{ !cancelled() && runner.os != 'Windows' && needs.changes.outputs.install-sh != 'false' }}
+        run: bash .github/scripts/test-install-sh.sh
 
   msrv:
     runs-on: windows-latest
