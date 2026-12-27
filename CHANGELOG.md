@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.8.0-rc.2] - 2026-12-27
+## [0.8.0] - 2026-12-27
 
 Builds are as fast as Ninja running the same commands. A build that
 changes nothing takes 0.12 s on a generated 1,000-source C++ project
@@ -51,7 +51,8 @@ input's time changed but its content did not, the step is not run: on
 GCC, an edit that leaves an object byte for byte the same skips the
 link, which is why cuno is faster there. Checking all of this costs a
 build that changes nothing about a second at 5,000 sources, against
-Ninja's tenth of a second.
+Ninja's tenth of a second. The [build engine guide](https://itsakeyfut.github.io/cuno/guides/build-engine.html)
+runs both cases against Ninja 1.13.2 and lists the cases cuno misses.
 
 cuno keeps its own engine because it knows the project and Ninja does
 not, and because a build tool that reports success with stale code is
