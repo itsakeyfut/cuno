@@ -17,6 +17,7 @@ cuno で「これをしたい」と思ったときに、何を書いて何を実
 | ページ | 扱うこと | 拠り所の仕様 |
 |---|---|---|
 | [ビルドと実行](build-and-run.md) | `cuno build` / `run` / `check` / `clean`、プロファイル、差分ビルド、出力先、複数の実行ファイル | [コマンドの仕様](../specs/commands.md#cuno-build--cuno-check)、[コマンドの仕様](../specs/commands.md#cuno-run)、[コマンドの仕様](../specs/commands.md#cuno-clean)、[ビルドの仕様](../specs/build.md#プロファイル)、[ビルドの仕様](../specs/build.md#差分ビルド並列ビルド)、[ビルドの仕様](../specs/build.md#出力先ディレクトリ)、[設定ファイルの仕様](../specs/manifest.md#bin)、[プロジェクト構成の仕様](../specs/project-layout.md) |
+| [ビルドエンジン](build-engine.md) | cuno のビルドエンジンと Ninja の違い、Ninja が見逃して cuno が気づくケース、cuno が見逃すケース、Ninja と比べた速さ | [ビルドの仕様](../specs/build.md#ビルドエンジン)、[ビルドの仕様](../specs/build.md#変更の判定) |
 | [設定](configuration.md) | `Cuno.toml` の書き方、コンパイラ・OS・プロファイルごとの設定、`.cuno/config.toml` とユーザー単位の設定の重ね合わせ | [設定ファイルの仕様](../specs/manifest.md#設定の重ね合わせ)、[設定ファイルの仕様](../specs/manifest.md#2-階層の設定)、[設定ファイルの仕様](../specs/manifest.md#プロジェクトの設定と信用)、[ビルドの仕様](../specs/build.md#設定とフラグの対応) |
 | [コンパイラとツールチェーン](compilers.md) | MSVC（cl）、Clang（clang / clang-cl）、GCC（MinGW-w64）の入れ方、場所とバージョンの指定、ほかのコンパイラと違うところ | [ツールチェーンの仕様](../specs/toolchain.md)、[ビルドの仕様](../specs/build.md#設定とフラグの対応)、[設定ファイルの仕様](../specs/manifest.md#toolchain) |
 | [テスト](testing.md) | cuno のテストを作った理由と特徴、テストの書き方、`cuno test` での実行と時間制限、サニタイザ、カバレッジ、JUnit、`cuno bench`、GoogleTest・Catch2・doctest の実行 | [テストの仕様](../specs/testing.md)、[ビルドの仕様](../specs/build.md#サニタイザ)、[依存ライブラリの仕様](../specs/dependencies.md#ビルド)、[コマンドの仕様](../specs/commands.md#cuno-bench-絞り込み)、[コマンドの仕様](../specs/commands.md#cuno-test-絞り込み)、[設定ファイルの仕様](../specs/manifest.md#test) |
