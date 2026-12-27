@@ -2,6 +2,8 @@
 
 cuno のリリースと記事です。新しいものから並べています。
 
+- ![cuno 0.8.0](../../../assets/news/thumbnail.svg) [cuno 0.8.0](cuno-0-8-0.md) 2026-12-27 `リリース`\
+  cuno のビルドが Ninja に並ぶ速さになりました。なぜ Ninja を使わず、自分のビルドエンジンを持つのかもお話しします。MSVC のインクリメンタルリンク、Linux のリンカの選択、ビルドの進み具合の表示、低い優先度でのビルドも加わりました。
 - ![cuno のビルドエンジンと Ninja](../../../assets/news/build-engine-and-ninja/engine.svg) [cuno のビルドエンジンと Ninja](build-engine-and-ninja.md) 2026-12-25 `記事`\
   0.8.0 の開発の途中の報告です。cuno のエンジンを Ninja と同じ速さにするために試したこと、速くなったことと代わりに失ったもの、やめたことを、実験の結果とともにお話しします。
 - ![cuno 0.7.0](../../../assets/news/thumbnail.svg) [cuno 0.7.0](cuno-0-7-0.md) 2026-12-18 `リリース`\
