@@ -213,6 +213,8 @@ We think whether to release 1.0 should be considered once production adoption is
   - It would release a final release before any release candidate of that version has been released, or while the last release candidate's GitHub release is not published.
   - A file other than `CHANGELOG.md` differs between the final release's commit and the last release candidate's tag, except that `Cargo.toml` and `Cargo.lock` may differ by the release candidate's version (`"x.y.z-rc.n"`) written as the final release's (`"x.y.z"`) and nothing else.
     - Reason: a fix taken in after the last release candidate must not reach a final release untried.
+  - The tests of `install.sh` do not pass on Linux or macOS.
+    - Reason: a release attaches `install.sh` without waiting for CI's result. The same tests run before publishing, so that a broken `install.sh` is never attached.
 - Tags starting with `v` that are not of the form `v<x.y.z>` or `v<x.y.z>-rc.<n>` are not counted as released versions. A tag of that form with a part longer than nine digits, though, makes the run fail without publishing anything, so that no released version is overlooked.
 - A final release is made the latest release only when its version is higher than every final release already released. Otherwise (`0.2.1` after `0.3.0`, for example), GitHub is told explicitly not to make it the latest release.
   - Reason: the one-liner installs the latest release, so if a patch version of an older release line became the latest, new installs would get the older release line. Unless told otherwise, GitHub makes a newly created release the latest.
