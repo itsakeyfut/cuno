@@ -214,8 +214,9 @@ Embedding Lua (`cuno-script`) is not implemented, and no library for it has been
 
 - Unit tests per crate.
 - Integration tests that actually invoke the compilers (MSVC, Clang, GCC) (`tests/`).
-- CI: GitHub Actions. Pull requests and main are both tested on Windows, Linux and macOS runners, except that a pull request changing only documentation (`docs/`, `site/`, `assets/`, Markdown) skips macOS. macOS runs its tests as one job, on a runner of a fixed version. A job cancelled because no macOS runner was given (no step ran) is not a failure and is run again. The job that checks `install.sh` runs on Linux and macOS: on pull requests and main only when `install.sh`, its test or the CI definition changed, and every time on release branches and manual runs. When it does not run, CI does not fail.
-  - Reason: `install.sh` rarely changes, yet each time the macOS job was cancelled, main turned red with nothing failed (#1134).
+- CI: GitHub Actions. Pull requests and main are both tested on Windows, Linux and macOS runners, except that a pull request changing only documentation (`docs/`, `site/`, `assets/`, Markdown) skips macOS. macOS runs its tests as one job, on a runner of a fixed version. A job cancelled because no macOS runner was given (no step ran) is not a failure and is run again. The tests of `install.sh` run as a step of the Linux and macOS test jobs: on pull requests and main only when `install.sh`, its test or the CI definition changed, and every time on release branches and manual runs.
+  - Reason: `install.sh` rarely changes, so testing it when it changes and before a release is enough (#1134).
+  - Reason (a step): a job of its own waited for a second macOS runner, which was often not given, and the job was cancelled (#1141).
   - Reason: a change that breaks only on macOS (#970) that reaches main leaves main red, and while it is red other failures go unseen. A cancelled runner costs a rerun, but it never counts tests that did not run as passed. macOS runners are scarce, so fewer are asked for: one job, and none for a documentation change. Split into three jobs, two of the three waited 15 minutes for a runner and were cancelled (#1009).
 
 ## Rust

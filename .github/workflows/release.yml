@@ -15,8 +15,8 @@
 #    builds the Linux x64 binary, statically linked with musl, and packs its
 #    tar.gz and SHA-256, with install.sh beside them; `binary-macos` builds
 #    the macOS arm64 binary and packs its tar.gz and SHA-256. `verify`
-#    packages and builds every crate for a final release. `install-sh`
-#    tests the install.sh that is attached, on Linux and macOS. None of
+#    packages and builds every crate for a final release. `binary-linux`
+#    and `binary-macos` also test the install.sh that is attached. None of
 #    them holds a credential, and nothing is published unless all pass.
 # 3. `release`, in the `crates-io` environment (which asks the owner to
 #    approve), publishes a final release's crates to crates.io without
@@ -120,6 +120,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The tests CI runs on install.sh, here too: this workflow does not
+      # wait for CI and attaches install.sh to every release
+      # (docs/en/specs/distribution.md, "Release process"). A step rather
+      # than a job, so a release asks for no second macOS runner.
+      - name: Test install.sh
+        run: bash .github/scripts/test-install-sh.sh
       - name: Install toolchain
         run: |
           sudo apt-get update
@@ -156,6 +162,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # As in binary-linux, on the system whose archive install.sh takes
+      # here.
+      - name: Test install.sh
+        run: bash .github/scripts/test-install-sh.sh
       - name: Install toolchain
         run: |
           rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
@@ -175,22 +185,6 @@ jobs:
             ${{ env.TARBALL }}
             ${{ env.TARBALL }}.sha256
           if-no-files-found: error
-
-  # The tests CI runs on install.sh, here too, because this workflow does
-  # not wait for CI and attaches install.sh to every release
-  # (docs/en/specs/distribution.md, "Release process").
-  install-sh:
-    needs: check-version
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-15]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: bash .github/scripts/test-install-sh.sh
 
   # Every crate packaged and built as crates.io would receive it, here, with
   # no credential, so the publishing job never runs dependency build code
@@ -213,7 +207,7 @@ jobs:
 
   release:
     runs-on: ubuntu-latest
-    needs: [check-version, binary-windows, binary-linux, binary-macos, verify, install-sh]
+    needs: [check-version, binary-windows, binary-linux, binary-macos, verify]
     # check-version already refuses any other branch; said again where the
     # credentials are, so a change there cannot open publishing to one.
     if: ${{ startsWith(github.ref, 'refs/heads/release-') && github.repository_owner == 'itsakeyfut' }}
