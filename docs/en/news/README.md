@@ -2,6 +2,8 @@
 
 cuno releases and articles, newest first.
 
+- ![cuno 0.8.0](../../../assets/news/thumbnail.svg) [cuno 0.8.0](cuno-0-8-0.md) 2026-12-27 `Release`\
+  cuno's builds are now on a par with Ninja. I also explain why cuno does not use Ninja and has its own build engine instead. MSVC's incremental link, a choice of linker on Linux, a build progress display and builds at low priority have arrived too.
 - ![cuno's build engine and Ninja](../../../assets/news/build-engine-and-ninja/engine.svg) [cuno's build engine and Ninja](build-engine-and-ninja.md) 2026-12-25 `Article`\
   A report from the middle of 0.8.0's development. I talk about what I tried to make cuno's engine as fast as Ninja, what got faster and what was lost in exchange, and what I dropped, along with the results of the experiments.
 - ![cuno 0.7.0](../../../assets/news/thumbnail.svg) [cuno 0.7.0](cuno-0-7-0.md) 2026-12-18 `Release`\
