@@ -1107,10 +1107,10 @@ impl Default for Fetching {
     }
 }
 
-/// `path` as given in a command's argument (`cuno new`, `cuno init`, `cuno
-/// add --path`), resolved against `cwd` the way every path the user writes
-/// is (`cuno_manifest`'s `resolve_path`): a path that depends on the
-/// current drive is refused, with the same error wherever it was given.
+/// `path` as given in a command's argument, resolved against `cwd` the way
+/// every path the user writes is (`cuno_manifest`'s `resolve_path`): a
+/// path that depends on the current drive is refused, with the same error
+/// wherever it was given.
 pub(crate) fn argument_path(path: &Path, cwd: &Path) -> Result<PathBuf, DriveRelativePath> {
     cuno_manifest::resolve_path(path, cwd).map_err(|_| DriveRelativePath(path.to_owned()))
 }

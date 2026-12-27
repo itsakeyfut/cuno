@@ -382,6 +382,7 @@ cuno_test("last one counts") { cuno_expect_crash("first"); cuno_expect_crash("se
 /// - time a test as anything but its own seconds
 /// - skip writing when a test failed
 /// - resolve the path from the project's root
+/// - write no report for an absolute path
 /// - fail the run when the file cannot be written
 /// - leave an earlier report in place before building
 ///
@@ -506,6 +507,22 @@ fn junit_reports_every_test() {
         "{}",
         run.stderr
     );
+
+    // An absolute path is written where it names, outside the current
+    // directory, replacing an earlier file there.
+    let absolute = p.path().join("sub/absolute.xml");
+    std::fs::write(&absolute, "earlier\n").unwrap();
+    let run = p.cuno(&[
+        "test",
+        "--compiler",
+        name,
+        "add works",
+        "--junit",
+        absolute.to_str().unwrap(),
+    ]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let text = std::fs::read_to_string(&absolute).unwrap();
+    assert!(text.contains("<testsuites "), "{text}");
 }
 
 /// A package with `[profile.asan] sanitize = ["address"]`, on every
@@ -1544,13 +1561,19 @@ fn a_test_program_runs_at_normal_priority() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
 }
 
-/// A `--junit` path that depends on the current drive (`C:x.xml`) is
-/// refused like every path argument, exit 3, before anything is built and
-/// with an earlier report left where it is (`docs/en/specs/testing.md`,
-/// "JUnit report").
+/// A `--junit` path that depends on the current drive (`C:x.xml`, or a
+/// rooted `/x.xml`) is refused like every path argument, exit 3, before
+/// anything is built and with an earlier report left where it is; it is
+/// refused before `Cuno.toml` is read, as a command's own argument errors
+/// are (`docs/en/specs/testing.md`, "JUnit report").
 ///
-/// Mutation: resolve `--junit` with `cwd.join` instead of `argument_path`;
-/// this test fails (the tests run, and exit 0).
+/// Mutations:
+/// - resolve `--junit` with `cwd.join` instead of `argument_path`
+/// - join a rooted path to the current directory, and resolve only the
+///   rest
+/// - resolve `--junit` after the settings and dependencies are read
+///
+/// Each of these makes this test fail.
 // A drive-relative path is a Windows thing.
 #[cfg(windows)]
 #[test]
@@ -1563,17 +1586,33 @@ fn a_drive_relative_junit_path_is_refused() {
         .file("src/main.cpp", "int main() { return 0; }\n")
         .file("x.xml", "earlier\n");
     // The drive the project is on: its per-drive current directory is the
-    // project itself, so a path accepted by mistake lands here.
+    // project itself, so a path accepted by mistake lands here. The rooted
+    // path names a directory that does not exist, so that it cannot write
+    // to the drive's root.
     let drive = p.path().to_string_lossy().chars().next().unwrap();
-    let path = format!("{drive}:x.xml");
-    let expected = format!(
-        "error: the path is `{path}`, which depends on the current drive\n\
-         help: write an absolute path, or a path relative to the current directory\n"
-    );
-    p.cuno(&["test", "--junit", &path]).assert(3, "", &expected);
-    assert!(!p.path().join("target").exists(), "nothing was built");
-    assert_eq!(
-        std::fs::read_to_string(p.path().join("x.xml")).unwrap(),
-        "earlier\n"
-    );
+    let refused = |p: &Project, path: &str| {
+        let expected = format!(
+            "error: the path is `{path}`, which depends on the current drive\n\
+             help: write an absolute path, or a path relative to the current directory\n"
+        );
+        p.cuno(&["test", "--junit", path]).assert(3, "", &expected);
+    };
+    for path in [
+        format!("{drive}:x.xml"),
+        "/cuno-no-such-dir/x.xml".to_owned(),
+    ] {
+        refused(&p, &path);
+        assert!(
+            !p.path().join("target").exists(),
+            "{path}: nothing was built"
+        );
+        assert_eq!(
+            std::fs::read_to_string(p.path().join("x.xml")).unwrap(),
+            "earlier\n",
+            "{path}"
+        );
+    }
+    // A broken Cuno.toml is not read first.
+    std::fs::write(p.path().join("Cuno.toml"), "[package\n").unwrap();
+    refused(&p, &format!("{drive}:x.xml"));
 }
