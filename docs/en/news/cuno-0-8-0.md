@@ -16,7 +16,7 @@ In this post, along with the measured results, I explain why cuno chose to have 
 
 The main reason is that when a build says "succeeded", I want to promise that the build is correct.
 
-Ninja decides whether to run a step again by whether an input file is newer than the output. cuno records, for every step, the command, the compiler's identity, and the time, size and content hash of every file it read. If the command or the compiler differs, the step runs again. If a file's time or size differs, cuno reads its contents, and the step runs again if the hash differs too.
+Ninja runs a step again when its command changed or when an input file is newer than the output. cuno records, for every step, the command, the compiler's identity, and the time, size and content hash of every file it read. If the command or the compiler differs, the step runs again. If a file's time or size differs, cuno reads its contents, and the step runs again if the hash differs too.
 
 I built the same project with cuno and with Ninja 1.13.2, and tried the following two things.
 
@@ -31,7 +31,7 @@ cuno has cases it does not notice too (such as when only the contents change whi
 
 ### cuno alone can build
 
-cuno runs as a single executable. Without installing CMake or Ninja separately, you write a `Cuno.toml` and cuno alone can build. If cuno wrote a `build.ninja` and left the work to Ninja, you would have to install Ninja as well.
+cuno runs as a single executable. Write a `Cuno.toml`, and cuno alone builds your package. CMake and Ninja are used only for libraries built with CMake (recipes), and cuno fetches them itself then, so you never install them separately. If the build were left to Ninja, every build would need Ninja.
 
 ### Knowing the project lets cuno skip work
 
@@ -48,7 +48,7 @@ Because there is more to check, a build with nothing changed takes about 1 secon
 From the compile and link commands that cuno builds, I wrote a `build.ninja` and had Ninja run exactly the same commands. Only the engine differs.
 
 - **Projects**: Generated C++ projects with 1,000 and 5,000 sources, and Godot 4.8 (2,927 sources; only the compiles are measured)
-- **Compilers**: MSVC 19.52 and clang 22.1.8 on Windows (clang-cl for Godot), GCC 13.3 on Linux (WSL)
+- **Compilers**: MSVC 19.52 and clang 22.1.8 on Windows (clang-cl for Godot), GCC 13.3 on Linux (WSL). Ninja 1.13.2 (1.11.1 in WSL)
 - **Machine**: AMD Ryzen 9 5950X (16 cores, 32 threads), 16 GB of memory, an NVMe SSD. 32 parallel jobs (16 for GCC on WSL). The time is measured from outside, taking the median of 3 to 5 runs
 
 The percentage is cuno's time relative to Ninja's time; a minus means cuno is faster.
@@ -80,7 +80,8 @@ The time to build after adding one comment line at the end of a source is as fol
 | Godot | GCC | 2.27 s | 1.52 s |
 
 - cuno is faster with GCC on the generated projects because, when only a comment is added, GCC writes a byte-for-byte identical object. cuno notices from the content hash and skips the link. For an edit that changes the contents, cuno links too.
-- In a build after fixing one source, cuno was 0.05 to 0.3 seconds slower with MSVC and clang on the generated projects, and 0.75 to 1.1 seconds slower with every compiler on Godot. As with a build with nothing changed, this is the time spent comparing every step against its record ("What it costs" above).
+- In a build after fixing one source, cuno was 0.05 to 0.3 seconds slower with MSVC and clang on the generated projects.
+- On Godot, cuno was 0.75 to 1.1 seconds slower with every compiler. As with a build with nothing changed, this is the time spent comparing all 2,927 steps against their records ("What it costs" above).
 
 When I measured the same way before starting the work on 0.8.0 (2026-12-14), with MSVC on 1,000 sources, a build with nothing changed took 2.35 seconds and a build after fixing one source took 3.47 seconds (0.12 seconds and 1.02 seconds in 0.8.0). What I tried and what I dropped are in the article "[cuno's build engine and Ninja](build-engine-and-ninja.md)".
 
@@ -206,7 +207,7 @@ Even with the same version, you can tell apart a release binary, a `cargo instal
 - **Remembering the cl.exe check**: the version read from cl.exe is remembered in the output directory, and cl.exe is not run again as long as its file has not changed. Visual Studio's installations are still checked every time, as before.
 - **Reading file states without opening the files**: on Windows where [`GetFileInformationByName`](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyname) is available (Windows 11 24H2, Windows Server 2025), cuno reads the time and size without opening the file. On Windows without it, cuno reads them the old way.
 - **`compile_commands.json` is written alongside the build**: the first step starts sooner. Warnings about `compile_commands.json` now appear after the build output.
-- **Recipes' CMake builds follow `-j`**: previously, they ignored `-j`, and the Ninja inside ran with its own default parallelism. Now they run after every other step has finished, using every job slot.
+- **Recipes' CMake builds follow `-j`**: previously, they ignored `-j`, and the Ninja inside ran with its own default parallelism. Now they start once the other running steps have finished and take every job slot. No other step starts until they end.
 
 ## Fixes
 
@@ -214,12 +215,13 @@ Even with the same version, you can tell apart a release binary, a `cargo instal
 - A file written under another spelling of its path could be judged by an old record.
 - `cuno doctor` and `cuno toolchain list` at a workspace's root now choose each member's compiler, as the build does.
 - Making the files for editors no longer looks for the rules' programs. IntelliSense's options are also quoted correctly.
-- `bench` and `coverage` cannot be used as profile names. Every command refuses them from the same list.
+- Executables and packages can no longer be named `bench` or `coverage`, because cuno makes directories of those names in the profile's directory. The refused names, with `gen`, `lib`, `obj` and `test`, now come from one list.
 
 ## Notes on upgrading
 
-No settings need rewriting. Just keep the following three things in mind.
+Most projects work as they are, without rewriting anything. Keep the following in mind.
 
+- **If an executable or a package is named `bench` or `coverage`, rename it.** 0.8.0 refuses those names. An executable's name can be changed with `name` in `[[bin]]`.
 - **The first build rebuilds everything.** When the cuno version changes, the records of the previous version are not used.
 - **Builds run at low priority.** To build at normal priority as before, write `[build] priority = "normal"` or pass `--priority normal`.
 - **An `.ilk` appears next to MSVC debug executables.** It is a file for the incremental link, and you may delete it (the next link just becomes a full link).
