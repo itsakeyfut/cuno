@@ -254,7 +254,7 @@ jobs:
       # install.sh rarely changes. release.yml runs it before a release.
       - name: Test install.sh
         if: runner.os != 'Windows' && needs.changes.outputs.install-sh != 'false'
-        run: bash .github/scripts/test-install-sh.sh
+        run: exit 1
       - name: Install toolchain
         run: |
           rustup toolchain install stable --profile minimal --component clippy
