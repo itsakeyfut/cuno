@@ -150,12 +150,14 @@ jobs:
 
   # What decides a release (.github/workflows/release.yml), tested here so
   # it is proven before a release depends on it. The release runs them on
-  # Ubuntu only; they need bash 4.4, which macOS does not have.
+  # Ubuntu only; they need bash 4.4, which macOS does not have. Also what
+  # decides whether a CI run is rerun (.github/workflows/rerun-unacquired.yml).
   release-scripts:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash .github/scripts/test-release-scripts.sh
+      - run: bash .github/scripts/test-unacquired.sh
 
   # Every dependency in Cargo.lock against the RustSec advisories, and only
   # from crates.io, so a pull request that bumps one into a known advisory,

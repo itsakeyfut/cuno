@@ -1,0 +1,43 @@
+# Reruns a CI run's failed jobs when it failed only because GitHub never
+# gave one of its jobs a runner: macOS arm64 runners are short, and such a
+# job is cancelled after about 15 minutes with no step run, which fails ci
+# with nothing failed (docs/en/specs/architecture.md, "Testing cuno
+# itself"). .github/scripts/unacquired.sh decides; it is tested in CI by
+# .github/scripts/test-unacquired.sh.
+#
+# At most twice per run: a rerun's completion triggers this again, and
+# run_attempt bounds it. A run superseded by a newer push ends cancelled,
+# not failure, and is left. The release workflow is not covered.
+#
+# workflow_run runs this file from the default branch with the
+# repository's token, also for a fork's pull request. Nothing of the
+# triggering run is checked out or run, and the values taken from its
+# event (the run's id) reach the script through env only.
+name: Rerun unacquired jobs
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rerun if a job never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" --jq .jobs > "$RUNNER_TEMP/jobs.json"
+          if bash .github/scripts/unacquired.sh < "$RUNNER_TEMP/jobs.json"; then
+            gh run rerun "$RUN" --repo "$REPO" --failed
+          fi
