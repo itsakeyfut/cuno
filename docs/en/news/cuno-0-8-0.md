@@ -6,7 +6,7 @@
 
 C/C++ builds already have Ninja, a fast and proven tool. So why does cuno not use Ninja, and have its own build engine instead?
 
-0.8.0 is a release about build speed. Against Ninja running the same commands, no combination has cuno more than 3% slower in a clean build or a build after changing a header. In some cases, such as a build after changing a header with GCC, cuno is faster. cuno's builds are finally on a par with Ninja!
+0.8.0 is a release about build speed. Against Ninja running the same commands, no combination has cuno more than 3% slower in a clean build or a build after changing a header. In some cases, such as a build after changing a header with GCC, cuno is faster. cuno's builds are finally on a par with Ninja! On large projects with thousands of steps, though, a build with nothing changed, and in most cases a build after fixing one source, still take longer than with Ninja (the reason is below).
 
 In this post, along with the measured results, I explain why cuno chose to have its own build engine. MSVC's incremental link, a choice of linker on Linux, a build progress display and builds at low priority have arrived too.
 
