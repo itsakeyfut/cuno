@@ -174,7 +174,7 @@ The order and the completion criteria are in the [roadmap](roadmap.md).
 
 | When | What |
 |---|---|
-| Next | Build speed (builds as fast as Ninja or faster) |
+| Next | Build speed (builds that are as fast as Ninja and never report success with stale code) |
 | Games first | Coexistence with game engines (Unreal Engine, Godot), game templates and recipes |
 | General C/C++ development | Migrating from CMake, cross-compilation (Android / WebAssembly), installing compilers automatically |
 | Future | A formatter of cuno's own, OS and embedded development (freestanding) |
