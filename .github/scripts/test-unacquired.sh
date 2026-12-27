@@ -4,6 +4,14 @@
 # 52130122450 (superseded by a newer push, its jobs cancelled after they
 # started) and the run for the throwaway pull request #1144 (a failed test
 # beside a macOS job never given a runner). Run by CI on every pull request.
+#
+# Mutations, each failing the case named:
+# - count a cancelled job as never acquired whatever its runner and steps:
+#   "jobs cancelled after they started are left"
+# - let a failed job pass: "a failed test beside a job never given a runner
+#   is left"
+# - rerun with no job missing a runner: "a failed ci with no job missing a
+#   runner is left"
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
