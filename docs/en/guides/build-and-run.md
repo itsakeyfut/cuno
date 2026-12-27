@@ -37,7 +37,7 @@ Without any extra step, from the second build on only the sources that changed a
 
 - Changes to the headers a source reads are also detected, from the dependencies the compiler itself reports. A source is also recompiled when its command line changes because the settings in `Cuno.toml` or the compiler changed ([Build specification](../specs/build.md#deciding-what-changed)).
 - Contents are compared as well as modification times, so restoring an older file from a backup is not missed either.
-- A file saved just before a build starts (within 2 seconds) is compiled again on the next build. The timestamps cannot tell whether the compiler read the contents from before or after the save (same section).
+- A file saved while it is being compiled is compiled again on the next build. The timestamps cannot tell whether the compiler read the contents from before or after the save. For a file on a file system with coarse timestamps (such as FAT), or when cuno cannot measure when the compile started with the file system's clock, a file saved from 2 seconds before the start onwards is treated the same way (same section).
 - To change the number of parallel jobs, use `-j`. The default is the number of CPU cores ([Commands specification](../specs/commands.md#available-for-build-commands-and-lint-build--run--check--test--lint)).
 
 ## Running
