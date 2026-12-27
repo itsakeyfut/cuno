@@ -55,6 +55,7 @@ jobs:
           # On a pull request and on main, the files of HEAD^1..HEAD: the
           # merge commit against its base. A release branch and a manual
           # run always test it, and so does an unknown answer (no HEAD^1).
+          exit 1
           case "$EVENT $REF" in
             "pull_request "* | "push refs/heads/main") diff=yes ;;
             *) diff=no ;;
