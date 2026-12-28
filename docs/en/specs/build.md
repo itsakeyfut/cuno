@@ -255,8 +255,9 @@ A profile's `sanitize` ([Configuration files specification](manifest.md#profilen
 | GCC and Clang (Linux), Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` | `-fsanitize=thread` |
 
 - When several are listed, they are combined into one argument (`-fsanitize=address,undefined`, `-fsanitize=undefined,thread`).
-- When `"undefined"` is among them, compiles also get `-fno-sanitize-recover=undefined` (links do not). UndefinedBehaviorSanitizer stops the program at its first report.
+- When `"undefined"` is among them, `-fno-sanitize-recover=undefined` is given too (to compiles and to links through a driver, and to a recipe's CMake). UndefinedBehaviorSanitizer stops the program at its first report.
   - Reason: by default UndefinedBehaviorSanitizer goes on after a report, so a test with undefined behavior was reported passed, and since a passing test's output is not shown, its report was not seen either (#1162). Stopped as AddressSanitizer stops, the test fails like any other crash and the report is in its output. It is not a run-time environment variable (`UBSAN_OPTIONS=halt_on_error=1`), so that the program stops the same way when run outside cuno.
+  - Reason (links too): under LTO, GCC emits most of the checks (signed integer overflow among them) at link time and follows the link's setting. Without it on the link, those checks report and go on (seen with GCC 13 on Ubuntu 24.04). Clang decides when compiling, and is unchanged by it.
 - `"address"` and `"thread"` cannot be listed together. With every compiler, this is an error (exit code 3) before building.
 
   ```text

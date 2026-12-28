@@ -158,12 +158,13 @@ pub(crate) fn sanitizer_compile_args(kind: CompilerKind, sanitizers: Sanitizers)
     args
 }
 
-/// The compile flag that makes UndefinedBehaviorSanitizer stop the program
-/// at its first report, when `sanitizers` has it: by default it reports and
-/// goes on, and a test with undefined behaviour passed (`docs/en/specs/
-/// build.md`, "Sanitizers"). Every compiler that has the sanitizer takes
-/// it; MSVC, which has none, is refused before a build is planned. The link
-/// does not take it.
+/// The flag that makes UndefinedBehaviorSanitizer stop the program at its
+/// first report, when `sanitizers` has it: by default it reports and goes
+/// on, and a test with undefined behaviour passed (`docs/en/specs/build.md`,
+/// "Sanitizers"). Every compiler that has the sanitizer takes it; MSVC,
+/// which has none, is refused before a build is planned. A link through a
+/// driver takes it too: under LTO, GCC emits most of the checks at link
+/// time and reads the link's setting, so a link without it lets them go on.
 pub(crate) fn stop_on_undefined(sanitizers: Sanitizers) -> Option<&'static str> {
     sanitizers
         .contains(Sanitizer::Undefined)
@@ -542,8 +543,9 @@ mod tests {
 
     /// UndefinedBehaviorSanitizer stops at its first report: every compile
     /// whose set has it gets `-fno-sanitize-recover=undefined` after the
-    /// sanitizer flag, and a set without it, and every link, does not
-    /// (`docs/en/specs/build.md`, "Sanitizers").
+    /// sanitizer flag, as its own argument, and a set without it does not
+    /// (`docs/en/specs/build.md`, "Sanitizers"). Links are held by
+    /// `sanitizers_reach_each_link_as_it_needs` in `link.rs`.
     ///
     /// Mutation: leave the flag out, give it to a set without
     /// `"undefined"`, or name more than `undefined` in it; this test fails.

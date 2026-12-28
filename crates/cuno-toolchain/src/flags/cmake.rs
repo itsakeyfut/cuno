@@ -112,8 +112,9 @@ pub fn cmake_compiler(
 /// with it (`docs/en/specs/dependencies.md`, "Building").
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CMakeSanitizers {
-    /// The compile flag cuno's own compiles take (`sanitize_flag`), for the
-    /// recipe's C and C++.
+    /// The sanitizer flags cuno's own compiles take, without cl's
+    /// `/Oi /wd5072`, as one CMake list (`;` between them) for the recipe's
+    /// C and C++.
     pub compile: Option<String>,
     /// What the recipe's links of shared libraries and programs take, each
     /// one argument (`docs/en/specs/build.md`, "Sanitizers").
@@ -165,7 +166,10 @@ pub(crate) fn cmake_sanitizers(
         // is one `SHELL:` item, as CMake merges repeated `-Xlinker` options
         // and a `-Wl,` one would split a comma in the directory.
         (CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc, _) => {
+            // GCC emits most UndefinedBehaviorSanitizer checks at link time
+            // under LTO, and reads the link's setting for them.
             let mut link = vec![compile.clone()];
+            link.extend(super::sanitize::stop_on_undefined(sanitizers).map(str::to_owned));
             let shared =
                 super::sanitize::shared_runtime_args(target, kind, sanitizers, sanitizer_dir);
             if let (false, Some(dir)) = (shared.is_empty(), sanitizer_dir) {
@@ -406,8 +410,8 @@ mod tests {
     /// - pick the wrong thunk
     /// - give clang-cl AddressSanitizer's libraries for undefined alone
     /// - give Apple clang none
-    /// - leave UndefinedBehaviorSanitizer's stop out of the compile, or give
-    ///   it to the link
+    /// - leave UndefinedBehaviorSanitizer's stop out of the compile or out of
+    ///   a driver's link
     /// - give Linux clang's recipes no `-shared-libsan` or no RUNPATH, or
     ///   give them to GCC
     ///
@@ -484,7 +488,10 @@ mod tests {
                 (told.compile.as_deref(), told.link),
                 (
                     Some("-fsanitize=address,undefined;-fno-sanitize-recover=undefined"),
-                    vec!["-fsanitize=address,undefined".to_owned()]
+                    vec![
+                        "-fsanitize=address,undefined".to_owned(),
+                        "-fno-sanitize-recover=undefined".to_owned()
+                    ]
                 ),
                 "{kind:?}"
             );
@@ -493,15 +500,19 @@ mod tests {
         // RUNPATH as one `SHELL:` item, for one sanitizer alone too; with
         // no directory found, the driver's flag alone, as before.
         for sanitizers in [both, address, undefined] {
-            let flag =
-                crate::flags::sanitize::sanitize_flag(CompilerKind::Clang, sanitizers).unwrap();
+            let flags: Vec<String> = std::iter::once(
+                crate::flags::sanitize::sanitize_flag(CompilerKind::Clang, sanitizers).unwrap(),
+            )
+            .chain(crate::flags::sanitize::stop_on_undefined(sanitizers).map(str::to_owned))
+            .collect();
+            let mut shared = flags.clone();
+            shared.extend([
+                "-shared-libsan".to_owned(),
+                format!("SHELL:-Xlinker -rpath -Xlinker \"{}\"", dir.display()),
+            ]);
             assert_eq!(
                 given(CompilerKind::Clang, linux, Runtime::Dynamic, sanitizers).link,
-                [
-                    flag.clone(),
-                    "-shared-libsan".to_owned(),
-                    format!("SHELL:-Xlinker -rpath -Xlinker \"{}\"", dir.display())
-                ]
+                shared
             );
             assert_eq!(
                 cmake_sanitizers(
@@ -512,7 +523,7 @@ mod tests {
                     None
                 )
                 .link,
-                [flag]
+                flags
             );
         }
         assert_eq!(

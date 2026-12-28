@@ -512,7 +512,9 @@ fn leaky() -> Source<'static> {
                 "#include \"leaky.h\"\n#include <stdlib.h>\n\
                  int leaky_poke(int i) {\n\
                  volatile int n = i;\n\
-                 char *p = (char *)malloc(8);\n\
+                 char *p;\n\
+                 if (n == 9) { volatile int m = 2147483647; volatile int s = m + n; return 0 * s; }\n\
+                 p = (char *)malloc(8);\n\
                  int r;\n\
                  p[n] = 1;\n\
                  r = p[0];\n\
@@ -537,11 +539,14 @@ support::per_compiler! {
     /// dependencies.md`, "Building").
     ///
     /// The same with UndefinedBehaviorSanitizer added, where the compiler
-    /// has it.
+    /// has it, whose report inside the static library's C code stops the
+    /// program.
     ///
-    /// Mutation: give a recipe's CMake no sanitizer flags, or no link flags
-    /// for clang or clang-cl (AddressSanitizer's libraries or thunk), or
-    /// leave the sanitizers out of its key; this test fails.
+    /// Mutations, each failing this test:
+    /// - give a recipe's CMake no sanitizer flags, or no link flags for
+    ///   clang or clang-cl (AddressSanitizer's libraries or thunk)
+    /// - leave the sanitizers out of its key
+    /// - give its compile `-fsanitize=` alone, without the stop flag
     recipe_libraries_are_built_with_the_sanitizers = sanitized,
     [#[cfg(windows)] msvc = Msvc, clang = Clang, #[cfg(windows)] clang_cl = ClangCl, #[cfg(not(target_os = "macos"))] gcc = Gcc, #[cfg(target_os = "macos")] apple_clang = AppleClang]
 }
@@ -568,7 +573,7 @@ fn sanitized(name: &str, compiler: Compiler) {
              int main(int argc, char **) {\n\
                  std::string answer = std::to_string(mini_answer());\n\
                  std::printf(\"%s %d %d\\n\", answer.c_str(), leaky_size(), leaky_runs());\n\
-                 return argc > 1 ? leaky_poke(8) : 0;\n\
+                 return argc > 2 ? leaky_poke(9) : argc > 1 ? leaky_poke(8) : 0;\n\
              }\n",
         );
     let version = pack(&p, &mini("1.0.0", false), None);
@@ -612,6 +617,30 @@ fn sanitized(name: &str, compiler: Compiler) {
         );
         assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
         assert_eq!(run.stdout.trim(), "42 7 1", "{name}");
+        // Undefined behaviour inside the recipe's own C code stops the
+        // program, so the recipe's compile took the stop flag too.
+        let run = cuno(
+            &p,
+            &[
+                "run",
+                "--compiler",
+                name,
+                "--profile",
+                "both",
+                "--",
+                "a",
+                "b",
+            ],
+            Some(&path),
+        );
+        assert!(
+            run.code != Some(0)
+                && run
+                    .stderr
+                    .contains("runtime error: signed integer overflow"),
+            "{name}: {}",
+            run.stderr
+        );
     }
 }
 

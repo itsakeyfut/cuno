@@ -817,11 +817,12 @@ fn a_sanitizer_profile_catches_an_overflow() {
 /// program at its first report: a test that overflows a signed integer
 /// fails with the report in its output, and one that expects that report
 /// as its crash passes, on every compiler here that has the sanitizer
-/// (`build.md`, "Sanitizers"). Before, the report was printed and the test
-/// passed, its output not shown (#1162).
+/// (`build.md`, "Sanitizers"), with LTO as without. Before, the report was
+/// printed and the test passed, its output not shown (#1162).
 ///
-/// Mutation: leave `-fno-sanitize-recover=undefined` out of the compile;
-/// this test fails.
+/// Mutations, each failing this test:
+/// - leave `-fno-sanitize-recover=undefined` out of the compile
+/// - leave it out of the link (GCC on Linux, with LTO)
 #[test]
 fn an_undefined_behaviour_sanitizer_stops_a_test() {
     let p = Project::new()
@@ -829,7 +830,8 @@ fn an_undefined_behaviour_sanitizer_stops_a_test() {
             "Cuno.toml",
             "[package]\nname = \"ub\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
              [lib]\nkind = \"static\"\n\n\
-             [profile.ub]\ninherits = \"dev\"\nsanitize = [\"undefined\"]\n",
+             [profile.ub]\ninherits = \"dev\"\nsanitize = [\"undefined\"]\n\n\
+             [profile.ublto]\ninherits = \"release\"\nsanitize = [\"undefined\"]\nlto = true\n",
         )
         .file("src/add.c", "int add(int a, int b) { return a + b; }\n")
         .file(
@@ -851,17 +853,20 @@ fn an_undefined_behaviour_sanitizer_stops_a_test() {
         {
             continue;
         }
-        let run = p.cuno(&["test", "--profile", "ub", "--compiler", name]);
-        assert_eq!(run.code, Some(1), "{name}:\n{}", run.stderr);
-        assert!(
-            run.stderr.contains("test overflows ... FAILED")
-                && run.stderr.contains("test expects it ... ok")
-                && run
-                    .stderr
-                    .contains("runtime error: signed integer overflow"),
-            "{name}:\n{}",
-            run.stderr
-        );
+        // With LTO too, where GCC emits the check at link time.
+        for profile in ["ub", "ublto"] {
+            let run = p.cuno(&["test", "--profile", profile, "--compiler", name]);
+            assert_eq!(run.code, Some(1), "{name} {profile}:\n{}", run.stderr);
+            assert!(
+                run.stderr.contains("test overflows ... FAILED")
+                    && run.stderr.contains("test expects it ... ok")
+                    && run
+                        .stderr
+                        .contains("runtime error: signed integer overflow"),
+                "{name} {profile}:\n{}",
+                run.stderr
+            );
+        }
     }
 }
 
