@@ -866,16 +866,14 @@ pub fn plan(p: &Plan<'_>) -> Graph {
     // Windows' clang links AddressSanitizer's libraries by name for the C
     // runtime's DLL, and Linux clang writes the shared runtime's directory
     // into RUNPATH (`build.md`, "Sanitizers"): found once, when asked for.
-    let sanitizer_dir = if p.link.1.sanitize.any() {
-        cuno_toolchain::flags::sanitizer_dir_for_driver_link(
-            layout.target(),
-            p.kind,
-            p.program,
-            p.sanitizer_runtime,
-        )
-    } else {
-        None
-    };
+    let sanitizer_dir = cuno_toolchain::flags::SanitizerSetup::new(
+        p.kind,
+        layout.target(),
+        p.link.1.sanitize,
+        p.program,
+        p.sanitizer_runtime,
+    )
+    .driver_link_dir;
     match library {
         None => {}
         Some(Library::Static(name)) => {

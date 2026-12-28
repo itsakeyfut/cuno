@@ -440,30 +440,29 @@ pub fn build(
             && cuno_build::pipeline::sanitizer_refusal_of(selected.kind, build_target, p, profile)
                 .is_none()
     };
-    let asan_dir = match build_target.os() {
-        cuno_toolchain::TargetOs::Windows if chosen.iter().any(asan_wanted) => {
-            let dir = cuno_toolchain::flags::asan_runtime_dir(selected.kind, &selected.executable);
+    let asan_dir = match chosen.iter().find(|p| asan_wanted(p)) {
+        Some(p) => {
+            let setup = cuno_toolchain::flags::SanitizerSetup::new(
+                selected.kind,
+                build_target,
+                p.manifest.profile_settings(profile).sanitize,
+                &selected.executable,
+                prepared.sanitizer_runtime.as_deref(),
+            );
             // Not found: the program will not start, so this is reported
             // now rather than left to an exit code from Windows.
-            if dir.is_none() {
+            if setup.dll_missing {
                 shell.warning(format!(
                     "found no AddressSanitizer runtime (clang_rt.asan_dynamic-x86_64.dll) for {}; a program built with it will not start unless the DLL is on PATH",
                     selected.executable.display()
                 ));
             }
-            dir
+            setup.run_dll_dir
         }
-        _ => None,
+        None => None,
     };
     let env = &match &asan_dir {
-        Some(dir) => {
-            let mut path = std::ffi::OsString::from(dir);
-            if let Some(rest) = env.get("PATH") {
-                path.push(";");
-                path.push(rest);
-            }
-            env.with("PATH", path)
-        }
+        Some(dir) => env.with("PATH", cuno_core::program::path_with_first(env, dir, host)),
         None => env.clone(),
     };
     let jobs = settings.jobs.get() as usize;

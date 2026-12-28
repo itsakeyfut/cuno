@@ -7,7 +7,24 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
-use crate::Env;
+use crate::{Env, HostOs};
+
+/// `env`'s `PATH` with `dir` put first, joined with `host`'s separator
+/// (`;` on Windows, `:` elsewhere), the rest kept as it is: how `cuno run`
+/// and `cuno test` make a program find its sanitizer runtime's DLL
+/// (`docs/en/specs/build.md`, "Sanitizers"). With no `PATH`, `dir` alone.
+pub fn path_with_first(env: &Env, dir: &Path, host: HostOs) -> OsString {
+    let separator = match host {
+        HostOs::Windows => ";",
+        HostOs::Linux | HostOs::Macos | HostOs::Other(_) => ":",
+    };
+    let mut path = OsString::from(dir);
+    if let Some(rest) = env.get("PATH") {
+        path.push(separator);
+        path.push(rest);
+    }
+    path
+}
 
 /// The command that runs `exe` with `args`: with exactly the variables of
 /// `env`, the environment cuno was given rather than the compiler's, and
@@ -385,6 +402,44 @@ impl Drop for Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The directory goes first on `PATH`, joined with the host's separator,
+    /// and the rest is kept as it was; with no `PATH`, the directory alone.
+    ///
+    /// Mutation: join with `:` on Windows, or put the directory last; this
+    /// test fails.
+    #[test]
+    fn a_directory_goes_first_on_path_with_the_host_s_separator() {
+        let env = |pairs: &[(&str, &str)]| {
+            Env::from_pairs(
+                pairs
+                    .iter()
+                    .map(|(n, v)| (OsString::from(n), OsString::from(v))),
+                crate::NameCase::Sensitive,
+            )
+        };
+        assert_eq!(
+            path_with_first(
+                &env(&[("PATH", "C:/a;relative")]),
+                Path::new("C:/dll"),
+                HostOs::Windows
+            ),
+            OsString::from("C:/dll;C:/a;relative")
+        );
+        assert_eq!(
+            path_with_first(
+                &env(&[("PATH", "/usr/bin")]),
+                Path::new("/opt/dll"),
+                HostOs::Linux
+            ),
+            OsString::from("/opt/dll:/usr/bin")
+        );
+        let empty = env(&[]);
+        assert_eq!(
+            path_with_first(&empty, Path::new("/opt/dll"), HostOs::Linux),
+            OsString::from("/opt/dll")
+        );
+    }
 
     /// A program that runs about `seconds`, through a shell, so that the
     /// program the limit stops has one of its own below it.

@@ -122,14 +122,14 @@ pub struct CMakeSanitizers {
 
 /// [`CMakeSanitizers`] for `kind` building for `target` with `runtime`;
 /// `sanitizer_dir` is where Windows clang's AddressSanitizer runtime is.
-pub fn cmake_sanitizers(
+pub(crate) fn cmake_sanitizers(
     kind: CompilerKind,
     target: Target,
     runtime: Runtime,
     sanitizers: crate::flags::Sanitizers,
     sanitizer_dir: Option<&Path>,
 ) -> CMakeSanitizers {
-    let Some(compile) = crate::flags::sanitize_flag(kind, sanitizers) else {
+    let Some(compile) = super::sanitize::sanitize_flag(kind, sanitizers) else {
         return CMakeSanitizers::default();
     };
     let link = match (kind, target.format()) {
@@ -165,7 +165,7 @@ pub fn cmake_sanitizers(
         (CompilerKind::Clang | CompilerKind::AppleClang | CompilerKind::Gcc, _) => {
             let mut link = vec![compile.clone()];
             let shared =
-                crate::flags::compile::shared_runtime_args(target, kind, sanitizers, sanitizer_dir);
+                super::sanitize::shared_runtime_args(target, kind, sanitizers, sanitizer_dir);
             if let (false, Some(dir)) = (shared.is_empty(), sanitizer_dir) {
                 link.push("-shared-libsan".to_owned());
                 link.push(format!(
@@ -480,7 +480,8 @@ mod tests {
         // RUNPATH as one `SHELL:` item, for either sanitizer alone too; with
         // no directory found, the driver's flag alone, as before.
         for sanitizers in [both, address, undefined] {
-            let flag = crate::flags::sanitize_flag(CompilerKind::Clang, sanitizers).unwrap();
+            let flag =
+                crate::flags::sanitize::sanitize_flag(CompilerKind::Clang, sanitizers).unwrap();
             assert_eq!(
                 given(CompilerKind::Clang, linux, Runtime::Dynamic, sanitizers).link,
                 [

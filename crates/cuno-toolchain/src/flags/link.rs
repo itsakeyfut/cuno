@@ -40,7 +40,7 @@ pub struct LinkInput<'a> {
     /// them (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
     /// etc.)").
     pub run_dirs: &'a [PathBuf],
-    /// Where the sanitizer runtime is ([`super::sanitizer_dir_for_driver_link`]).
+    /// Where the sanitizer runtime is ([`super::SanitizerSetup::driver_link_dir`]).
     /// Windows clang links AddressSanitizer's libraries from it by name when
     /// the C runtime is the DLL, because its driver would pick the static C
     /// runtime's libraries; Linux clang writes it into RUNPATH.
@@ -385,12 +385,12 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
                 Some(_) => profile.sanitize.without(Sanitizer::Address),
                 None => profile.sanitize,
             };
-            if let Some(flag) = super::compile::sanitize_flag(input.kind, driver) {
+            if let Some(flag) = super::sanitize::sanitize_flag(input.kind, driver) {
                 args.push(flag.into());
             }
             // Linux clang's runtime is shared by every link, found through
             // RUNPATH (build.md, "Sanitizers").
-            for arg in super::compile::shared_runtime_args(
+            for arg in super::sanitize::shared_runtime_args(
                 input.target,
                 input.kind,
                 profile.sanitize,
