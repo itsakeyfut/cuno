@@ -292,12 +292,17 @@ fn generated_package(name: &str, compiler: Compiler) {
                 "{standard}: {manifest}"
             );
         }
+        // The generated `[build]` is hardened (`commands.md`, "`cuno new
+        // <path>`"); the strict settings join that table.
+        let hardened = "[build]\nhardening = \"standard\"\n";
+        assert!(manifest.contains(hardened), "{standard}: {manifest}");
         let strict = if standard.contains("c++") {
-            "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nexceptions = false\nrtti = false\n"
+            "warnings = \"pedantic\"\nwarnings-as-errors = true\nexceptions = false\nrtti = false\n"
         } else {
-            "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n"
+            "warnings = \"pedantic\"\nwarnings-as-errors = true\n"
         };
-        std::fs::write(app.join("Cuno.toml"), format!("{manifest}{strict}")).unwrap();
+        let manifest = manifest.replace(hardened, &format!("{hardened}{strict}"));
+        std::fs::write(app.join("Cuno.toml"), manifest).unwrap();
         let test = cuno_in(&p, &app, &["-q", "test", "--compiler", name], &[]);
         assert_eq!(test.code, Some(0), "{standard} {name}:\n{}", test.stderr);
         assert_compiled_with(&app, compiler, &format!("{standard} {name}"));

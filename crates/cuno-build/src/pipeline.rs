@@ -95,8 +95,7 @@ fn compile_commands(
         };
         // Described with the dev profile (build.md, "Output"), refused
         // where a build with it would be.
-        let checked =
-            preflight(tool.selected.kind, target, package, Profile::DEV).map_err(named)?;
+        let checked = preflight(tool.selected, target, package, Profile::DEV).map_err(named)?;
         let generated = editor_rules(package, target_dir, host, target, members).map_err(named)?;
         let sources = sources::accepted(
             package.root(),
@@ -873,7 +872,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     } = *request;
     let (root, manifest) = (package.root(), &package.manifest);
     let tool = &request.toolchain;
-    let checked = preflight(tool.selected.kind, target, package, profile)?;
+    let checked = preflight(tool.selected, target, package, profile)?;
     let test = match goal {
         Goal::Build | Goal::Check { .. } | Goal::Run { .. } | Goal::Bench => false,
         Goal::Test => true,
@@ -3872,7 +3871,7 @@ pub(crate) mod tests {
             )
             .map(|_| ())
             .unwrap_err();
-            let build = preflight(tool.selected.kind, target, &package, Profile::DEV)
+            let build = preflight(tool.selected, target, &package, Profile::DEV)
                 .map(|_| ())
                 .unwrap_err();
             assert_eq!(editors.to_string(), build.to_string());

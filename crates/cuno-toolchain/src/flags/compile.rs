@@ -4,7 +4,9 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use super::{BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings};
+use super::{
+    BuildSettings, Hardening, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings,
+};
 use crate::compiler::{CompilerKind, Dependencies, Family, Syntax};
 use crate::{Target, TargetOs, ToolchainError, Version, triple};
 
@@ -216,6 +218,15 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         }
     }
 
+    // build.md, "Hardening": a distribution's GCC may define
+    // `_FORTIFY_SOURCE` itself, and defining it again is a warning.
+    if fortifies(input) {
+        out.push(&["-U_FORTIFY_SOURCE"]);
+    }
+    if hardened(input) && !input.kind.uses_msvc_stl(input.target) {
+        out.push(&["-fstack-protector-strong"]);
+    }
+
     let define = if msvc_style { "/D" } else { "-D" };
     for d in defines(input) {
         out.0.push(format!("{define}{d}").into());
@@ -264,7 +275,56 @@ fn defines<'a>(input: &CompileInput<'a>) -> Vec<&'a str> {
     if input.lang == Lang::Cxx && !build.exceptions && input.kind.uses_msvc_stl(input.target) {
         defines.push("_HAS_EXCEPTIONS=0");
     }
+    // build.md, "Hardening": the standard library's bounds checks, named
+    // by the library the target uses.
+    if hardened(input) && input.lang == Lang::Cxx {
+        defines.push(match standard_library(input.kind, input.target) {
+            StandardLibrary::MsvcStl => "_MSVC_STL_HARDENING=1",
+            StandardLibrary::Libstdcxx => "_GLIBCXX_ASSERTIONS",
+            StandardLibrary::Libcxx => "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST",
+        });
+    }
+    if fortifies(input) {
+        defines.push("_FORTIFY_SOURCE=2");
+    }
     defines
+}
+
+/// Whether `input` is a compile of a package that asks for hardening.
+fn hardened(input: &CompileInput<'_>) -> bool {
+    match input.build.hardening {
+        Hardening::None => false,
+        Hardening::Standard => true,
+    }
+}
+
+/// Whether `input` takes `_FORTIFY_SOURCE`: hardened, off the MSVC STL's C
+/// runtime, which has none, and not under AddressSanitizer, which checks
+/// the same functions itself (`docs/en/specs/build.md`, "Hardening").
+fn fortifies(input: &CompileInput<'_>) -> bool {
+    hardened(input)
+        && !input.kind.uses_msvc_stl(input.target)
+        && !input.profile.sanitize.contains(super::Sanitizer::Address)
+}
+
+/// The C++ standard library a compile for `target` uses: the MSVC STL
+/// wherever the compiler uses MSVC's toolset, libc++ on macOS, libstdc++
+/// elsewhere (MinGW's GCC and Linux).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StandardLibrary {
+    MsvcStl,
+    Libstdcxx,
+    Libcxx,
+}
+
+fn standard_library(kind: CompilerKind, target: Target) -> StandardLibrary {
+    if kind.uses_msvc_stl(target) {
+        return StandardLibrary::MsvcStl;
+    }
+    match (kind, target.os()) {
+        (CompilerKind::AppleClang, _) | (_, TargetOs::Macos) => StandardLibrary::Libcxx,
+        (_, TargetOs::Windows | TargetOs::Linux) => StandardLibrary::Libstdcxx,
+    }
 }
 
 /// The include directories a compile of `input` passes with `/I` or `-I`,
@@ -688,6 +748,99 @@ mod tests {
         );
     }
 
+    /// `hardening = "standard"` gives each compile the checks of the
+    /// standard library its target uses, C++ alone the library's define,
+    /// and `_FORTIFY_SOURCE` (after `-U`) and stack protection wherever the
+    /// MSVC STL's C runtime is not used, except `_FORTIFY_SOURCE` under
+    /// AddressSanitizer; `"none"` gives none of them (`docs/en/specs/
+    /// build.md`, "Hardening").
+    ///
+    /// Mutations, each failing this test:
+    /// - give a target another library's define, or C the C++ define
+    /// - give the MSVC STL `_FORTIFY_SOURCE` or stack protection
+    /// - give `_FORTIFY_SOURCE` under AddressSanitizer, or without `-U`
+    /// - harden a `"none"` build
+    #[test]
+    fn hardening_gives_each_library_its_checks() {
+        let linux = Target::native(crate::HostOs::Linux).unwrap();
+        let macos = Target::native(crate::HostOs::Macos).unwrap();
+        let flags = |kind, target, lang, hardening, address: bool| {
+            let mut c = Case::new();
+            c.target = target;
+            c.lang = lang;
+            c.standard = match lang {
+                Lang::C => Standard::C17,
+                Lang::Cxx => Standard::Cxx20,
+            };
+            c.build.hardening = hardening;
+            if address {
+                c.profile.sanitize.insert(crate::flags::Sanitizer::Address);
+            }
+            c.flags(kind)
+        };
+        let has = |flags: &[String], flag: &str| flags.iter().any(|f| f.ends_with(flag));
+        let stl = "_MSVC_STL_HARDENING=1";
+        let glibcxx = "_GLIBCXX_ASSERTIONS";
+        let libcxx = "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST";
+        let fortify = "-D_FORTIFY_SOURCE=2";
+        let protector = "-fstack-protector-strong";
+        for kind in [
+            CompilerKind::Msvc,
+            CompilerKind::ClangCl,
+            CompilerKind::Clang,
+        ] {
+            let f = flags(kind, windows(), Lang::Cxx, Hardening::Standard, false);
+            assert!(
+                has(&f, stl) && !has(&f, glibcxx) && !has(&f, libcxx),
+                "{kind:?} {f:?}"
+            );
+            assert!(!has(&f, fortify) && !has(&f, protector), "{kind:?} {f:?}");
+            let c = flags(kind, windows(), Lang::C, Hardening::Standard, false);
+            assert!(!has(&c, stl), "{kind:?} {c:?}");
+        }
+        for (kind, target, library) in [
+            (CompilerKind::Gcc, windows(), glibcxx),
+            (CompilerKind::Gcc, linux, glibcxx),
+            (CompilerKind::Clang, linux, glibcxx),
+            (CompilerKind::AppleClang, macos, libcxx),
+            (CompilerKind::Clang, macos, libcxx),
+        ] {
+            let f = flags(kind, target, Lang::Cxx, Hardening::Standard, false);
+            let others = [stl, glibcxx, libcxx].into_iter().filter(|l| *l != library);
+            assert!(has(&f, library), "{kind:?} {f:?}");
+            assert!(others.into_iter().all(|o| !has(&f, o)), "{kind:?} {f:?}");
+            let undefine = f.iter().position(|a| a == "-U_FORTIFY_SOURCE");
+            let define = f.iter().position(|a| a == fortify);
+            assert!(undefine.is_some() && undefine < define, "{kind:?} {f:?}");
+            assert!(has(&f, protector), "{kind:?} {f:?}");
+            let c = flags(kind, target, Lang::C, Hardening::Standard, false);
+            assert!(
+                !has(&c, library) && has(&c, fortify) && has(&c, protector),
+                "{kind:?} {c:?}"
+            );
+            let asan = flags(kind, target, Lang::C, Hardening::Standard, true);
+            assert!(
+                !has(&asan, fortify) && !has(&asan, "-U_FORTIFY_SOURCE"),
+                "{kind:?} {asan:?}"
+            );
+            let none = flags(kind, target, Lang::Cxx, Hardening::None, false);
+            assert!(
+                [stl, glibcxx, libcxx, fortify, protector]
+                    .iter()
+                    .all(|x| !has(&none, x)),
+                "{kind:?} {none:?}"
+            );
+        }
+        let none = flags(
+            CompilerKind::Msvc,
+            windows(),
+            Lang::Cxx,
+            Hardening::None,
+            false,
+        );
+        assert!(!has(&none, stl), "{none:?}");
+    }
+
     /// GCC's coverage counts atomically under ThreadSanitizer, whose
     /// reports would otherwise fail a correct test on the counters' own
     /// updates, and only there: a coverage build without it, a build with
@@ -845,6 +998,7 @@ mod tests {
         BuildSettings {
             warnings: Warnings::Default,
             warnings_as_errors: false,
+            hardening: crate::flags::Hardening::None,
             defines: vec![],
             include_dirs: vec![],
             links: vec![],

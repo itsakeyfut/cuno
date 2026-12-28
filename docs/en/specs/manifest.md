@@ -254,6 +254,7 @@ Values of `compiler`:
 |---|---|---|
 | `warnings` | `"all"` | Warning level |
 | `warnings-as-errors` | `false` | Whether to treat warnings as errors |
+| `hardening` | `"none"` | Hardening at run time ([Build specification](build.md#hardening)) |
 | `defines` | `[]` | Preprocessor definitions (e.g. `["GAME_DEBUG", "VERSION=3"]`) |
 | `include-dirs` | `[]` | Additional include paths |
 | `links` | `[]` | System libraries to link (below) |
@@ -289,6 +290,15 @@ Values of `warnings` (for the flags, see [Build specification](build.md#settings
 |---|---|
 | `true` | Turns warnings into errors. Intended for CI |
 | `false` | Warnings stay warnings. Default. So that the build does not stop on work-in-progress code |
+
+Values of `hardening`:
+
+| Value | Meaning |
+|---|---|
+| `none` | No hardening. Default, so that existing projects keep their builds |
+| `standard` | Turns on the standard library's bounds checks, `_FORTIFY_SOURCE` and stack protection. An out-of-bounds access or a buffer overflow stops the program. `cuno new` and `cuno init` write it |
+
+It applies to the package's own sources alone; each dependency (a path dependency, a workspace member, a recipe) gets the value of its own `Cuno.toml` (a recipe is not hardened).
 
 Values of `runtime`:
 

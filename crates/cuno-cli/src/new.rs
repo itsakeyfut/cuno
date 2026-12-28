@@ -477,6 +477,10 @@ pub fn files(
     if lib {
         manifest.push_str("\n[lib]\nkind = \"static\"\n");
     }
+    // A new project starts hardened; the default stays "none" so existing
+    // projects keep their builds (`docs/en/specs/commands.md`, "`cuno new
+    // <path>`").
+    manifest.push_str("\n[build]\nhardening = \"standard\"\n");
     if let Some(compiler) = compiler {
         manifest.push_str(&format!(
             "\n[toolchain]\ncompiler = \"{}\"\n",
@@ -1277,7 +1281,7 @@ mod tests {
         let app = files("app", both(Standard::Cxx23), false, None);
         assert_eq!(
             app[0].1,
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++23\"\nc-std = \"c11\"\n"
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++23\"\nc-std = \"c11\"\n\n[build]\nhardening = \"standard\"\n"
         );
         let names: Vec<&str> = app.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
@@ -1305,7 +1309,7 @@ mod tests {
         );
         assert_eq!(
             lib[0].1,
-            "[package]\nname = \"my-lib\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\nc-std = \"c11\"\n\n[lib]\nkind = \"static\"\n"
+            "[package]\nname = \"my-lib\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\nc-std = \"c11\"\n\n[lib]\nkind = \"static\"\n\n[build]\nhardening = \"standard\"\n"
         );
         let cxx = files("my-lib", Standards::of(Standard::Cxx20), true, None);
         assert_eq!(lib[1], cxx[1]);
@@ -1372,7 +1376,7 @@ mod tests {
             cxx[0],
             (
                 "Cuno.toml".to_owned(),
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\n".to_owned()
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\n\n[build]\nhardening = \"standard\"\n".to_owned()
             )
         );
         let names: Vec<&str> = cxx.iter().map(|(n, _)| n.as_str()).collect();
@@ -1452,7 +1456,9 @@ mod tests {
             ]
         );
         assert!(
-            cxx[0].1.ends_with("\n[lib]\nkind = \"static\"\n"),
+            cxx[0]
+                .1
+                .ends_with("\n[lib]\nkind = \"static\"\n\n[build]\nhardening = \"standard\"\n"),
             "{}",
             cxx[0].1
         );
@@ -1490,7 +1496,8 @@ mod tests {
             "#ifndef MY_LIB_MY_LIB_H\n#define MY_LIB_MY_LIB_H\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\nMY_LIB_API int my_lib_add(int a, int b);\n\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n"
         );
         assert!(
-            c[0].1.ends_with("\n[lib]\nkind = \"static\"\n"),
+            c[0].1
+                .ends_with("\n[lib]\nkind = \"static\"\n\n[build]\nhardening = \"standard\"\n"),
             "{}",
             c[0].1
         );

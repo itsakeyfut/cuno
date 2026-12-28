@@ -229,7 +229,10 @@ fn the_whole_flow_works_with_gcc() {
         let text = std::fs::read_to_string(&manifest).unwrap();
         std::fs::write(
             &manifest,
-            format!("{text}\n[build]\nwarnings = \"all\"\nwarnings-as-errors = true\n"),
+            text.replace(
+                "[build]\n",
+                "[build]\nwarnings = \"all\"\nwarnings-as-errors = true\n",
+            ),
         )
         .unwrap();
         let cuno = |args: &[&str]| {

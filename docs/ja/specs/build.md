@@ -242,6 +242,32 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 
 - 理由: static のライブラリは、それに依存する shared のライブラリの `.so` に取り込まれることがある。位置独立でないオブジェクト（Ubuntu の GCC・Clang の既定の `-fPIE` を含む）がグローバルなデータを使うと、`.so` のリンクが `relocation R_X86_64_PC32 against symbol ... can not be used when making a shared object; recompile with -fPIC` で失敗する（Ubuntu 24.04 の GCC 13 で確認）。どこに取り込まれるかはライブラリのビルドでは決まらないので、いつも付ける。`-fvisibility=hidden` を付けないのは、static のライブラリは `<NAME>_API` で公開を示さず（空）、隠すと、それを取り込んだ `.so` を通して使う側から見えなくなるため。
 
+### ハードニング
+
+`hardening = "standard"`（[設定ファイルの仕様](manifest.md#build)）は、そのパッケージのソースのコンパイルに次を渡す。リンクとほかのパッケージのコンパイルは変えない。
+
+| 検査 | MSVC・clang-cl・Windows の clang（MSVC STL） | GCC・Linux の clang（libstdc++）| Apple Clang・macOS の clang（libc++） |
+|---|---|---|---|
+| 標準ライブラリの範囲の検査（C++） | `_MSVC_STL_HARDENING=1` | `_GLIBCXX_ASSERTIONS` | `_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST` |
+| `_FORTIFY_SOURCE` | なし | `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2` | 同左 |
+| スタックの保護 | なし（`/GS` が既定で有効） | `-fstack-protector-strong` | 同左 |
+
+- 標準ライブラリの列は、ターゲットで使う標準ライブラリで選ぶ。Windows の clang（MSVC のターゲット）は MSVC STL、MinGW の GCC は libstdc++ を使う。C のソースには標準ライブラリの定義を渡さない。
+- MSVC STL の強化は、Visual Studio 2022 17.14（MSVC のツールセット 14.44、cl 19.44）からある。それより古いツールセットでは、`hardening = "standard"` はエラー（終了コード 3）。`compile_commands.json` を書くときも同じ。
+
+  ```text
+  error: `hardening = "standard"` needs the MSVC STL of Visual Studio 2022 17.14 or later (cl 19.44); this toolset's cl is <バージョン>
+  help: use Visual Studio 2022 17.14 or later, or set hardening = "none"
+  ```
+
+  - 理由: 古い STL はこの定義を黙って無視し、検査のないビルドが成功する。
+- `_FORTIFY_SOURCE` は最適化したビルド（`opt-level` が `0` でない）でだけ働き、dev プロファイルでは効かない。`-U` を先に付けるのは、ディストリビューションの GCC が既定で定義していることがあり、定義し直すと警告になり、`warnings-as-errors` ではビルドが失敗するため。
+- `sanitize` が `"address"` を含むプロファイルでは、`_FORTIFY_SOURCE` を付けない。
+  - 理由: AddressSanitizer が同じ関数を自分で調べる。両方を付けると、どちらの報告になるかがコンパイラごとに変わる。
+- MSVC の `/sdl` は付けない。
+  - 理由: `/sdl` は非推奨の関数（`strcpy` など）の警告をエラーにするので、MSVC でだけコンパイルが止まる。実行時の検査だけを足し、コンパイルの結果は変えない。安全でない関数を使わないことは、lint のルール（[開発ツールの仕様](dev-tools.md#lint)）で確かめる。
+- 検査に引っかかったプログラムは、MSVC STL では `__fastfail`（終了コード `0xC0000409`）、libstdc++ と `_FORTIFY_SOURCE` とスタックの保護では `abort` で止まる（Windows の MinGW では `0xC0000409`）。テストでは、ほかのクラッシュと同じく失敗になる。
+
 ### サニタイザ
 
 プロファイルの `sanitize`（[設定ファイルの仕様](manifest.md#profilename)）を、次の引数にする。コンパイルとリンクの両方に付ける（MSVC はコンパイルだけ。`link.exe` はオブジェクトから AddressSanitizer のライブラリを選ぶ。リンクの違いは表の下）。

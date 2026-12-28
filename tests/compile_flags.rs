@@ -93,6 +93,7 @@ fn settings() -> (BuildSettings, ProfileSettings) {
         BuildSettings {
             warnings: Warnings::All,
             warnings_as_errors: true,
+            hardening: cuno_toolchain::flags::Hardening::None,
             defines: vec![],
             include_dirs: vec![],
             links: vec![],

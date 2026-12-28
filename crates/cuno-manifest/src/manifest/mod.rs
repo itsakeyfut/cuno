@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use cuno_core::CunoError;
 use cuno_toolchain::TargetOs;
 use cuno_toolchain::compiler::CompilerKind;
-use cuno_toolchain::flags::{Lang, Linker, OptLevel, Runtime, Standard, Subsystem, Warnings};
+use cuno_toolchain::flags::{
+    Hardening, Lang, Linker, OptLevel, Runtime, Standard, Subsystem, Warnings,
+};
 use cuno_toolchain::select::{Constraints, VersionReq};
 use serde::Deserialize;
 
@@ -219,6 +221,8 @@ pub struct BuildTable {
     pub warnings: Option<Warnings>,
     /// `warnings-as-errors`.
     pub warnings_as_errors: Option<bool>,
+    /// `hardening`.
+    pub hardening: Option<Hardening>,
     /// `defines`.
     pub defines: Option<Vec<String>>,
     /// `include-dirs`, resolved against the project root.
@@ -560,6 +564,7 @@ fn table_over(base: &BuildTable, own: BuildTable) -> BuildTable {
     let BuildTable {
         warnings,
         warnings_as_errors,
+        hardening,
         defines,
         include_dirs,
         links,
@@ -595,6 +600,7 @@ fn table_over(base: &BuildTable, own: BuildTable) -> BuildTable {
     BuildTable {
         warnings: warnings.or(base.warnings),
         warnings_as_errors: warnings_as_errors.or(base.warnings_as_errors),
+        hardening: hardening.or(base.hardening),
         defines: list(&base.defines, defines),
         include_dirs: paths(&base.include_dirs, include_dirs),
         links: list(&base.links, links),
@@ -1098,6 +1104,7 @@ pub(crate) struct RawToolchain {
 pub(crate) struct RawBuild {
     warnings: Option<String>,
     warnings_as_errors: Option<bool>,
+    hardening: Option<String>,
     defines: Option<Vec<String>>,
     include_dirs: Option<Vec<PathBuf>>,
     links: Option<Vec<String>>,
@@ -2770,6 +2777,12 @@ impl Check<'_> {
                 Warnings::ALL,
             )?,
             warnings_as_errors: raw.warnings_as_errors,
+            hardening: self.choice(
+                &format!("{prefix}.hardening"),
+                raw.hardening,
+                Hardening::parse,
+                Hardening::ALL,
+            )?,
             defines: raw.defines,
             include_dirs: self.paths(&format!("{prefix}.include-dirs"), raw.include_dirs)?,
             links: raw.links,
@@ -3351,6 +3364,7 @@ indent-width = 2
             BuildTable {
                 warnings: Some(Warnings::Pedantic),
                 warnings_as_errors: Some(true),
+                hardening: None,
                 defines: Some(vec!["A=1".into()]),
                 include_dirs: Some(vec![r.join("inc")]),
                 links: Some(vec!["d3d12".into()]),
@@ -4129,6 +4143,19 @@ indent-width = 2
             let m = read(&with(&format!("[build]\nwarnings = \"{warnings}\"\n"))).unwrap();
             assert_eq!(m.value.build.warnings, Some(expected));
         }
+        for (hardening, expected) in [("none", Hardening::None), ("standard", Hardening::Standard)]
+        {
+            let m = read(&with(&format!("[build]\nhardening = \"{hardening}\"\n"))).unwrap();
+            assert_eq!(m.value.build.hardening, Some(expected));
+        }
+        let refused = read(&with("[build]\nhardening = \"max\"\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("`build.hardening` is \"max\"")
+                && refused.contains("not one of none, standard"),
+            "{refused}"
+        );
         for (linker, expected) in [
             ("default", Linker::Default),
             ("mold", Linker::Mold),

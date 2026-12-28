@@ -53,6 +53,14 @@ choices!(
     Pedantic = "pedantic" }
 );
 choices!(
+    /// `hardening`: the checks added at run time (`docs/en/specs/build.md`,
+    /// "Hardening").
+    Hardening { /// None.
+    None = "none", /// The standard library's bounds checks, `_FORTIFY_SOURCE` and
+    /// stack protection.
+    Standard = "standard" }
+);
+choices!(
     /// `runtime`.
     Runtime { /// The C runtime as a DLL.
     Dynamic = "dynamic", /// The C runtime in the executable.
@@ -135,6 +143,8 @@ pub struct BuildSettings {
     pub warnings: Warnings,
     /// `warnings-as-errors`.
     pub warnings_as_errors: bool,
+    /// `hardening`.
+    pub hardening: Hardening,
     /// `defines`.
     pub defines: Vec<String>,
     /// `include-dirs`.

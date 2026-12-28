@@ -78,6 +78,7 @@ fn probe(
     let build = BuildSettings {
         warnings: Warnings::Default,
         warnings_as_errors: false,
+        hardening: cuno_toolchain::flags::Hardening::None,
         defines: defines.iter().map(|d| (*d).to_owned()).collect(),
         include_dirs: vec![],
         links: vec![],

@@ -993,6 +993,7 @@ mod tests {
         BuildSettings {
             warnings: crate::flags::Warnings::Default,
             warnings_as_errors: false,
+            hardening: crate::flags::Hardening::None,
             defines: vec![],
             include_dirs: vec![],
             links: vec![],

@@ -17,7 +17,8 @@ pub use config::{
     Alias, Config, Layer, LocatedDir, Tool, load_config, parse_config, write_user_compiler,
 };
 pub use cuno_toolchain::flags::{
-    BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Subsystem, Warnings,
+    BuildSettings, Hardening, Lang, OptLevel, ProfileSettings, Runtime, Standard, Subsystem,
+    Warnings,
 };
 pub use diagnostic::{ConfigError, ConfigWarning, Location, refuse_misspelt, shown_path};
 pub use edit::{WrittenDependency, remove_dependencies, set_dependency, set_vendor_dir};

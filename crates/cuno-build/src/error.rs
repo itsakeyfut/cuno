@@ -254,6 +254,13 @@ pub enum BuildError {
     /// `runtime = "static"` on macOS, where the C runtime and libc++ are
     /// the system's shared libraries (`docs/en/specs/build.md`, "Linking").
     StaticRuntimeOnMacos,
+    /// `hardening = "standard"` with an MSVC STL older than Visual Studio
+    /// 2022 17.14's, which ignores its define and builds without the checks
+    /// (`docs/en/specs/build.md`, "Hardening").
+    HardeningNeedsNewerStl {
+        /// The toolset's cl version.
+        cl: cuno_toolchain::Version,
+    },
     /// A recipe's build directory too deep for the paths CMake makes under
     /// it (`dependencies.md`, "Building").
     RecipeBuildTooDeep {
@@ -423,6 +430,10 @@ impl fmt::Display for BuildError {
             BuildError::StaticRuntimeOnMacos => {
                 f.write_str("`runtime = \"static\"` is not available on macOS")
             }
+            BuildError::HardeningNeedsNewerStl { cl } => write!(
+                f,
+                "`hardening = \"standard\"` needs the MSVC STL of Visual Studio 2022 17.14 or later (cl 19.44); this toolset's cl is {cl}"
+            ),
             BuildError::RecipeBuildTooDeep { name, dir, length } => write!(
                 f,
                 "the build of `{name}` would be in {}, which is {length} characters, longer than a CMake build can use",
@@ -496,7 +507,8 @@ impl CunoError for BuildError {
             | BuildError::PercentInPath { .. }
             | BuildError::PathTooLong { .. }
             | BuildError::RecipeBuildTooDeep { .. }
-            | BuildError::StaticRuntimeOnMacos => ExitClass::Setup,
+            | BuildError::StaticRuntimeOnMacos
+            | BuildError::HardeningNeedsNewerStl { .. } => ExitClass::Setup,
         }
     }
 
@@ -607,6 +619,9 @@ impl CunoError for BuildError {
             BuildError::StaticRuntimeOnMacos => Some(
                 "set runtime = \"dynamic\" for macOS, in [platform.macos.build] to keep \"static\" elsewhere"
                     .to_owned(),
+            ),
+            BuildError::HardeningNeedsNewerStl { .. } => Some(
+                "use Visual Studio 2022 17.14 or later, or set hardening = \"none\"".to_owned(),
             ),
             BuildError::HomeUnwritable(e) => Some(e.help().to_owned()),
             BuildError::PercentInPath { .. } => Some(

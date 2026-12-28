@@ -281,6 +281,7 @@ mod tests {
         let build = BuildSettings {
             warnings: Warnings::Default,
             warnings_as_errors: false,
+            hardening: crate::flags::Hardening::None,
             defines: vec!["_HAS_STATIC_RTTI=0".into()],
             include_dirs: vec![],
             links: vec![],

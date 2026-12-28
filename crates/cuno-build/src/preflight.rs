@@ -6,7 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use cuno_toolchain::Target;
-use cuno_toolchain::select::CompilerKind;
+use cuno_toolchain::flags::Hardening;
+use cuno_toolchain::select::Selected;
 
 use cuno_manifest::{Profile, ResolvedPackage};
 
@@ -35,27 +36,141 @@ impl Preflight {
     }
 }
 
-/// Checks `package`'s settings for `profile`, built by `kind` for
-/// `target`: its sanitizers first, then its runtime, then its precompiled
-/// header.
+/// Checks `package`'s settings for `profile`, built by `selected` for
+/// `target`: its sanitizers first, then its runtime, then its hardening,
+/// then its precompiled header.
 pub(crate) fn preflight(
-    kind: CompilerKind,
+    selected: &Selected,
     target: Target,
     package: &ResolvedPackage,
     profile: Profile,
 ) -> Result<Preflight, BuildError> {
-    let manifest = &package.manifest;
+    let (kind, manifest) = (selected.kind, &package.manifest);
     // A sanitizer the compiler cannot provide is refused before anything is
     // built, rather than left out of a build that then claims to have it.
     refuse_sanitizers(kind, target, package, profile)?;
-    let runtime = (manifest.build_settings(
+    let build = manifest.build_settings(
         cuno_manifest::Os::from(target.os()),
         cuno_manifest::CompilerName::from(kind),
         profile,
-    ))
-    .runtime;
-    static_runtime_available(target, runtime)?;
+    );
+    static_runtime_available(target, build.runtime)?;
+    hardening_available(selected, target, build.hardening)?;
     Ok(Preflight {
         pch_header: precompiled_header(manifest, target, profile)?,
     })
+}
+
+/// The oldest cl whose MSVC STL has the hardening `hardening = "standard"`
+/// turns on: Visual Studio 2022 17.14's (`docs/en/specs/build.md`,
+/// "Hardening").
+const STL_HARDENING_CL: cuno_toolchain::Version = cuno_toolchain::Version {
+    major: 19,
+    minor: 44,
+    patch: 0,
+};
+
+/// Refuses `hardening` where the standard library would ignore it: an
+/// MSVC STL older than [`STL_HARDENING_CL`], whose build would succeed
+/// without the checks. A compiler with no toolset known (as in tests) is
+/// not refused.
+fn hardening_available(
+    selected: &Selected,
+    target: Target,
+    hardening: Hardening,
+) -> Result<(), BuildError> {
+    let wants = match hardening {
+        Hardening::None => false,
+        Hardening::Standard => true,
+    };
+    match &selected.msvc {
+        Some(toolset)
+            if wants
+                && selected.kind.uses_msvc_stl(target)
+                && toolset.cl_version < STL_HARDENING_CL =>
+        {
+            Err(BuildError::HardeningNeedsNewerStl {
+                cl: toolset.cl_version,
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cuno_toolchain::msvc::MsvcToolset;
+    use cuno_toolchain::select::{CompilerKind, Source};
+    use cuno_toolchain::{HostOs, Version};
+    use std::path::PathBuf;
+
+    /// `hardening = "standard"` is refused where the MSVC STL is older than
+    /// Visual Studio 2022 17.14's (cl 19.44), for every compiler that uses
+    /// it, on the build and on compile_commands.json alike (both go through
+    /// `preflight`); a newer toolset, a compiler with another library and
+    /// `"none"` are not refused (`docs/en/specs/build.md`, "Hardening").
+    ///
+    /// Mutations, each failing this test:
+    /// - compare with `<=`, or not at all
+    /// - refuse a compiler that does not use the MSVC STL
+    /// - refuse `"none"`
+    #[test]
+    fn an_msvc_stl_too_old_for_hardening_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = |hardening: &str| {
+            let toml = format!(
+                "[package]\nname = \"hard\"\nversion = \"0.1.0\"\n\n[build]\nhardening = \"{hardening}\"\n"
+            );
+            let manifest =
+                cuno_manifest::parse_manifest(&toml, &dir.path().join("Cuno.toml"), dir.path())
+                    .unwrap()
+                    .value;
+            ResolvedPackage::new(dir.path(), manifest)
+        };
+        let selected = |kind, cl: &str| Selected {
+            kind,
+            executable: PathBuf::from("cl.exe"),
+            version: Version::find_in(cl).unwrap(),
+            msvc: Some(MsvcToolset {
+                dir: PathBuf::from("VC/Tools/MSVC/14.0"),
+                cl_version: Version::find_in(cl).unwrap(),
+            }),
+            source: Source::CommandLine,
+        };
+        let windows = Target::native(HostOs::Windows).unwrap();
+        let check = |kind, cl, hardening| {
+            preflight(
+                &selected(kind, cl),
+                windows,
+                &package(hardening),
+                Profile::DEV,
+            )
+            .map(|_| ())
+        };
+        for kind in [
+            CompilerKind::Msvc,
+            CompilerKind::ClangCl,
+            CompilerKind::Clang,
+        ] {
+            match check(kind, "19.43.34808", "standard") {
+                Err(BuildError::HardeningNeedsNewerStl { cl }) => {
+                    assert_eq!(cl, Version::find_in("19.43.34808").unwrap())
+                }
+                other => panic!("{kind:?}: {:?}", other.err()),
+            }
+            assert!(check(kind, "19.44.35207", "standard").is_ok(), "{kind:?}");
+            assert!(check(kind, "19.43.34808", "none").is_ok(), "{kind:?}");
+        }
+        assert!(check(CompilerKind::Gcc, "19.43.34808", "standard").is_ok());
+        let refused = check(CompilerKind::Msvc, "19.43.34808", "standard").unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "`hardening = \"standard\"` needs the MSVC STL of Visual Studio 2022 17.14 or later (cl 19.44); this toolset's cl is 19.43.34808"
+        );
+        assert_eq!(
+            cuno_core::CunoError::help(&refused).as_deref(),
+            Some("use Visual Studio 2022 17.14 or later, or set hardening = \"none\"")
+        );
+    }
 }

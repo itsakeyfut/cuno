@@ -26,6 +26,6 @@ pub(crate) use sanitize::shared_sanitizer_runtime;
 pub use sanitize::{SanitizerRefusal, SanitizerSetup, SharedSanitizerRuntime, sanitizer_refusal};
 
 pub use settings::{
-    BuildSettings, Lang, Linker, OptLevel, ProfileSettings, Runtime, Sanitizer, Sanitizers,
-    Standard, Subsystem, Warnings,
+    BuildSettings, Hardening, Lang, Linker, OptLevel, ProfileSettings, Runtime, Sanitizer,
+    Sanitizers, Standard, Subsystem, Warnings,
 };
