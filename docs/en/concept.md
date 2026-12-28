@@ -65,7 +65,7 @@ The target is professional C/C++ development, starting with games. cuno is meant
 
 1. **First class: game development.** Features and design are decided first by what they mean for people making games.
 2. **Second class: general C/C++ development.** Features are added so cuno works for C/C++ beyond games. Support aimed at a particular domain is, as a rule, not provided.
-3. **After that: OS and embedded development (freestanding).**
+3. **After that: developing programming languages, and OS and embedded development (freestanding).** The goal is that a language like Rust, and an OS like Linux or Barrelfish, can be built with cuno.
 
 Reason: we see new things, such as browser and database engines, increasingly written in Rust. The games industry, on the other hand, shows no sign of leaving C/C++. cuno exists to improve the experience of people who keep writing C/C++, and we believe many of them make games.
 
@@ -177,7 +177,8 @@ The order and the completion criteria are in the [roadmap](roadmap.md).
 | Next | Build speed (builds that are as fast as Ninja and put not reporting success with stale code first) |
 | Games first | Coexistence with game engines (Unreal Engine, Godot), game templates and recipes |
 | General C/C++ development | Migrating from CMake, cross-compilation (Android / WebAssembly), installing compilers automatically |
-| Future | A formatter of cuno's own, OS and embedded development (freestanding) |
+| Language and OS development | Using LLVM, assembly sources, builds for environments with no standard library and no OS (freestanding) |
+| Future | A formatter of cuno's own |
 
 ## License
 

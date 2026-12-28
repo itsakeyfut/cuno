@@ -53,7 +53,7 @@ This page is the table of contents of the user documentation, in reading order; 
 
 ## Planned
 
-- Guide to OS, kernel and embedded development: planned (no date set, #366). It will be written once cuno supports freestanding builds ([roadmap](../roadmap.md#future-considerations)).
+- Guide to OS, kernel and embedded development: planned (M17, #366). It will be written once cuno supports freestanding builds ([roadmap](../roadmap.md#m17-os-and-embedded-development)).
 
 ## How a page is written
 

@@ -36,6 +36,8 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 | M13 | Coexistence with game engines | v0.10.0 | Later |
 | M14 | Making games easy to start | v0.11.0 | Later |
 | M15 | General C/C++ development | v0.12.0 | Later |
+| M16 | Developing programming languages | v0.13.0 | Later |
+| M17 | OS and embedded development | v0.14.0 | Later |
 | — | Future considerations | — | Future |
 
 - M1–M4 make up the MVP. The MVP is split into four parts.
@@ -43,7 +45,7 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 - From M6 onward, items with strong dependencies come first (e.g. dependency management requires library support).
 - Making existing libraries such as SDL3 usable (M7) takes priority over Linux / macOS support (M8).
   - Reason: to establish practical usefulness for game development first.
-- After M10, game development comes first and general C/C++ development second ([concept.md](concept.md#priorities)). Build speed (M11), safety (M12), coexistence with game engines (M13) and making games easy to start (M14) come before the general features (M15), and OS and embedded development comes after that.
+- After M10, game development comes first and general C/C++ development second ([concept.md](concept.md#priorities)). Build speed (M11), safety (M12), coexistence with game engines (M13) and making games easy to start (M14) come before the general features (M15), and developing programming languages (M16) and OS and embedded development (M17) come after that.
 - GCC support (M5) is not urgent, but is placed before dependency management (M6).
   - Reason: adding a third compiler family early lets us check at an early stage that the compiler abstraction is not biased toward MSVC / Clang.
 
@@ -234,6 +236,32 @@ Features that make cuno usable for C/C++ development outside games.
 
 **Completion criteria**: decided when the work starts.
 
+## M16: Developing programming languages
+
+Make it possible to build interpreters and compilers with cuno. The goal is that an implementation of a language like Rust can be developed with cuno.
+
+- Using LLVM as a library (for code generation. Whether cuno fetches it or an installed one is used is decided when this is designed)
+- Building assembly sources (`.s`, `.S`, `.asm`) together with C/C++ sources. Used for a language's runtime library and for M17's kernel
+- Tests that pass an input file to the language implementation and compare its output with the expected content
+- A guide to using tools that generate lexers and parsers (flex, bison and so on) through custom rules
+- Reason: today's cuno can already build the main part of a language implementation, but there is no LLVM recipe, and assembly sources are not built
+
+**Completion criteria**: a small compiler that outputs executables using LLVM can be built with cuno alone and tested with `cuno test`.
+
+## M17: OS and embedded development
+
+From `Cuno.toml` alone, build what runs in an environment with no standard library and no OS (freestanding): an OS kernel, a bootloader, microcontroller firmware. The goal is that an OS like Linux or Barrelfish can be developed with cuno.
+
+- Freestanding settings (not linking the standard library and the C runtime, and so on)
+- Link settings (entry point, linker script, output format)
+- Bare-metal targets (which require M15's cross-compilation)
+- `cuno run` starting what was built on QEMU, or writing it to a microcontroller with a flashing tool
+- Testing in an environment without a standard library
+- Guides to OS development and embedded development
+- Reason: it uses cross-compilation (M15) and assembly sources (M16), so it comes after them
+
+**Completion criteria**: a small kernel written in C and assembly can be built with cuno alone and booted on QEMU with `cuno run`.
+
 ## Recipe candidates
 
 Candidate libraries to add to the recipe index after M8, in the order they are to be added. The parentheses say what making that library a recipe needs or should watch for.
@@ -275,8 +303,6 @@ What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#
 - Ninja backend. If cuno's engine does not meet M11's completion criteria, this is chosen instead
 - A build cache (using sccache / ccache). No milestone is set (a cache that uses cuno's own records is tried in M11)
   - Reason: when tried, sccache in every mode, and ccache depending on the user's settings, could make cuno use a stale object while reporting success (the dependency record stays stale on a cache hit, a header of the same name appearing earlier on the include path goes unnoticed, and saving a header during a compile corrupts the cache so that even `cuno clean` does not fix it). cuno does not enable a cache by default. When it is designed, a cache is used only when asked for explicitly, cuno decides how the tool behaves, and it is confirmed that nothing goes silently wrong ([design principle 9](concept.md#9-handle-complex-configuration-and-never-be-silently-wrong))
-- OS and embedded development (freestanding): building what runs with no standard library and no OS (an OS kernel, a bootloader, microcontroller firmware) from `Cuno.toml` alone. Assembly sources, freestanding settings, link settings (entry point, linker script, output format), bare-metal targets (which require cross-compilation), running `cuno run` through QEMU or a flashing tool, and guides. No milestone is set
-  - Reason: it used to be in M11, but was taken out because cuno puts game development first and general C/C++ development second, with OS and embedded development after that ([concept.md](concept.md#priorities))
 - Lua build scripts (the escape hatch for what neither `Cuno.toml` nor a custom rule can express), designed once a recipe or a project is shown to need one
   - When they are designed, a script reads and writes through cuno's API, so the incremental build stays correct ([design principle 9](concept.md#9-handle-complex-configuration-and-never-be-silently-wrong))
 
