@@ -1046,10 +1046,12 @@ mod tests {
         let target = Target::native(HostOs::current()).unwrap();
         let mut shell = Shell::new(Box::new(std::io::sink()), None, &env, false);
         let held = hold_recipe_homes(&[&app], &tool, Profile::DEV, target, &mut shell).unwrap();
-        let both = Sanitizers {
-            address: true,
-            undefined: true,
-        };
+        let both = [
+            cuno_toolchain::flags::Sanitizer::Address,
+            cuno_toolchain::flags::Sanitizer::Undefined,
+        ]
+        .into_iter()
+        .collect::<cuno_toolchain::flags::Sanitizers>();
         let (planned, key) = recipe_home(&tool, Profile::DEV, target, &mini, &recipe, both);
         assert!(key.contains("sanitize address,undefined\n"), "{key}");
         let mut id = planned.into_os_string();
@@ -1253,10 +1255,9 @@ mod tests {
             Target::native(HostOs::Windows).unwrap(),
             &package,
             &recipe,
-            Sanitizers {
-                address: true,
-                undefined: false,
-            },
+            [cuno_toolchain::flags::Sanitizer::Address]
+                .into_iter()
+                .collect::<cuno_toolchain::flags::Sanitizers>(),
         );
         assert_ne!(sanitized, home);
         assert!(

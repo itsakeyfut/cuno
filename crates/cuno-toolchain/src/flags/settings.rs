@@ -175,31 +175,77 @@ pub struct ProfileSettings {
     pub coverage: bool,
 }
 
-/// The sanitizers a profile asks for (`sanitize`; `docs/en/specs/build.md`,
-/// "Sanitizers").
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sanitizers {
+/// One value of `sanitize` (`docs/en/specs/build.md`, "Sanitizers"). Every
+/// decision about which sanitizers there are is a `match` on this, so a new
+/// one does not compile until each decides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Sanitizer {
     /// `"address"`: AddressSanitizer.
-    pub address: bool,
+    Address,
     /// `"undefined"`: UndefinedBehaviorSanitizer.
-    pub undefined: bool,
+    Undefined,
 }
+
+impl Sanitizer {
+    /// Every sanitizer, in the order names are written and flags joined.
+    pub const ALL: [Sanitizer; 2] = [Sanitizer::Address, Sanitizer::Undefined];
+
+    /// The name `sanitize` takes.
+    pub fn name(self) -> &'static str {
+        match self {
+            Sanitizer::Address => "address",
+            Sanitizer::Undefined => "undefined",
+        }
+    }
+
+    /// This sanitizer's bit in [`Sanitizers`].
+    fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
+/// The sanitizers a profile asks for (`sanitize`; `docs/en/specs/build.md`,
+/// "Sanitizers"). A set with no public field, so a reader asks by
+/// [`Sanitizer`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sanitizers(u8);
 
 impl Sanitizers {
     /// Every value of `sanitize`, as written in the file.
-    pub const NAMES: [&'static str; 2] = ["address", "undefined"];
+    pub fn names_accepted() -> impl Iterator<Item = &'static str> {
+        Sanitizer::ALL.into_iter().map(Sanitizer::name)
+    }
+
+    /// Whether `sanitizer` is asked for.
+    pub fn contains(self, sanitizer: Sanitizer) -> bool {
+        self.0 & sanitizer.bit() != 0
+    }
+
+    /// Asks for `sanitizer` too.
+    pub fn insert(&mut self, sanitizer: Sanitizer) {
+        self.0 |= sanitizer.bit();
+    }
+
+    /// These sanitizers without `sanitizer`.
+    pub fn without(self, sanitizer: Sanitizer) -> Sanitizers {
+        Sanitizers(self.0 & !sanitizer.bit())
+    }
+
+    /// The sanitizers asked for, in the order of [`Sanitizer::ALL`].
+    pub fn iter(self) -> impl Iterator<Item = Sanitizer> {
+        Sanitizer::ALL
+            .into_iter()
+            .filter(move |s| self.contains(*s))
+    }
 
     /// Whether any is asked for.
     pub fn any(self) -> bool {
-        self.address || self.undefined
+        self.0 != 0
     }
 
-    /// The names asked for, in the order of [`Sanitizers::NAMES`].
+    /// The names asked for, in the order of [`Sanitizer::ALL`].
     pub fn names(self) -> Vec<&'static str> {
-        [(self.address, "address"), (self.undefined, "undefined")]
-            .into_iter()
-            .filter_map(|(on, name)| on.then_some(name))
-            .collect()
+        self.iter().map(Sanitizer::name).collect()
     }
 
     /// The sanitizers `names` holds, or the first name that is not a
@@ -207,12 +253,22 @@ impl Sanitizers {
     pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Sanitizers, &'a str> {
         let mut out = Sanitizers::default();
         for name in names {
-            match name {
-                "address" => out.address = true,
-                "undefined" => out.undefined = true,
-                other => return Err(other),
-            }
+            let sanitizer = Sanitizer::ALL
+                .into_iter()
+                .find(|s| s.name() == name)
+                .ok_or(name)?;
+            out.insert(sanitizer);
         }
         Ok(out)
+    }
+}
+
+impl FromIterator<Sanitizer> for Sanitizers {
+    fn from_iter<I: IntoIterator<Item = Sanitizer>>(sanitizers: I) -> Sanitizers {
+        let mut out = Sanitizers::default();
+        for sanitizer in sanitizers {
+            out.insert(sanitizer);
+        }
+        out
     }
 }

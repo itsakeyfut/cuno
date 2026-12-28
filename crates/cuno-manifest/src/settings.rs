@@ -1842,10 +1842,12 @@ mod tests {
              [profile.plain]\ninherits = \"asan\"\nsanitize = []\n\
              [profile.still]\ninherits = \"asan\"\nopt-level = 1\n",
         );
-        let both = Sanitizers {
-            address: true,
-            undefined: true,
-        };
+        let both = [
+            cuno_toolchain::flags::Sanitizer::Address,
+            cuno_toolchain::flags::Sanitizer::Undefined,
+        ]
+        .into_iter()
+        .collect::<cuno_toolchain::flags::Sanitizers>();
         assert_eq!(m.profile_settings(Profile::named("asan")).sanitize, both);
         assert_eq!(m.profile_settings(Profile::named("still")).sanitize, both);
         assert!(!m.profile_settings(Profile::named("plain")).sanitize.any());

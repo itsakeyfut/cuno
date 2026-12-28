@@ -1792,7 +1792,9 @@ impl Check<'_> {
                                 format!(
                                     "`{path}` holds \"{bad}\" in {}, which is not one of {}",
                                     self.doc.file.display(),
-                                    cuno_toolchain::flags::Sanitizers::NAMES.join(", ")
+                                    cuno_toolchain::flags::Sanitizers::names_accepted()
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
                                 ),
                             )
                         })?,
