@@ -98,8 +98,16 @@ support::per_compiler! {
             && !(cfg!(windows) && compiler == Compiler::Clang)
         {
             let copy = hardened.cuno(&["run", "--release", "--compiler", name, "--", "copy"]);
+            // glibc's and MinGW's `_FORTIFY_SOURCE` say so; macOS's traps
+            // (SIGTRAP) without a message, which stack protection, aborting,
+            // does not do.
+            let fortified = if cfg!(target_os = "macos") {
+                copy.stderr.contains("signal 5 (SIGTRAP)")
+            } else {
+                copy.stderr.contains("buffer overflow detected")
+            };
             assert!(
-                copy.code != Some(0) && copy.stderr.contains("buffer overflow detected"),
+                copy.code != Some(0) && fortified,
                 "{name}: the copy was not caught by _FORTIFY_SOURCE\n{}",
                 copy.stderr
             );
