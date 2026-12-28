@@ -154,7 +154,7 @@ The order in which settings are read, and which layer wins, is gathered on one p
 ## What cuno does not do
 
 - **No coexistence with existing CMake projects.** cuno replaces CMake.
-- **No promise of safety beyond what the tools verify.** cuno makes the checks that compilers, sanitizers and static analysis tools have easy to use from `Cuno.toml`, and makes CI fail when a check fails. How much they can catch is written in [Safety checks](guides/safety.md).
+- **No promise of safety beyond what the tools verify.** cuno makes the checks that compilers, sanitizers and static analysis tools have easy to use from `Cuno.toml`, and aims to make CI fail when a check fails. How much they can catch is written in [Safety checks](guides/safety.md).
 - **Directory layout and coding rules stay defaults.** Whether to enforce them is the team's choice, made in `Cuno.toml` (principle 3).
 - **Not a do-anything general build system.** cuno focuses on C/C++ development. Lua build scripts offer an escape hatch for complex work, but the aim is that most projects never need it. The escape hatch, too, is never silently wrong, as principle 9 says.
 
