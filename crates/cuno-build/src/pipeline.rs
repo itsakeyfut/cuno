@@ -24,6 +24,7 @@ use crate::graph::{
 };
 use crate::input::{compile_settings, editor_settings};
 use crate::layout::{self, Layout};
+use crate::preflight::{Preflight, preflight};
 use crate::rules::{DevRules, RanRules, dependency_rules, dev_rules, include_generated_dirs};
 use crate::sources::{self, Bin, Sources};
 use crate::state::Records;
@@ -38,8 +39,9 @@ use crate::toolchain::ReadyFor;
 /// lint` analyses (`docs/en/specs/dev-tools.md`), so lint can never analyse
 /// fewer sources than the file describes. `members` are the workspace's members, by
 /// directory, whose rules run without `allow-build`. The outer error is a
-/// problem with a package's layout; the inner one is the write's failure,
-/// which the caller reports as it chooses.
+/// problem with a package's layout or a setting the build refuses
+/// (`crate::preflight`); the inner one is the write's failure, which the
+/// caller reports as it chooses.
 // The host and the target are separate parameters (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub fn write_compile_commands(
@@ -91,9 +93,10 @@ fn compile_commands(
             },
             false => error,
         };
-        // Described with the dev profile (build.md, "Output"), its
-        // sanitizers refused as a build with it would refuse them.
-        refuse_sanitizers(tool.selected.kind, target, package, Profile::DEV).map_err(named)?;
+        // Described with the dev profile (build.md, "Output"), refused
+        // where a build with it would be.
+        let checked =
+            preflight(tool.selected.kind, target, package, Profile::DEV).map_err(named)?;
         let generated = editor_rules(package, target_dir, host, target, members).map_err(named)?;
         let sources = sources::accepted(
             package.root(),
@@ -115,7 +118,8 @@ fn compile_commands(
         }
         editors.append(
             editor_graph(
-                package, target_dir, host, target, tool, bundled, &sources, &generated, dir,
+                package, &checked, target_dir, host, target, tool, bundled, &sources, &generated,
+                dir,
             )
             .map_err(named)?,
         );
@@ -128,7 +132,7 @@ fn compile_commands(
 /// cannot provide for a program built for `target` (`docs/en/specs/build.md`,
 /// "Sanitizers"): every command that compiles with the profile refuses it
 /// alike, the editors' files included.
-fn refuse_sanitizers(
+pub(crate) fn refuse_sanitizers(
     kind: cuno_toolchain::select::CompilerKind,
     target: Target,
     package: &ResolvedPackage,
@@ -339,12 +343,13 @@ pub fn run_rules(
 /// What compile_commands.json describes of `package`: the sources the
 /// build accepts, what its rules make among them, with the same settings
 /// whatever is built (`editor_settings`), laid out from `runs_in`, where
-/// the build's steps run. Its precompiled header has to be there, as for a
-/// build (`docs/en/specs/build.md`, "Build settings").
+/// the build's steps run. `checked` holds what the package's settings
+/// allow, as the build checks them.
 // The host and the target are separate parameters (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 fn editor_graph(
     package: &ResolvedPackage,
+    checked: &Preflight,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     target: Target,
@@ -374,7 +379,7 @@ fn editor_graph(
             mode: Mode::Compile,
         },
     );
-    let pch_header = precompiled_header(manifest, target, Profile::DEV)?;
+    let pch_header = checked.pch_header();
     // `benches/` too, which `cuno bench` builds (build.md, "Output").
     let benches: Vec<crate::sources::Source> = crate::sources::bench_executables(root, host)?
         .into_iter()
@@ -401,7 +406,7 @@ fn editor_graph(
         // compile_commands.json describes each source as written.
         unity: None,
         // Its header force-included, which an editor reads too.
-        pch: pch_header.as_deref().map(|h| (h, manifest.package.lang)),
+        pch: pch_header.map(|h| (h, manifest.package.lang)),
     }))
 }
 
@@ -435,7 +440,6 @@ pub use crate::toolchain::Toolchain;
 
 use crate::recipe::{
     hold_recipe_homes, place_recipe_shared_libraries, plan_recipe, recipe_installs,
-    static_runtime_available,
 };
 
 /// What a build is for.
@@ -869,10 +873,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     } = *request;
     let (root, manifest) = (package.root(), &package.manifest);
     let tool = &request.toolchain;
-    // A sanitizer the compiler cannot provide is refused before anything is
-    // built, rather than left out of a build that then claims to have it
-    // (`build.md`, "Sanitizers").
-    refuse_sanitizers(tool.selected.kind, target, package, profile)?;
+    let checked = preflight(tool.selected.kind, target, package, profile)?;
     let test = match goal {
         Goal::Build | Goal::Check { .. } | Goal::Run { .. } | Goal::Bench => false,
         Goal::Test => true,
@@ -972,7 +973,6 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         Goal::Test | Goal::Bench => Some(linking(&[][..])),
     };
     crate::ascii::check(tool.selected.kind, &layout, target_dir, linking, tool.env)?;
-    static_runtime_available(target, link.build.runtime)?;
     // Chosen, and named, before anything is built, so a wrong `--bin` or
     // two test executables with the same name cost nothing.
     let (mode, exe) = match goal {
@@ -1131,7 +1131,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let inputs = link_inputs(request.package, &built, request);
     inputs.add_to(&mut link.build);
     let unity = manifest.unity(cuno_manifest::Os::from(target.os()), profile);
-    let pch_header = precompiled_header(manifest, target, profile)?;
+    let pch_header = checked.pch_header();
     let mut unmatched: Option<Vec<cuno_manifest::UnityExclude>> = None;
     for products in products {
         let offset = graph.steps.len();
@@ -1151,7 +1151,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             dependency_libraries: &inputs.libraries,
             run_dirs: &inputs.run_dirs,
             unity: unity.as_deref(),
-            pch: pch_header.as_deref().map(|h| (h, manifest.package.lang)),
+            pch: pch_header.map(|h| (h, manifest.package.lang)),
         };
         // A program build is the one batched plan of a package.
         if graph::batches(&plan) {
@@ -1369,7 +1369,7 @@ fn write_before_steps(all: &[BeforeSteps], _claimed: &layout::Claimed) -> Result
 
 /// The header `manifest` precompiles for `target` in `profile`, which has
 /// to be there (`docs/en/specs/build.md`, "Build settings").
-fn precompiled_header(
+pub(crate) fn precompiled_header(
     manifest: &cuno_manifest::Manifest,
     target: Target,
     profile: Profile,
@@ -1607,7 +1607,8 @@ fn plan_dependency(
     };
     let offset = graph.steps.len();
     // A dependency's precompiled header and unity build are its own, in
-    // the root's profile.
+    // the root's profile. Its runtime and sanitizers are the root's, which
+    // the root's `preflight` checked, so its header is checked here alone.
     let pch_header = precompiled_header(&dependency.manifest, request.target, request.profile)?;
     let unity = dependency.manifest.unity(
         cuno_manifest::Os::from(request.target.os()),
@@ -1993,9 +1994,18 @@ fn show_compile_commands(
     for warning in warnings {
         shell.warning(warning);
     }
+    // In a workspace the file's error names the member, and the build's
+    // does not: the same check, failed once, is the member's own error.
+    let own = match &written {
+        Err(BuildError::InMember { error, .. }) => Some(error.to_string()),
+        _ => None,
+    };
     let written = written.map_err(|e| e.to_string());
     if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string()))
-        && reported.is_none_or(|reported| reported.to_string() != e)
+        && reported.is_none_or(|reported| {
+            let reported = reported.to_string();
+            reported != e && own.as_ref() != Some(&reported)
+        })
     {
         shell.warning(format!("could not write {}: {e}", compdb::FILE));
     }
@@ -2895,6 +2905,8 @@ pub(crate) mod tests {
         /// Whether the shell writes to a terminal, which alone draws the
         /// progress line.
         terminal: bool,
+        /// The system built on and for.
+        host: HostOs,
     }
 
     impl Default for Options<'_> {
@@ -2907,6 +2919,7 @@ pub(crate) mod tests {
                 quiet: true,
                 ago: Duration::ZERO,
                 terminal: false,
+                host: HostOs::Windows,
             }
         }
     }
@@ -2928,8 +2941,8 @@ pub(crate) mod tests {
             target_dir: &cuno_manifest::OutputDir::for_tests(&target),
             profile: options.profile,
             goal: options.goal,
-            host: HostOs::Windows,
-            target: Target::native(HostOs::Windows).unwrap(),
+            host: options.host,
+            target: Target::native(options.host).unwrap(),
             bundled: Path::new(BUNDLED),
             jobs: options.jobs,
             started: Instant::now() - options.ago,
@@ -3822,6 +3835,129 @@ pub(crate) mod tests {
         assert_eq!(fake.runs.load(Ordering::SeqCst), 0, "nothing ran");
         let compdb = std::fs::read_to_string(root.path().join(compdb::FILE)).unwrap();
         assert!(compdb.contains("main.cpp"), "{compdb}");
+    }
+
+    /// compile_commands.json refuses what the build refuses for the
+    /// package's settings, through the same check: the static runtime on
+    /// macOS, a sanitizer the compiler lacks, and a precompiled header that
+    /// is not there (`build.md`, "Linking", "Sanitizers" and "Build
+    /// settings").
+    ///
+    /// Mutation: leave `static_runtime_available`, `refuse_sanitizers` or
+    /// `precompiled_header` out of `preflight`; this test fails.
+    #[test]
+    fn the_editors_files_refuse_what_the_build_refuses() {
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let tool = Toolchain {
+            sanitizer_runtime: None,
+            selected: clang(Version::find_in("22.1.8").unwrap()),
+            env: &env,
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
+            include: Vec::new(),
+            bundled_include: None,
+            identity: vec![OsString::from("22.1.8")],
+        };
+        let refused = |extra: &str, host: HostOs| {
+            let (root, manifest) = package_with(extra, &[]);
+            let package = ResolvedPackage::new(root.path(), manifest);
+            let target_dir = cuno_manifest::OutputDir::for_tests(root.path().join("target"));
+            let target = Target::native(host).unwrap();
+            let editors = write_compile_commands_of(
+                &package,
+                &target_dir,
+                host,
+                target,
+                &tool,
+                Path::new(BUNDLED),
+            )
+            .map(|_| ())
+            .unwrap_err();
+            let build = preflight(tool.selected.kind, target, &package, Profile::DEV)
+                .map(|_| ())
+                .unwrap_err();
+            assert_eq!(editors.to_string(), build.to_string());
+            assert!(!root.path().join(compdb::FILE).exists());
+            editors
+        };
+        assert!(matches!(
+            refused("[build]\nruntime = \"static\"\n", HostOs::Macos),
+            BuildError::StaticRuntimeOnMacos
+        ));
+        assert!(matches!(
+            refused("[profile.dev]\nsanitize = [\"thread\"]\n", HostOs::Windows),
+            BuildError::SanitizerNotSupported { .. }
+        ));
+        assert!(matches!(
+            refused(
+                "[profile.dev.build]\nprecompiled-header = \"src/pch.h\"\n",
+                HostOs::Windows
+            ),
+            BuildError::NoPrecompiledHeader { .. }
+        ));
+    }
+
+    /// The build refuses what the package's settings refuse, for the profile
+    /// it builds and through its layers: the static runtime on macOS from
+    /// `[build]`, `[platform.macos.build]` or the profile's own table, and
+    /// the profile's own precompiled header; the
+    /// same settings elsewhere, or in another profile, are not refused
+    /// (`build.md`, "Linking" and "Build settings").
+    ///
+    /// Mutations, each failing this test:
+    /// - plan without `preflight`'s runtime check
+    /// - read the runtime for the dev profile, or for Windows
+    /// - check the dev profile's precompiled header whatever is built
+    #[test]
+    fn the_build_refuses_its_own_profile_s_settings() {
+        let fake = Fake::default();
+        let refusal = |extra: &str, host: HostOs, profile: Profile| {
+            let (root, manifest) = package_with(extra, &[]);
+            let (result, _) = build_with(
+                root.path(),
+                &manifest,
+                &fake,
+                Options {
+                    host,
+                    profile,
+                    ..Options::default()
+                },
+            );
+            result.err()
+        };
+        let static_on_macos = |extra: &str, profile: Profile| {
+            matches!(
+                refusal(extra, HostOs::Macos, profile),
+                Some(BuildError::StaticRuntimeOnMacos)
+            )
+        };
+        assert!(static_on_macos(
+            "[build]\nruntime = \"static\"\n",
+            Profile::DEV
+        ));
+        assert!(static_on_macos(
+            "[platform.macos.build]\nruntime = \"static\"\n",
+            Profile::DEV
+        ));
+        let release_only = "[profile.release.build]\nruntime = \"static\"\n";
+        assert!(static_on_macos(release_only, Profile::RELEASE));
+        assert!(!static_on_macos(release_only, Profile::DEV));
+        assert!(!matches!(
+            refusal(
+                "[platform.macos.build]\nruntime = \"static\"\n",
+                HostOs::Windows,
+                Profile::DEV
+            ),
+            Some(BuildError::StaticRuntimeOnMacos)
+        ));
+        let release_header = "[profile.release.build]\nprecompiled-header = \"src/pch.h\"\n";
+        let header = |profile| {
+            matches!(
+                refusal(release_header, HostOs::Windows, profile),
+                Some(BuildError::NoPrecompiledHeader { .. })
+            )
+        };
+        assert!(header(Profile::RELEASE));
+        assert!(!header(Profile::DEV));
     }
 
     /// When a build cannot be planned, a failure to write

@@ -1194,12 +1194,15 @@ fn a_member_without_the_profile_is_named() {
 
 /// A member whose dev `precompiled-header` is not a file leaves the
 /// workspace's compile_commands.json unwritable: building another member
-/// warns, naming the member, writes no file, and succeeds
+/// warns, naming the member, writes no file, and succeeds; building the
+/// whole workspace fails on the header and shows it once
 /// (`docs/en/specs/build.md`, "Build settings", "Output").
 ///
-/// Mutation: leave the member's name off the error from
-/// compile_commands.json, or stop checking the header there; this test
-/// fails.
+/// Mutations, each failing this test:
+/// - leave the member's name off the error from compile_commands.json
+/// - stop checking the header there
+/// - warn of the file's error when it is the member's error the build
+///   reports
 #[test]
 fn a_member_s_missing_precompiled_header_is_named_when_compile_commands_is_written() {
     let Some(name) = compiler() else { return };
@@ -1223,6 +1226,16 @@ fn a_member_s_missing_precompiled_header_is_named_when_compile_commands_is_writt
         run.stderr
     );
     assert!(!p.path().join("compile_commands.json").exists());
+    // Building the member itself fails on its header, which is shown once:
+    // the file's error is the same check, failed once.
+    let run = p.cuno(&["build", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert_eq!(
+        run.stderr.matches("the precompiled header ").count(),
+        1,
+        "{}",
+        run.stderr
+    );
 }
 
 /// `[workspace.build] unity-exclude` is matched from the workspace's root,
