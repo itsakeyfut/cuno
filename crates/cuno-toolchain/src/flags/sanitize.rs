@@ -604,6 +604,9 @@ mod tests {
     /// - give MSVC `-fsanitize=`, or drop cl's `/Oi`
     /// - ask for a run DLL on Linux
     /// - report a found DLL as missing, or a missing one as found
+    /// - ask for a DLL on macOS, or for UndefinedBehaviorSanitizer alone
+    /// - give a recipe the other C runtime's thunk
+    /// - give cl's `/Oi` to another compiler
     #[test]
     fn a_setup_holds_each_compiler_s_part_on_each_system() {
         use crate::HostOs;
@@ -643,29 +646,79 @@ mod tests {
             clang_cl.cmake_link_dir.as_deref(),
             Some(llvm_windows.as_path())
         );
+        assert_eq!(
+            (clang_cl.run_dll_dir.as_deref(), clang_cl.dll_missing),
+            (Some(llvm_windows.as_path()), false)
+        );
+        // A recipe's link takes the runtime thunk of the C runtime it is
+        // given.
+        for (runtime, thunk) in [
+            (
+                Runtime::Dynamic,
+                "clang_rt.asan_dynamic_runtime_thunk-x86_64.lib",
+            ),
+            (
+                Runtime::Static,
+                "clang_rt.asan_static_runtime_thunk-x86_64.lib",
+            ),
+        ] {
+            let link = clang_cl.cmake(runtime).link;
+            assert!(
+                link.iter().any(|a| a.ends_with(thunk)),
+                "{runtime:?}: {link:?}"
+            );
+        }
+
+        // UndefinedBehaviorSanitizer alone needs no DLL on PATH.
+        let undefined = [Sanitizer::Undefined].into_iter().collect::<Sanitizers>();
+        let ubsan = SanitizerSetup::new(
+            CompilerKind::Clang,
+            windows,
+            undefined,
+            &bin.join("clang.exe"),
+            None,
+        );
+        assert_eq!((ubsan.run_dll_dir, ubsan.dll_missing), (None, false));
+
+        // macOS loads no Windows DLL.
+        let macos = Target::native(HostOs::Macos).unwrap();
+        let apple = setup(CompilerKind::AppleClang, macos, "clang");
+        assert_eq!((apple.run_dll_dir, apple.dll_missing), (None, false));
 
         let mingw = setup(CompilerKind::Gcc, windows, "gcc.exe");
         assert_eq!((mingw.run_dll_dir, mingw.dll_missing), (None, true));
 
-        // An LLVM with no DLL: the program will not start, which is said.
+        // A compiler with no DLL: the program will not start, which is said.
         let bare = tempfile::tempdir().unwrap();
-        let without = SanitizerSetup::new(
-            CompilerKind::Clang,
-            windows,
-            address,
-            &bare.path().join("bin/clang.exe"),
-            None,
-        );
-        assert_eq!((without.run_dll_dir, without.dll_missing), (None, true));
+        for (kind, exe) in [
+            (CompilerKind::Msvc, "cl.exe"),
+            (CompilerKind::Clang, "clang.exe"),
+            (CompilerKind::ClangCl, "clang-cl.exe"),
+        ] {
+            let exe = bare.path().join("bin").join(exe);
+            let without = SanitizerSetup::new(kind, windows, address, &exe, None);
+            assert_eq!(
+                (without.run_dll_dir, without.dll_missing),
+                (None, true),
+                "{kind:?}"
+            );
+        }
 
         assert_eq!(
             sanitizer_compile_args(CompilerKind::Msvc, address),
             ["/fsanitize=address", "/Oi", "/wd5072"]
         );
-        assert_eq!(
-            sanitizer_compile_args(CompilerKind::Clang, address),
-            ["-fsanitize=address"]
-        );
+        for kind in [
+            CompilerKind::Clang,
+            CompilerKind::AppleClang,
+            CompilerKind::Gcc,
+        ] {
+            assert_eq!(
+                sanitizer_compile_args(kind, address),
+                ["-fsanitize=address"],
+                "{kind:?}"
+            );
+        }
 
         for kind in [CompilerKind::Clang, CompilerKind::Gcc] {
             let on_linux = setup(kind, linux, "cc");

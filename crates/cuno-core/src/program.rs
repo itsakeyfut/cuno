@@ -408,8 +408,8 @@ mod tests {
     /// The directory goes first on `PATH`, joined with the host's separator,
     /// and the rest is kept as it was; with no `PATH`, the directory alone.
     ///
-    /// Mutation: join with `:` on Windows, or put the directory last; this
-    /// test fails.
+    /// Mutation: join with `:` on Windows or `;` elsewhere, or put the
+    /// directory last; this test fails.
     #[test]
     fn a_directory_goes_first_on_path_with_the_host_s_separator() {
         let env = |pairs: &[(&str, &str)]| {
@@ -436,6 +436,13 @@ mod tests {
             ),
             OsString::from("/opt/dll:/usr/bin")
         );
+        for host in [HostOs::Macos, HostOs::Other("freebsd")] {
+            assert_eq!(
+                path_with_first(&env(&[("PATH", "/usr/bin")]), Path::new("/opt/dll"), host),
+                OsString::from("/opt/dll:/usr/bin"),
+                "{host:?}"
+            );
+        }
         let empty = env(&[]);
         assert_eq!(
             path_with_first(&empty, Path::new("/opt/dll"), HostOs::Linux),
