@@ -1075,8 +1075,9 @@ pub struct Toolchain<'a> {
     /// What besides a step's arguments identifies its command: the
     /// compiler's version and the environment cuno builds for it.
     pub identity: Vec<OsString>,
-    /// Where Linux clang's shared sanitizer runtime is, when it is used
-    /// (`cuno_toolchain::prepare::Prepared::sanitizer_runtime`).
+    /// Linux clang's shared sanitizer runtimes that honour a program's own
+    /// options, which a set of sanitizers uses when the one it links is
+    /// among them (`cuno_toolchain::prepare::Prepared::sanitizer_runtime`).
     pub sanitizer_runtime: Option<&'a cuno_toolchain::flags::SharedSanitizerRuntime>,
 }
 

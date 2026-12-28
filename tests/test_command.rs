@@ -534,12 +534,11 @@ fn junit_reports_every_test() {
 /// GCC is left out: its ThreadSanitizer may stop at start on the kernel a
 /// runner has.
 ///
-/// Mutations:
-/// - leave `-fsanitize=thread` out of the compile or the link
-/// - let a Windows compiler take `"thread"`
-/// - let `"address"` and `"thread"` through to the compiler
-///
-/// Each of these makes this test fail.
+/// Mutations, and the hosts that catch them:
+/// - leave `-fsanitize=thread` out of the compile or the link (Linux,
+///   macOS)
+/// - let a Windows compiler take `"thread"` (Windows)
+/// - let `"address"` and `"thread"` through to the compiler (every host)
 #[test]
 fn a_thread_sanitizer_profile_reports_a_race() {
     let manifest = |set: &str| {
@@ -591,12 +590,18 @@ fn a_thread_sanitizer_profile_reports_a_race() {
         assert!(
             run.stderr.contains(&format!(
                 "error: {name} does not support `sanitize = [\"thread\"]` in profile `tsan`"
-            )) && run
-                .stderr
-                .contains("help: use clang or gcc on Linux or macOS for \"thread\""),
+            )) && run.stderr.contains(
+                "help: use clang or gcc on Linux, or Apple Clang on macOS, for \"thread\""
+            ),
             "{name}:\n{}",
             run.stderr
         );
+    }
+    // On every system, whatever the compiler.
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
         let run = project("\"address\", \"thread\"").cuno(&[
             "test",
             "--profile",
@@ -608,6 +613,8 @@ fn a_thread_sanitizer_profile_reports_a_race() {
         assert!(
             run.stderr.contains(
                 "error: `sanitize` in profile `tsan` cannot hold both \"address\" and \"thread\""
+            ) && run.stderr.contains(
+                "help: use one of them in this profile, and the other in a profile of its own"
             ),
             "{name}:\n{}",
             run.stderr

@@ -78,7 +78,8 @@ pub(crate) fn recipe_home(
         // Linux clang's shared runtime changes how the recipe links, so a
         // build linked before it was found, or against another one, is not
         // reused (`build.md`, "Sanitizers").
-        if let Some(dir) = tool.sanitizer_runtime.and_then(|r| r.dir_for(sanitize)) {
+        let runtime = recipe_runtime(tool, profile, target, dependency);
+        if let Some(dir) = (tool.sanitizer_runtime).and_then(|r| r.dir_for(sanitize, runtime)) {
             key.push(format!("sanitizer-runtime {}", dir.display()));
         }
     }
@@ -399,6 +400,7 @@ pub(crate) fn plan_recipe(
         kind,
         target,
         sanitize,
+        runtime,
         &tool.selected.executable,
         tool.sanitizer_runtime,
     )
@@ -1177,7 +1179,8 @@ mod tests {
     /// CMake and Ninja; the same inputs give the same directory, and the
     /// whole key is what its `.id` checks (`dependencies.md`, "Building").
     ///
-    /// Mutation: leave any of these out of the key; this test fails.
+    /// Mutation: leave any of these out of the key, or name the shared
+    /// sanitizer runtime for a set that does not link it; this test fails.
     #[test]
     fn a_recipe_s_key_holds_every_input_of_its_build() {
         let dir = tempfile::tempdir().unwrap();
@@ -1243,6 +1246,32 @@ mod tests {
             sanitized_text.contains("sanitize address\n"),
             "{sanitized_text}"
         );
+        // The shared runtime's line names the directory a set links, and
+        // only when that set links it: here AddressSanitizer's is shared and
+        // ThreadSanitizer's is not.
+        let runtimes = cuno_toolchain::flags::SharedSanitizerRuntime {
+            dir: PathBuf::from("/llvm/lib/clang/22/lib/linux"),
+            address: true,
+            thread: false,
+        };
+        let shared_tool = Toolchain {
+            sanitizer_runtime: Some(&runtimes),
+            ..toolchain(base, "INCLUDE=a")
+        };
+        let runtime_line = |set: &str| {
+            recipe_home(
+                &shared_tool,
+                Profile::DEV,
+                Target::native(HostOs::Linux).unwrap(),
+                &package,
+                &recipe,
+                cuno_toolchain::flags::Sanitizers::parse([set]).unwrap(),
+            )
+            .1
+            .contains("sanitizer-runtime /llvm/lib/clang/22/lib/linux\n")
+        };
+        assert!(runtime_line("address"));
+        assert!(!runtime_line("thread"));
         assert_eq!(
             key(&toolchain(base, "INCLUDE=a"), manifest(""), &recipe).0,
             home

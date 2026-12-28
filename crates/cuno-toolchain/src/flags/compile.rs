@@ -208,6 +208,12 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
     // testing.md, "Coverage": a test build's sources count their lines.
     if input.test && profile.coverage {
         out.push(coverage_flags(input.kind).0);
+        // GCC's counters are plain additions from every thread, which
+        // ThreadSanitizer reports as races; atomic ones are not (testing.md,
+        // "Coverage").
+        if input.kind == CompilerKind::Gcc && profile.sanitize.contains(super::Sanitizer::Thread) {
+            out.push(&["-fprofile-update=atomic"]);
+        }
     }
 
     let define = if msvc_style { "/D" } else { "-D" };
@@ -680,6 +686,30 @@ mod tests {
                 .iter()
                 .any(|f| f.contains("CUNO_COVERAGE"))
         );
+    }
+
+    /// GCC's coverage counts atomically under ThreadSanitizer, whose
+    /// reports would otherwise fail a correct test on the counters' own
+    /// updates, and only there: a coverage build without it, a build with
+    /// it and no coverage, and clang keep their flags (`docs/en/specs/
+    /// testing.md`, "Coverage").
+    ///
+    /// Mutations, each failing this test:
+    /// - leave `-fprofile-update=atomic` off GCC's coverage with thread
+    /// - give it to every GCC coverage build, to builds without coverage, or
+    ///   to clang
+    #[test]
+    fn gcc_counts_atomically_under_thread_sanitizer() {
+        let atomic = |c: &Case, kind| c.flags(kind).iter().any(|f| f == "-fprofile-update=atomic");
+        let mut c = Case::new();
+        c.test = true;
+        c.profile.coverage = true;
+        assert!(!atomic(&c, CompilerKind::Gcc));
+        c.profile.sanitize.insert(Sanitizer::Thread);
+        assert!(atomic(&c, CompilerKind::Gcc));
+        assert!(!atomic(&c, CompilerKind::Clang));
+        c.profile.coverage = false;
+        assert!(!atomic(&c, CompilerKind::Gcc));
     }
 
     /// Each compiler makes and uses a precompiled header its own way, the

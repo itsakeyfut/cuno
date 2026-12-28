@@ -1121,8 +1121,10 @@ End of search list.
         runtime_asked: std::cell::Cell<u32>,
         /// Whether `-print-runtime-dir` fails.
         runtime_fails: bool,
-        /// What `readelf -rW` prints for the runtime.
+        /// What `readelf -rW` prints for AddressSanitizer's runtime.
         relocations: &'static str,
+        /// What it prints for ThreadSanitizer's.
+        tsan_relocations: &'static str,
     }
 
     impl LinuxClang {
@@ -1135,6 +1137,7 @@ End of search list.
                 runtime_asked: Default::default(),
                 runtime_fails: false,
                 relocations: "",
+                tsan_relocations: "",
             }
         }
     }
@@ -1147,9 +1150,17 @@ End of search list.
                 "Clang is asked in its own directory"
             );
             assert_eq!(args[0], OsStr::new("-rW"));
+            // Each runtime answers for itself, so a check that reads the
+            // wrong file is caught.
+            let file = args[1].to_string_lossy();
+            let text = if file.contains("tsan") {
+                self.tsan_relocations
+            } else {
+                self.relocations
+            };
             Ok(crate::Output {
                 success: true,
-                stdout: self.relocations.as_bytes().to_vec(),
+                stdout: text.as_bytes().to_vec(),
                 stderr: Vec::new(),
             })
         }
@@ -1188,17 +1199,20 @@ End of search list.
         }
     }
 
-    /// Linux clang is asked where its shared sanitizer runtime is, and the
-    /// answer is kept only when the AddressSanitizer runtime is there and
-    /// `readelf` lists a relocation for `__asan_default_options`, so a
-    /// program's own options take effect; a runtime without one (Ubuntu's
-    /// clang 18), a failed answer or an empty directory leave none, and
-    /// the static runtime is linked (`docs/en/specs/build.md`,
-    /// "Sanitizers").
+    /// Linux clang is asked where its shared sanitizer runtimes are, and
+    /// each runtime counts only when its file is there, under either of
+    /// LLVM's names, and `readelf` lists a relocation for its own
+    /// `__<runtime>_default_options`, so a program's own options take
+    /// effect; a runtime without one (Ubuntu's clang 18), a failed answer or
+    /// an empty directory leave none, and the static runtime is linked
+    /// (`docs/en/specs/build.md`, "Sanitizers").
     ///
     /// Mutations:
-    /// - keep a runtime without the relocation;
-    /// - keep a directory that holds no runtime, or a failed answer.
+    /// - keep a runtime without the relocation
+    /// - keep a directory that holds no runtime, or a failed answer
+    /// - read AddressSanitizer's file for ThreadSanitizer's answer
+    /// - keep the directory only when AddressSanitizer's runtime counts
+    /// - look for one of the two names only
     ///
     /// Each makes this test fail.
     #[test]
@@ -1209,20 +1223,18 @@ End of search list.
         std::fs::create_dir_all(&dir).unwrap();
         let empty = root.path().join("empty");
         std::fs::create_dir_all(&empty).unwrap();
-        std::fs::write(dir.join("libclang_rt.asan-x86_64.so"), "").unwrap();
-        const HONOURS: &str =
-            "000000123 000000a07 R_X86_64_JUMP_SLOT 0 __asan_default_options + 0\n";
-        const BOTH: &str = "000000123 000000a07 R_X86_64_JUMP_SLOT 0 __asan_default_options + 0\n\
-             000000124 000000a08 R_X86_64_JUMP_SLOT 0 __tsan_default_options + 0\n";
-        let ask = |kind: CompilerKind, runtime: &Path, runtime_fails: bool, relocations| {
+        const ASAN: &str = "000000123 000000a07 R_X86_64_JUMP_SLOT 0 __asan_default_options + 0\n";
+        const TSAN: &str = "000000124 000000a08 R_X86_64_JUMP_SLOT 0 __tsan_default_options + 0\n";
+        let ask = |runtime: &Path, runtime_fails: bool, relocations, tsan_relocations| {
             let run = LinuxClang {
                 runtime: Some(runtime.to_owned()),
                 runtime_fails,
                 relocations,
+                tsan_relocations,
                 ..LinuxClang::answering()
             };
             let selected = Selected {
-                kind,
+                kind: CompilerKind::Clang,
                 executable: "/usr/bin/clang".into(),
                 ..selected(None)
             };
@@ -1242,25 +1254,18 @@ End of search list.
                 run.runtime_asked.get(),
             )
         };
-        assert_eq!(
-            ask(CompilerKind::Clang, &dir, false, HONOURS),
-            (Some((dir.clone(), true, false)), 1)
-        );
-        // ThreadSanitizer's runtime beside it, honouring its own options.
-        std::fs::write(dir.join("libclang_rt.tsan-x86_64.so"), "").unwrap();
-        assert_eq!(
-            ask(CompilerKind::Clang, &dir, false, BOTH).0,
-            Some((dir.clone(), true, true))
-        );
-        assert_eq!(
-            ask(CompilerKind::Clang, &dir, false, HONOURS).0,
-            Some((dir.clone(), true, false)),
-            "AddressSanitizer's relocation says nothing of ThreadSanitizer's"
-        );
-        std::fs::remove_file(dir.join("libclang_rt.tsan-x86_64.so")).unwrap();
-        assert_eq!(ask(CompilerKind::Clang, &dir, false, "").0, None);
-        assert_eq!(ask(CompilerKind::Clang, &empty, false, HONOURS).0, None);
-        assert_eq!(ask(CompilerKind::Clang, &dir, true, HONOURS).0, None);
+        let found = |address, thread| Some((dir.clone(), address, thread));
+        std::fs::write(dir.join("libclang_rt.asan-x86_64.so"), "").unwrap();
+        assert_eq!(ask(&dir, false, ASAN, ""), (found(true, false), 1));
+        assert_eq!(ask(&dir, false, "", "").0, None);
+        assert_eq!(ask(&empty, false, ASAN, TSAN).0, None);
+        assert_eq!(ask(&dir, true, ASAN, TSAN).0, None);
+        // ThreadSanitizer's runtime, under LLVM's per-target name, answering
+        // for itself: alone it keeps the directory.
+        std::fs::write(dir.join("libclang_rt.tsan.so"), "").unwrap();
+        assert_eq!(ask(&dir, false, ASAN, TSAN).0, found(true, true));
+        assert_eq!(ask(&dir, false, "", TSAN).0, found(false, true));
+        assert_eq!(ask(&dir, false, ASAN, "").0, found(true, false));
     }
 
     /// A Clang building for Linux is asked where its system headers are,

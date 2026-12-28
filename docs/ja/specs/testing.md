@@ -232,7 +232,9 @@ cuno_test("null is refused") {
 
 ### 実行方式: まとめて実行する
 
-`[test] isolation = "batch"`（[設定ファイルの仕様](manifest.md#test)）で、複数のテストを 1 つのプロセスで順に動かす。既定は `"process"`（上記の 1 テスト 1 プロセス）。プロファイルが `coverage = true`（[カバレッジ](#カバレッジ)）のときは、`isolation` によらず 1 テスト 1 プロセスで動かす。
+`[test] isolation = "batch"`（[設定ファイルの仕様](manifest.md#test)）で、複数のテストを 1 つのプロセスで順に動かす。既定は `"process"`（上記の 1 テスト 1 プロセス）。プロファイルが `coverage = true`（[カバレッジ](#カバレッジ)）のときと、`sanitize` に `"thread"` があるとき（[サニタイザ](#サニタイザ)）は、`isolation` によらず 1 テスト 1 プロセスで動かす。
+
+- 理由（`"thread"`）: ThreadSanitizer は競合を報告しても止まらず、終わるときに 0 以外で終わる。組を 1 テストずつ動かし直すと、テストをまたいだ競合は起きずにすべて通り、成功と報告してしまう。
 
 - テスト実行ファイルごとに、テストを組に分け、組ごとに 1 つのプロセスで動かし、組を並列に動かす。組の数は並列数以上（テストがそれより少なければテストの数）にし、テストをできるだけ均等に分ける。1 つの組は 64 件までで、名前の長さの合計が 8,000 文字を超える組は分ける（Windows のコマンドラインの長さの上限のため）。
 - 組の中の各テストの結果は、そのプロセスが書く結果のファイルから読む。cuno のテストでは、実行時ライブラリに `--exact` を複数渡す。GoogleTest は `--gtest_filter` に `:` で、Catch2 はテスト指定に `,` で、doctest は `--test-case` に `,` で名前を並べる。名前に、フレームワークが区切りや絞り込みに使い、エスケープできない文字を含むテスト（GoogleTest では `:`・`*`・`?`・`-`、doctest では `*`・`?`）は、組に入れず 1 テスト 1 プロセスで動かす。
@@ -319,7 +321,7 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 プロファイルの `sanitize`（[設定ファイルの仕様](manifest.md#profilename)）で、テストをサニタイザ付きでビルドして実行する。たとえば `[profile.asan]` に `inherits = "dev"` と `sanitize = ["address"]` を書き、`cuno test --profile asan` で使う。コマンドラインのオプションは設けない。
 
 - 理由: プロファイルごとに出力先が分かれるので、サニタイザを付けたオブジェクトと付けないオブジェクトが混ざらず、切り替えても全体をビルドし直さない。新しい置き場所の決まりも要らない。
-- どのフレームワークのテストにも効く。サニタイザが報告して止めたテストは、ほかのクラッシュと同じく失敗で、報告は捕まえた標準エラーに出る。ThreadSanitizer は、データ競合を報告してもテストを止めずに続け、終わるときに終了コード 66 を返すので、そのテストは失敗になる。`cuno_expect_crash` の文言にサニタイザの報告（`heap-buffer-overflow` など）を書けば、止まることを確かめるテストにもできる。
+- どのフレームワークのテストにも効く。サニタイザが報告して止めたテストは、ほかのクラッシュと同じく失敗で、報告は捕まえた標準エラーに出る。ThreadSanitizer は、データ競合を報告してもテストを止めずに続け、終わるときに終了コード 66 を返すので、そのテストは失敗になる。止まらないので、`cuno_expect_crash` で競合を確かめることはできない（そのテストは「最後まで動いた」失敗になる）。`cuno_expect_crash` の文言にサニタイザの報告（`heap-buffer-overflow` など）を書けば、止まることを確かめるテストにもできる。
 - 使えるサニタイザと引数、Windows での実行時ライブラリの置き方は [ビルドの仕様](build.md#サニタイザ)。
 
 ### カバレッジ
@@ -345,10 +347,12 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 
 **計測の入れ方と集め方**（フラグはテストのビルドのコンパイルと、テスト実行ファイルのリンクに付ける）:
 
+- 理由（GCC の `-fprofile-update=atomic`）: GCC の数は、スレッドから素のまま足される。ThreadSanitizer はそれを競合として報告し、競合のない正しいテストが失敗した（GCC 13）。数を原子的に足させれば報告されない。ThreadSanitizer のないビルドには付けない（フラグも速さも変えない）。
+
 | コンパイラ | コンパイル | リンク | 集める道具 |
 |---|---|---|---|
 | clang・clang-cl・Apple Clang | `-fprofile-instr-generate -fcoverage-mapping` | `-fprofile-instr-generate` | `llvm-profdata`・`llvm-cov` |
-| GCC | `--coverage` | `--coverage` | `gcov` |
+| GCC | `--coverage`（`sanitize` に `"thread"` があれば `-fprofile-update=atomic` も） | `--coverage` | `gcov` |
 | MSVC | （デバッグ情報だけ） | `/PROFILE /OPT:NOREF` | `Microsoft.CodeCoverage.Console` |
 
 - clang 系: どのテストのプロセスにも `LLVM_PROFILE_FILE` に `target/<プロファイル名>/coverage/raw/%p-%m.profraw` を渡し、プロセスごとのファイルに書かせる。終わったら `llvm-profdata merge` で 1 つにまとめ、`llvm-cov export -format=lcov` でテスト実行ファイルすべてについて読む。道具は、コンパイラと同じディレクトリのもの（Apple Clang は `xcrun --find` で探す）。

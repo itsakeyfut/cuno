@@ -479,7 +479,7 @@ mod tests {
             );
         }
         // Linux clang's links use the shared runtime, its directory in
-        // RUNPATH as one `SHELL:` item, for either sanitizer alone too; with
+        // RUNPATH as one `SHELL:` item, for one sanitizer alone too; with
         // no directory found, the driver's flag alone, as before.
         for sanitizers in [both, address, undefined] {
             let flag =
