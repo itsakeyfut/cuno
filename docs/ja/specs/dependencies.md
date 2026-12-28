@@ -640,7 +640,7 @@ links = ["glfw3dll"]
 ```
 
 - `[platform.<OS>]` に書けるのは `links` だけで、空にはできない。ほかの OS の名前は、レシピを読むときのエラー（終了コード 3）。
-- 理由: CMake のビルドが OS ごとに違う名前のライブラリを作ることがある（GLFW は、共有ライブラリの import ライブラリを Windows では `glfw3dll`、Linux と macOS では `glfw` と名付ける）。OS の名前は、`Cuno.toml` の `[platform.<OS>.build]` のうち、cuno が動く OS のもの（`windows`・`linux`・`macos`）を使う。
+- 理由: CMake のビルドが OS ごとに違う名前のライブラリを作ることがある（GLFW は、共有ライブラリの import ライブラリを Windows では `glfw3dll`、Linux と macOS では `glfw` と名付ける）。OS の名前は、`Cuno.toml` の `[platform.<OS>.build]` のうち、cuno がビルドできるターゲットの OS のもの（`windows`・`linux`・`macos`）を使う。どの表を使うかは、`[system.<OS>]` も含めて、ルートのターゲットの OS で決まる（`Cuno.toml` の `[platform.<OS>.build]` と同じ）。
 - `[platform.<OS>]` は、レシピからビルドするライブラリと、ヘッダだけのライブラリ（その OS で要るシステムのライブラリ。下の「ヘッダだけのライブラリ」）のためのもの。インストール済みのライブラリ（`system = true`）には効かず、その OS ごとの `links` は `[system.<OS>]` に書く（下の「システムライブラリ」）。
 
 ヘッダだけのライブラリは、`kind = "header-only"` と、アーカイブの中のヘッダのディレクトリ `include`（例: `include = "src"`）で書く。何もビルドしない。リンクするのは、`[platform.<OS>]` の `links` に書いた、その OS のシステムのライブラリだけ（リンカがいつもの場所から見つける）。展開したアーカイブの `include` のディレクトリを、ほかのレシピのライブラリと同じく、依存する側のコンパイルにシステムヘッダとして渡す（`compile_commands.json` にも書く）。

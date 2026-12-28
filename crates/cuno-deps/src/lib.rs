@@ -60,11 +60,11 @@ pub struct ResolveOptions<'a> {
     /// are one package.
     pub case: NameCase,
     /// The host: where the `tar` that extracts an archive comes from, and
-    /// which `[system.<OS>]` and `[platform.<OS>]` of a recipe are used
-    /// (the latter is the target's, the same OS until cuno builds for
-    /// another).
+    /// where `git` and an installed library are looked for.
     pub fetch_host: cuno_core::HostOs,
-    /// The OS the build targets, whose `[platform.<OS>.build]` is used.
+    /// The OS the build targets, whose `[platform.<OS>.build]` is used, and
+    /// whose `[platform.<OS>]` and `[system.<OS>]` a recipe gives
+    /// (`docs/en/specs/dependencies.md`, "The index and recipes").
     pub os: Os,
     /// Where files are shown from.
     pub cwd: &'a Path,
@@ -276,7 +276,7 @@ pub fn index_version(
     if !cuno_manifest::valid_package_name(name) {
         return Err(plain(format!("`{name}` is not a package name")));
     }
-    let recipe = recipe::read(options.index, name, options.fetch_host)
+    let recipe = recipe::read(options.index, name, options.os)
         .map_err(plain)?
         .ok_or_else(|| plain(format!("the recipe index has no recipe for `{name}`")))?;
     // One that cannot be built from source: the installed version, with
@@ -445,7 +445,7 @@ fn with_test_framework(
         help: None,
         quoted: Vec::new(),
     };
-    let recipe = recipe::read(options.index, name, options.fetch_host)
+    let recipe = recipe::read(options.index, name, options.os)
         .map_err(refused)?
         .ok_or_else(|| refused(format!("the recipe index has no recipe for `{name}`")))?;
     let verified = (recipe.upstream.as_ref())
@@ -1213,11 +1213,8 @@ impl Resolver<'_> {
                         .cloned()
                         .collect();
                     if !dependency.features.iter().all(|f| built.contains(f)) {
-                        let recipe =
-                            recipe::read(self.options.index, name, self.options.fetch_host)
-                                .map_err(|message| {
-                                    error(Some(&dependency.location), message, "")
-                                })?;
+                        let recipe = recipe::read(self.options.index, name, self.options.os)
+                            .map_err(|message| error(Some(&dependency.location), message, ""))?;
                         if let Some(recipe) = &recipe
                             && let Some(e) = unknown_feature(name, recipe, dependency)
                         {
@@ -1601,7 +1598,7 @@ impl Resolver<'_> {
                 "the recipe index has no recipe for `{name}`, which is not a package name"
             )));
         }
-        let mut recipe = recipe::read(self.options.index, name, self.options.fetch_host)
+        let mut recipe = recipe::read(self.options.index, name, self.options.os)
             .map_err(plain)?
             .ok_or_else(|| plain(format!("the recipe index has no recipe for `{name}`")))?;
         if recipe.name != name {
@@ -2119,7 +2116,7 @@ kind = \"header-only\"
     ) -> ConfigError {
         let name = entry.name;
         let wanted: Vec<&semver::VersionReq> = all.iter().map(|(_, r)| r).collect();
-        let mut recipe = match recipe::read(self.options.index, name, self.options.fetch_host) {
+        let mut recipe = match recipe::read(self.options.index, name, self.options.os) {
             Ok(recipe) => recipe,
             Err(message) => return error(Some(&entry.dependency.location), message, ""),
         };
@@ -2608,7 +2605,7 @@ mod tests {
         let googletest = &added["googletest"];
         assert_eq!(googletest.source, DependencySource::Index);
         assert_eq!(googletest.table, "test");
-        let verified = recipe::read(None, "googletest", cuno_core::HostOs::Windows)
+        let verified = recipe::read(None, "googletest", Os::Windows)
             .unwrap()
             .unwrap()
             .upstream
@@ -3242,6 +3239,7 @@ mod tests {
     /// - leave the found `lib_dirs` off its manifest
     /// - leave its headers out
     /// - leave its run directories off the package
+    /// - read the recipe's tables for the host instead of the target
     ///
     /// Each makes this test fail.
     #[test]
@@ -3286,7 +3284,10 @@ mod tests {
         let home = dir.path().join("home");
         let options = ResolveOptions {
             case: NameCase::Sensitive,
-            fetch_host: cuno_core::HostOs::Linux,
+            // Another host than the target: the recipe's table is the
+            // target's (`docs/en/specs/dependencies.md`, "The index and
+            // recipes").
+            fetch_host: cuno_core::HostOs::Windows,
             os: Os::Linux,
             cwd: dir.path(),
             home: &home,

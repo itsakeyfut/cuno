@@ -6,9 +6,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use cuno_core::HostOs;
 use cuno_fetch::Sha256Digest;
 use cuno_manifest::LibKind;
+use cuno_manifest::Os;
+use cuno_toolchain::TargetOs;
 use serde::Deserialize;
 
 /// A library's recipe.
@@ -158,8 +159,8 @@ impl Upstream {
     }
 }
 
-/// Where a recipe's library is installed, and what of it is used, on the
-/// host: its `[system]` with the host's `[system.<OS>]` laid over it.
+/// Where a recipe's library is installed, and what of it is used, for the
+/// root target: its `[system]` with that OS's `[system.<OS>]` laid over it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct System {
     /// The environment variable naming the installation.
@@ -324,14 +325,15 @@ const BUNDLED: [(&str, &str); 14] = [
 ];
 
 /// The recipe for `name` in the index at `index`, the bundled one when
-/// `None`, with its `[system]` as it is on `host`; `Ok(None)` when it has
-/// none, or why the recipe cannot be read.
-pub fn read(index: Option<&Path>, name: &str, host: HostOs) -> Result<Option<Recipe>, String> {
+/// `None`, with its `[platform]` and `[system]` tables for `os`, the root
+/// target's OS; `Ok(None)` when it has none, or why the recipe cannot be
+/// read.
+pub fn read(index: Option<&Path>, name: &str, os: Os) -> Result<Option<Recipe>, String> {
     let Some(index) = index else {
         let Some((_, text)) = BUNDLED.iter().find(|(n, _)| *n == name) else {
             return Ok(None);
         };
-        return parse(text, host)
+        return parse(text, os)
             .map(Some)
             .map_err(|why| format!("cuno's recipe for `{name}` {why}"));
     };
@@ -341,15 +343,15 @@ pub fn read(index: Option<&Path>, name: &str, host: HostOs) -> Result<Option<Rec
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
     };
-    parse(&text, host)
+    parse(&text, os)
         .map(Some)
         .map_err(|why| format!("{} {why}", file.display()))
 }
 
-/// The recipe `text` holds, with its `[system]` as it is on `host`, or
-/// what is wrong with it, as text that follows the file's name in the
-/// error.
-fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
+/// The recipe `text` holds, with its `[platform]` and `[system]` tables for
+/// `os`, or what is wrong with it, as text that follows the file's name in
+/// the error.
+fn parse(text: &str, os: Os) -> Result<Recipe, String> {
     let raw: RawRecipe =
         toml::from_str(text).map_err(|e| format!("is not a recipe: {}", e.message()))?;
     let kind = match raw.kind.as_str() {
@@ -364,9 +366,10 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
     };
     // Checked for every kind: a header-only recipe may write it too.
     for (os, table) in &raw.platform {
-        if !["windows", "linux", "macos"].contains(&os.as_str()) {
+        if !recipe_os_names().any(|name| name == os) {
             return Err(format!(
-                "has [platform.{os}], which is not an OS cuno builds on (windows, linux, macos)"
+                "has [platform.{os}], which is not an OS cuno builds on ({})",
+                recipe_os_names().collect::<Vec<_>>().join(", ")
             ));
         }
         if table.links.is_empty() {
@@ -497,7 +500,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
     }
     let system = match raw.system {
         None => None,
-        Some(system) => Some(system_on(system, &raw.links, host)?),
+        Some(system) => Some(system_on(system, &raw.links, os)?),
     };
     // Neither built nor found.
     if versions.is_empty() && upstream.is_none() && system.is_none() {
@@ -507,7 +510,7 @@ fn parse(text: &str, host: HostOs) -> Result<Recipe, String> {
         name: raw.name,
         kind,
         include: raw.include,
-        links: platform_links(&raw.platform, host).unwrap_or(raw.links),
+        links: platform_links(&raw.platform, os).unwrap_or(raw.links),
         options: raw.options,
         license: raw.license,
         system,
@@ -771,20 +774,31 @@ struct RawPlatform {
     links: Vec<String>,
 }
 
-/// The libraries `platform` names for `host`, which replace the recipe's
-/// `links` there (a header-only recipe has none, so they are all it
-/// links); `None` where it names none, and the recipe's `links` apply.
-/// `host` is where cuno runs, which is also the OS built for until cuno
-/// builds for another.
-fn platform_links(platform: &BTreeMap<String, RawPlatform>, host: HostOs) -> Option<Vec<String>> {
-    let os = match host {
-        HostOs::Windows => "windows",
-        HostOs::Linux => "linux",
-        HostOs::Macos => "macos",
-        // No table names it: cuno is not released there.
-        HostOs::Other(_) => return None,
-    };
-    platform.get(os).map(|table| table.links.clone())
+/// The target a recipe's tables for `os` serve: one of the OSes cuno can
+/// build for, whose `Cuno.toml` name is the table's; `None` for an OS
+/// `Cuno.toml` names that cuno cannot build for yet, which a recipe may
+/// not name (`docs/en/specs/dependencies.md`, "The index and recipes"). A match, so a
+/// new `Os` decides here whether recipes take it.
+fn recipe_target(os: Os) -> Option<TargetOs> {
+    match os {
+        Os::Windows => Some(TargetOs::Windows),
+        Os::Linux => Some(TargetOs::Linux),
+        Os::Macos => Some(TargetOs::Macos),
+        Os::Android | Os::Wasm => None,
+    }
+}
+
+/// The names a recipe's `[platform.<OS>]` may take.
+fn recipe_os_names() -> impl Iterator<Item = &'static str> {
+    (Os::ALL.iter()).filter_map(|&(os, name)| recipe_target(os).map(|_| name))
+}
+
+/// The libraries `platform` names for `os`, the root target's, which
+/// replace the recipe's `links` there (a header-only recipe has none, so
+/// they are all it links); `None` where it names none, and the recipe's
+/// `links` apply.
+fn platform_links(platform: &BTreeMap<String, RawPlatform>, os: Os) -> Option<Vec<String>> {
+    platform.get(os.as_str()).map(|table| table.links.clone())
 }
 
 /// Whether `dir` is a directory inside an archive: relative, never leaving
@@ -802,12 +816,12 @@ fn inside_archive(dir: &str) -> bool {
         })
 }
 
-/// `system` as it is on `host`: its `[system.<OS>]` for the host laid over
-/// it, `links` being the recipe's unless that table gives its own
-/// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
-/// etc.)"). Every table is checked, not only the host's, so that the
-/// index's maintainer sees a mistake on any host.
-fn system_on(system: RawSystem, links: &[String], host: HostOs) -> Result<System, String> {
+/// `system` as it is for `os`, the root target's: its `[system.<OS>]` for
+/// that OS laid over it, `links` being the recipe's unless that table gives
+/// its own (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+/// etc.)"). Every table is checked, not only that OS's, so that the
+/// index's maintainer sees a mistake whatever the target.
+fn system_on(system: RawSystem, links: &[String], os: Os) -> Result<System, String> {
     let base = RawSystemOs {
         env: Some(system.env),
         include: Some(system.include),
@@ -837,12 +851,11 @@ fn system_on(system: RawSystem, links: &[String], host: HostOs) -> Result<System
     let windows = laid(&system.windows, "[system.windows]")?;
     let linux = laid(&system.linux, "[system.linux]")?;
     let macos = laid(&system.macos, "[system.macos]")?;
-    let own = match host {
-        HostOs::Windows => windows,
-        HostOs::Linux => linux,
-        HostOs::Macos => macos,
-        // No table names it: cuno is not released there.
-        HostOs::Other(_) => None,
+    let own = match recipe_target(os) {
+        Some(TargetOs::Windows) => windows,
+        Some(TargetOs::Linux) => linux,
+        Some(TargetOs::Macos) => macos,
+        None => None,
     };
     Ok(own.unwrap_or(common))
 }
@@ -989,9 +1002,9 @@ mod tests {
     const SHA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
     /// The recipe `text` holds, read on Windows, for the tests whose result
-    /// does not depend on the host.
+    /// does not depend on the OS.
     fn parse(text: &str) -> Result<Recipe, String> {
-        super::parse(text, HostOs::Windows)
+        super::parse(text, Os::Windows)
     }
 
     fn recipe(versions: &[&str]) -> Recipe {
@@ -1032,7 +1045,7 @@ mod tests {
         for (name, text) in BUNDLED {
             let on_disk = std::fs::read_to_string(path_in(&dir, name)).unwrap();
             assert_eq!(text, on_disk, "{name}");
-            for host in [HostOs::Windows, HostOs::Linux] {
+            for host in [Os::Windows, Os::Linux] {
                 let recipe = read(None, name, host).unwrap().expect("found by its name");
                 assert_eq!(recipe.name, name);
                 assert!(
@@ -1113,7 +1126,7 @@ mod tests {
                 "d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744",
             ),
         ] {
-            let recipe = read(None, name, HostOs::Windows).unwrap().unwrap();
+            let recipe = read(None, name, Os::Windows).unwrap().unwrap();
             let upstream = recipe.upstream.expect(name);
             let version = semver::Version::parse(verified).unwrap();
             let sha256 = Sha256Digest::parse(sha256).unwrap();
@@ -1128,7 +1141,7 @@ mod tests {
             assert_eq!(upstream.version_of(tag), Some(version), "{name}");
         }
         // glm's old four-part tags are not versions.
-        let glm = read(None, "glm", HostOs::Windows).unwrap().unwrap();
+        let glm = read(None, "glm", Os::Windows).unwrap().unwrap();
         assert_eq!(glm.upstream.unwrap().version_of("0.9.9.8"), None);
     }
 
@@ -1149,14 +1162,14 @@ mod tests {
     /// Each makes this test fail.
     #[test]
     fn the_bundled_stb_is_one_commit_by_its_date() {
-        let recipe = read(None, "stb", HostOs::Windows).unwrap().unwrap();
+        let recipe = read(None, "stb", Os::Windows).unwrap().unwrap();
         assert_eq!(recipe.kind, LibKind::HeaderOnly);
         assert_eq!(recipe.include.as_deref(), Some("."));
         assert_eq!(recipe.license.as_deref(), Some("MIT OR Unlicense"));
         assert!(recipe.links.is_empty());
-        let linux = read(None, "stb", HostOs::Linux).unwrap().unwrap();
+        let linux = read(None, "stb", Os::Linux).unwrap().unwrap();
         assert_eq!(linux.links, ["m"]);
-        let macos = read(None, "stb", HostOs::Macos).unwrap().unwrap();
+        let macos = read(None, "stb", Os::Macos).unwrap().unwrap();
         assert!(macos.links.is_empty());
         let [version] = recipe.versions.as_slice() else {
             panic!("{:?}", recipe.versions);
@@ -1186,9 +1199,9 @@ mod tests {
     #[test]
     fn the_bundled_glfw_links_each_os_s_name() {
         let on = |host| read(None, "glfw", host).unwrap().unwrap().links;
-        assert_eq!(on(HostOs::Windows), ["glfw3dll"]);
-        assert_eq!(on(HostOs::Linux), ["glfw"]);
-        assert_eq!(on(HostOs::Macos), ["glfw"]);
+        assert_eq!(on(Os::Windows), ["glfw3dll"]);
+        assert_eq!(on(Os::Linux), ["glfw"]);
+        assert_eq!(on(Os::Macos), ["glfw"]);
     }
 
     /// The bundled GoogleTest links `gtest_main` before `gtest`, which it
@@ -1199,7 +1212,7 @@ mod tests {
     /// `gtest`; this test fails.
     #[test]
     fn the_bundled_googletest_links_its_main_before_itself() {
-        for host in [HostOs::Windows, HostOs::Linux, HostOs::Macos] {
+        for host in [Os::Windows, Os::Linux, Os::Macos] {
             let recipe = read(None, "googletest", host).unwrap().unwrap();
             assert_eq!(recipe.links, ["gtest_main", "gtest"]);
         }
@@ -1213,7 +1226,7 @@ mod tests {
     /// `Catch2`; this test fails.
     #[test]
     fn the_bundled_catch2_links_its_main_before_itself() {
-        for host in [HostOs::Windows, HostOs::Linux, HostOs::Macos] {
+        for host in [Os::Windows, Os::Linux, Os::Macos] {
             let recipe = read(None, "catch2", host).unwrap().unwrap();
             assert_eq!(recipe.links, ["Catch2Main", "Catch2"]);
         }
@@ -1617,7 +1630,7 @@ mod tests {
     }
 
     /// A recipe's `[platform.<OS>]` links in place of `links` on that OS
-    /// and nowhere else, each OS reading its own; a host no table names
+    /// and nowhere else, each OS reading its own; an OS no table names
     /// takes `links`. It does not reach `[system]`, whose OS tables are its
     /// own. An OS cuno does not build on, a table with an empty, missing or
     /// mistyped `links` or another key, or one on a header-only recipe is
@@ -1639,15 +1652,15 @@ mod tests {
             "name = \"g\"\nkind = \"shared\"\nbuild-system = \"cmake\"\nlinks = [\"g\"]\n{V}\n[platform.windows]\nlinks = [\"g3dll\"]\n\n[platform.linux]\nlinks = [\"g-linux\"]\n\n[platform.macos]\nlinks = [\"g-macos\"]\n"
         );
         let on = |host| super::parse(&text, host).unwrap().links;
-        assert_eq!(on(HostOs::Windows), ["g3dll"]);
-        assert_eq!(on(HostOs::Linux), ["g-linux"]);
-        assert_eq!(on(HostOs::Macos), ["g-macos"]);
-        assert_eq!(on(HostOs::Other("freebsd")), ["g"]);
+        assert_eq!(on(Os::Windows), ["g3dll"]);
+        assert_eq!(on(Os::Linux), ["g-linux"]);
+        assert_eq!(on(Os::Macos), ["g-macos"]);
+        assert_eq!(on(Os::Android), ["g"]);
         // `[system]` keeps the recipe's own `links`.
         let installed = format!(
             "{text}\n[system]\nenv = \"E\"\ninclude = \"i\"\nlib = \"l\"\nversion = \"directory\"\n"
         );
-        let system = super::parse(&installed, HostOs::Windows)
+        let system = super::parse(&installed, Os::Windows)
             .unwrap()
             .system
             .unwrap();
@@ -1662,6 +1675,12 @@ mod tests {
                 windows_only("links = [\"g3dll\"]\n")
                     .replace("platform.windows", "platform.freebsd"),
                 "[platform.freebsd], which is not an OS cuno builds on",
+            ),
+            // An OS `Cuno.toml` names that cuno cannot build for yet.
+            (
+                windows_only("links = [\"g3dll\"]\n")
+                    .replace("platform.windows", "platform.android"),
+                "[platform.android], which is not an OS cuno builds on",
             ),
             (
                 windows_only("links = []\n"),
@@ -1686,7 +1705,7 @@ mod tests {
                 "names no library in [platform.linux]",
             ),
         ] {
-            let why = super::parse(&bad, HostOs::Windows).unwrap_err();
+            let why = super::parse(&bad, Os::Windows).unwrap_err();
             assert!(why.contains(says), "{bad:?}: {why}");
         }
         // A header-only recipe links the system libraries an OS needs,
@@ -1695,9 +1714,9 @@ mod tests {
             "name = \"g\"\nkind = \"header-only\"\ninclude = \".\"\n{V}\n[platform.linux]\nlinks = [\"m\"]\n"
         );
         let on = |host| super::parse(&header_only, host).unwrap().links;
-        assert_eq!(on(HostOs::Linux), ["m"]);
-        assert!(on(HostOs::Windows).is_empty());
-        assert!(on(HostOs::Macos).is_empty());
+        assert_eq!(on(Os::Linux), ["m"]);
+        assert!(on(Os::Windows).is_empty());
+        assert!(on(Os::Macos).is_empty());
     }
 
     /// An `[upstream]` recipe has no versions written; its tag pattern
@@ -1993,11 +2012,11 @@ mod tests {
     /// On Linux a recipe's `[system.linux]` replaces what it writes of
     /// `[system]`, `links` included, and keeps the rest. On Windows it is
     /// not read and `[system.windows]` is; on macOS `[system.macos]` is
-    /// read. A host no table names takes `[system]`
+    /// read. An OS no table names takes `[system]`
     /// (`docs/en/specs/dependencies.md`, "System libraries
     /// (Vulkan SDK, etc.)").
     ///
-    /// Mutation: ignore the OS table (take `[system]` on every host), take
+    /// Mutation: ignore the OS table (take `[system]` for every OS), take
     /// `[system.linux]` on Windows, or leave `[system.macos]` unread; this
     /// test fails.
     #[test]
@@ -2009,7 +2028,7 @@ mod tests {
         );
         let on = |host| super::parse(&text, host).unwrap().system.unwrap();
         assert_eq!(
-            on(HostOs::Linux),
+            on(Os::Linux),
             System {
                 env: "SDK".to_owned(),
                 include: "include".to_owned(),
@@ -2022,7 +2041,7 @@ mod tests {
             }
         );
         assert_eq!(
-            on(HostOs::Windows),
+            on(Os::Windows),
             System {
                 env: "SDK".to_owned(),
                 include: "Include".to_owned(),
@@ -2031,10 +2050,10 @@ mod tests {
                 links: vec!["v-1".to_owned()],
             }
         );
-        assert_eq!(on(HostOs::Macos).lib, "lib/mac");
-        assert_eq!(on(HostOs::Other("freebsd")).lib, "Lib");
+        assert_eq!(on(Os::Macos).lib, "lib/mac");
+        assert_eq!(on(Os::Android).lib, "Lib");
         // Without its own table, an OS takes [system].
-        let plain = super::parse(SYSTEM_BASE, HostOs::Linux)
+        let plain = super::parse(SYSTEM_BASE, Os::Linux)
             .unwrap()
             .system
             .unwrap();
@@ -2046,19 +2065,19 @@ mod tests {
 
     /// `version = "header"` needs `version-header`, a path inside the
     /// header directory, and `version-macro`, a C identifier; an OS table
-    /// is checked on every host, and may not empty `links`.
+    /// is checked for every OS, and may not empty `links`.
     ///
     /// Mutations:
     /// - accept a `header` without `version-macro`
     /// - accept a `header` without `version-header`
     /// - accept an absolute or `..` header
     /// - accept a macro that is not an identifier
-    /// - check only the host's table
+    /// - check only that OS's table
     ///
     /// Each makes this test fail.
     #[test]
     fn a_header_version_names_its_header_and_macro() {
-        let with = |table: &str| super::parse(&format!("{SYSTEM_BASE}{table}"), HostOs::Windows);
+        let with = |table: &str| super::parse(&format!("{SYSTEM_BASE}{table}"), Os::Windows);
         let header = "[system.linux]\nversion = \"header\"\n";
         assert!(
             with(&format!(
@@ -2103,7 +2122,7 @@ mod tests {
         // In [system] itself, the same.
         let base = SYSTEM_BASE.replace("\"directory\"", "\"header\"\nversion-header = \"v.h\"");
         assert_eq!(
-            super::parse(&base, HostOs::Linux).unwrap_err(),
+            super::parse(&base, Os::Linux).unwrap_err(),
             "has [system] version \"header\" and no version-macro"
         );
     }
@@ -2124,7 +2143,7 @@ version-macro = \"V_VERSION\"",
 [system.linux]
 include = \"include\"
 ";
-        let system = super::parse(&text, HostOs::Linux).unwrap().system.unwrap();
+        let system = super::parse(&text, Os::Linux).unwrap().system.unwrap();
         assert_eq!(
             (system.include.as_str(), system.version),
             (
@@ -2137,10 +2156,10 @@ include = \"include\"
         );
     }
 
-    /// A wrong `[system.windows]` is refused whichever host reads it, so
+    /// A wrong `[system.windows]` is refused whichever OS it is read for, so
     /// the index's maintainer sees it on Linux too.
     ///
-    /// Mutation: check only the host's table; this test fails.
+    /// Mutation: check only that OS's table; this test fails.
     #[test]
     fn a_wrong_windows_table_is_refused_on_every_host() {
         let text = format!(
@@ -2149,7 +2168,7 @@ include = \"include\"
 lib = \"../Lib\"
 "
         );
-        for host in [HostOs::Windows, HostOs::Linux, HostOs::Other("macos")] {
+        for host in [Os::Windows, Os::Linux, Os::Macos] {
             assert_eq!(
                 super::parse(&text, host).unwrap_err(),
                 "has [system.windows] lib \"../Lib\", which is not a directory inside the installation",
@@ -2170,7 +2189,7 @@ lib = \"../Lib\"
     fn the_bundled_vulkan_is_found_on_each_host() {
         let on = |host| read(None, "vulkan", host).unwrap().unwrap().system.unwrap();
         assert_eq!(
-            on(HostOs::Linux),
+            on(Os::Linux),
             System {
                 env: "VULKAN_SDK".to_owned(),
                 include: "include".to_owned(),
@@ -2182,9 +2201,9 @@ lib = \"../Lib\"
                 links: vec!["vulkan".to_owned()],
             }
         );
-        assert_eq!(on(HostOs::Macos), on(HostOs::Linux));
+        assert_eq!(on(Os::Macos), on(Os::Linux));
         assert_eq!(
-            on(HostOs::Windows),
+            on(Os::Windows),
             System {
                 env: "VULKAN_SDK".to_owned(),
                 include: "Include".to_owned(),
