@@ -1,8 +1,10 @@
 //! What the build does about a profile's sanitizers, for one compiler,
 //! target and set: whether it refuses them, and the arguments, directories
 //! and CMake settings it uses (`docs/en/specs/build.md`, "Sanitizers").
-//! [`SanitizerSetup`] gathers what a build takes, so each caller takes its
-//! part of one value rather than asking several functions.
+//! The compile and link argument builders of `flags` ask the functions
+//! here; outside `cuno-toolchain`, [`SanitizerSetup`] gives the graph its
+//! link directory, a recipe its CMake settings, and `cuno run` its DLL
+//! directory, from one value.
 
 use std::path::{Path, PathBuf};
 
@@ -16,8 +18,6 @@ use crate::{Target, TargetOs};
 /// (`docs/en/specs/build.md`, "Sanitizers"). Empty when none is asked for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SanitizerSetup {
-    /// What each compile through the driver takes.
-    pub compile: Vec<String>,
     /// The runtime directory a link through cuno's driver names: Windows
     /// clang's for AddressSanitizer, Linux clang's shared runtime for
     /// RUNPATH.
@@ -31,8 +31,10 @@ pub struct SanitizerSetup {
     /// A program needs that DLL and none was found: it will not start
     /// unless the DLL is on `PATH`, which the caller warns about.
     pub dll_missing: bool,
-    kind: Option<CompilerKind>,
-    target: Option<Target>,
+    /// The compiler and target, kept for [`SanitizerSetup::cmake`]: `None`
+    /// only in the empty setup, which asks for no sanitizer. The CMake
+    /// settings are a method because only a recipe has a C runtime to give.
+    built_for: Option<(CompilerKind, Target)>,
     sanitizers: Sanitizers,
 }
 
@@ -57,7 +59,6 @@ impl SanitizerSetup {
             .then(|| asan_runtime_dir(kind, executable))
             .flatten();
         SanitizerSetup {
-            compile: compile_args(kind, sanitizers),
             driver_link_dir: sanitizer_dir_for_driver_link(
                 target,
                 kind,
@@ -67,23 +68,22 @@ impl SanitizerSetup {
             cmake_link_dir: sanitizer_dir_for_cmake_link(target, kind, executable, shared_runtime),
             dll_missing: dll_needed && run_dll_dir.is_none(),
             run_dll_dir,
-            kind: Some(kind),
-            target: Some(target),
+            built_for: Some((kind, target)),
             sanitizers,
         }
     }
 
     /// What a recipe's CMake build is given, with the C runtime `runtime`.
     pub fn cmake(&self, runtime: Runtime) -> CMakeSanitizers {
-        match (self.kind, self.target) {
-            (Some(kind), Some(target)) => cmake_sanitizers(
+        match self.built_for {
+            Some((kind, target)) => cmake_sanitizers(
                 kind,
                 target,
                 runtime,
                 self.sanitizers,
                 self.cmake_link_dir.as_deref(),
             ),
-            _ => CMakeSanitizers::default(),
+            None => CMakeSanitizers::default(),
         }
     }
 }
@@ -93,7 +93,7 @@ impl SanitizerSetup {
 /// AddressSanitizer, as cl checks the copies of `memcpy` only as an
 /// intrinsic, which `/Od` leaves off, and warns, an error under `/WX`,
 /// that a build without debug information has AddressSanitizer on.
-pub(crate) fn compile_args(kind: CompilerKind, sanitizers: Sanitizers) -> Vec<String> {
+pub(crate) fn sanitizer_compile_args(kind: CompilerKind, sanitizers: Sanitizers) -> Vec<String> {
     let Some(flag) = sanitize_flag(kind, sanitizers) else {
         return Vec::new();
     };
@@ -589,20 +589,21 @@ mod tests {
         }
     }
 
-    /// What each compiler's setup holds on each system with AddressSanitizer:
-    /// the compile arguments; the runtime directory cuno's driver link names
-    /// (Windows clang's, Linux clang's shared one); the one a recipe's link
-    /// names (Windows clang-cl's, Linux clang's shared one); and, on Windows
-    /// only, the DLL directory a program needs, missing for MinGW's GCC and
-    /// when the DLL is not found (`docs/en/specs/build.md`, "Sanitizers").
-    /// With no sanitizer, the setup is empty.
+    /// What a setup holds with AddressSanitizer on Windows and Linux: the
+    /// runtime directory cuno's driver link names (Windows clang's, Linux
+    /// clang's shared one); the one a recipe's link names (Windows
+    /// clang-cl's, Linux clang's shared one); and, on Windows only, the DLL
+    /// directory a program needs, reported missing when no DLL is found,
+    /// which MinGW's GCC never has (`docs/en/specs/build.md`,
+    /// "Sanitizers"). With no sanitizer, the setup is empty. cl's compile
+    /// arguments, `/Oi` included, are checked beside it.
     ///
     /// Mutations, each failing this test:
     /// - give Windows clang no driver link directory
     /// - give clang-cl's recipes no link directory
     /// - give MSVC `-fsanitize=`, or drop cl's `/Oi`
     /// - ask for a run DLL on Linux
-    /// - report a found DLL as missing
+    /// - report a found DLL as missing, or a missing one as found
     #[test]
     fn a_setup_holds_each_compiler_s_part_on_each_system() {
         use crate::HostOs;
@@ -622,7 +623,6 @@ mod tests {
         };
 
         let msvc = setup(CompilerKind::Msvc, windows, "cl.exe");
-        assert_eq!(msvc.compile, ["/fsanitize=address", "/Oi", "/wd5072"]);
         assert_eq!(msvc.driver_link_dir, None);
         assert_eq!(
             (msvc.run_dll_dir, msvc.dll_missing),
@@ -630,7 +630,6 @@ mod tests {
         );
 
         let clang = setup(CompilerKind::Clang, windows, "clang.exe");
-        assert_eq!(clang.compile, ["-fsanitize=address"]);
         assert_eq!(
             clang.driver_link_dir.as_deref(),
             Some(llvm_windows.as_path())
@@ -647,6 +646,26 @@ mod tests {
 
         let mingw = setup(CompilerKind::Gcc, windows, "gcc.exe");
         assert_eq!((mingw.run_dll_dir, mingw.dll_missing), (None, true));
+
+        // An LLVM with no DLL: the program will not start, which is said.
+        let bare = tempfile::tempdir().unwrap();
+        let without = SanitizerSetup::new(
+            CompilerKind::Clang,
+            windows,
+            address,
+            &bare.path().join("bin/clang.exe"),
+            None,
+        );
+        assert_eq!((without.run_dll_dir, without.dll_missing), (None, true));
+
+        assert_eq!(
+            sanitizer_compile_args(CompilerKind::Msvc, address),
+            ["/fsanitize=address", "/Oi", "/wd5072"]
+        );
+        assert_eq!(
+            sanitizer_compile_args(CompilerKind::Clang, address),
+            ["-fsanitize=address"]
+        );
 
         for kind in [CompilerKind::Clang, CompilerKind::Gcc] {
             let on_linux = setup(kind, linux, "cc");

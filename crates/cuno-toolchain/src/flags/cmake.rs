@@ -121,7 +121,8 @@ pub struct CMakeSanitizers {
 }
 
 /// [`CMakeSanitizers`] for `kind` building for `target` with `runtime`;
-/// `sanitizer_dir` is where Windows clang's AddressSanitizer runtime is.
+/// `sanitizer_dir` is the runtime directory a recipe's link names: clang-cl's
+/// AddressSanitizer libraries on Windows, the shared runtime on Linux.
 pub(crate) fn cmake_sanitizers(
     kind: CompilerKind,
     target: Target,

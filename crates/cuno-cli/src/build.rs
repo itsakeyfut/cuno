@@ -440,6 +440,9 @@ pub fn build(
             && cuno_build::pipeline::sanitizer_refusal_of(selected.kind, build_target, p, profile)
                 .is_none()
     };
+    // The first package that wants it stands for all: the DLL's directory
+    // depends only on AddressSanitizer being asked for, with the compiler
+    // and target every chosen package shares.
     let asan_dir = match chosen.iter().find(|p| asan_wanted(p)) {
         Some(p) => {
             let setup = cuno_toolchain::flags::SanitizerSetup::new(
@@ -646,14 +649,10 @@ pub fn build(
             // (`docs/en/specs/dependencies.md`, "Building together with
             // dependencies").
             let test_env = match build_target.os() {
-                cuno_toolchain::TargetOs::Windows => {
-                    let mut path = std::ffi::OsString::from(layout.profile_dir());
-                    if let Some(rest) = env.get("PATH") {
-                        path.push(";");
-                        path.push(rest);
-                    }
-                    env.with("PATH", path)
-                }
+                cuno_toolchain::TargetOs::Windows => env.with(
+                    "PATH",
+                    cuno_core::program::path_with_first(env, layout.profile_dir(), host),
+                ),
                 // macOS's test executables record it too (`@executable_path`).
                 cuno_toolchain::TargetOs::Linux | cuno_toolchain::TargetOs::Macos => env.clone(),
             };
@@ -746,14 +745,10 @@ pub fn build(
             // As for tests, a shared dependency's DLL is beside the
             // program's executables and is found on `PATH` on Windows.
             let bench_env = match build_target.os() {
-                cuno_toolchain::TargetOs::Windows => {
-                    let mut path = std::ffi::OsString::from(layout.profile_dir());
-                    if let Some(rest) = env.get("PATH") {
-                        path.push(";");
-                        path.push(rest);
-                    }
-                    env.with("PATH", path)
-                }
+                cuno_toolchain::TargetOs::Windows => env.with(
+                    "PATH",
+                    cuno_core::program::path_with_first(env, layout.profile_dir(), host),
+                ),
                 cuno_toolchain::TargetOs::Linux | cuno_toolchain::TargetOs::Macos => env.clone(),
             };
             let executables: Vec<cuno_test::bench::BenchExecutable> = (built.bench_executables)

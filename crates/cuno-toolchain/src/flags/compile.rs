@@ -200,7 +200,7 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
     }
     // build.md, "Sanitizers": what a compiler cannot do was refused before.
     (out.0).extend(
-        super::sanitize::compile_args(input.kind, profile.sanitize)
+        super::sanitize::sanitizer_compile_args(input.kind, profile.sanitize)
             .into_iter()
             .map(OsString::from),
     );

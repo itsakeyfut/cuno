@@ -10,9 +10,11 @@ use std::process::Command;
 use crate::{Env, HostOs};
 
 /// `env`'s `PATH` with `dir` put first, joined with `host`'s separator
-/// (`;` on Windows, `:` elsewhere), the rest kept as it is: how `cuno run`
-/// and `cuno test` make a program find its sanitizer runtime's DLL
-/// (`docs/en/specs/build.md`, "Sanitizers"). With no `PATH`, `dir` alone.
+/// (`;` on Windows, `:` elsewhere), the rest kept as it is: how a Windows
+/// program cuno runs finds a DLL in `dir`, such as a sanitizer runtime's or
+/// a shared dependency's (`docs/en/specs/build.md`, "Sanitizers";
+/// `docs/en/specs/dependencies.md`, "Building together with
+/// dependencies"). With no `PATH`, `dir` alone.
 pub fn path_with_first(env: &Env, dir: &Path, host: HostOs) -> OsString {
     let separator = match host {
         HostOs::Windows => ";",
