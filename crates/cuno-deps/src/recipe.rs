@@ -368,7 +368,8 @@ fn parse(text: &str, os: Os) -> Result<Recipe, String> {
     for (os, table) in &raw.platform {
         if !recipe_os_names().any(|name| name == os) {
             return Err(format!(
-                "has [platform.{os}], which is not an OS cuno builds on (windows, linux, macos)"
+                "has [platform.{os}], which is not an OS cuno builds on ({})",
+                recipe_os_names().collect::<Vec<_>>().join(", ")
             ));
         }
         if table.links.is_empty() {
@@ -797,7 +798,6 @@ fn recipe_os_names() -> impl Iterator<Item = &'static str> {
 /// they are all it links); `None` where it names none, and the recipe's
 /// `links` apply.
 fn platform_links(platform: &BTreeMap<String, RawPlatform>, os: Os) -> Option<Vec<String>> {
-    recipe_target(os)?;
     platform.get(os.as_str()).map(|table| table.links.clone())
 }
 
@@ -817,10 +817,10 @@ fn inside_archive(dir: &str) -> bool {
 }
 
 /// `system` as it is for `os`, the root target's: its `[system.<OS>]` for
-/// that OS laid over it, `links` being the recipe's unless that table gives its own
-/// (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
-/// etc.)"). Every table is checked, not only the host's, so that the
-/// index's maintainer sees a mistake on any host.
+/// that OS laid over it, `links` being the recipe's unless that table gives
+/// its own (`docs/en/specs/dependencies.md`, "System libraries (Vulkan SDK,
+/// etc.)"). Every table is checked, not only that OS's, so that the
+/// index's maintainer sees a mistake whatever the target.
 fn system_on(system: RawSystem, links: &[String], os: Os) -> Result<System, String> {
     let base = RawSystemOs {
         env: Some(system.env),
@@ -1002,7 +1002,7 @@ mod tests {
     const SHA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
     /// The recipe `text` holds, read on Windows, for the tests whose result
-    /// does not depend on the host.
+    /// does not depend on the OS.
     fn parse(text: &str) -> Result<Recipe, String> {
         super::parse(text, Os::Windows)
     }
@@ -1630,7 +1630,7 @@ mod tests {
     }
 
     /// A recipe's `[platform.<OS>]` links in place of `links` on that OS
-    /// and nowhere else, each OS reading its own; a host no table names
+    /// and nowhere else, each OS reading its own; an OS no table names
     /// takes `links`. It does not reach `[system]`, whose OS tables are its
     /// own. An OS cuno does not build on, a table with an empty, missing or
     /// mistyped `links` or another key, or one on a header-only recipe is
@@ -2012,11 +2012,11 @@ mod tests {
     /// On Linux a recipe's `[system.linux]` replaces what it writes of
     /// `[system]`, `links` included, and keeps the rest. On Windows it is
     /// not read and `[system.windows]` is; on macOS `[system.macos]` is
-    /// read. A host no table names takes `[system]`
+    /// read. An OS no table names takes `[system]`
     /// (`docs/en/specs/dependencies.md`, "System libraries
     /// (Vulkan SDK, etc.)").
     ///
-    /// Mutation: ignore the OS table (take `[system]` on every host), take
+    /// Mutation: ignore the OS table (take `[system]` for every OS), take
     /// `[system.linux]` on Windows, or leave `[system.macos]` unread; this
     /// test fails.
     #[test]
@@ -2065,14 +2065,14 @@ mod tests {
 
     /// `version = "header"` needs `version-header`, a path inside the
     /// header directory, and `version-macro`, a C identifier; an OS table
-    /// is checked on every host, and may not empty `links`.
+    /// is checked for every OS, and may not empty `links`.
     ///
     /// Mutations:
     /// - accept a `header` without `version-macro`
     /// - accept a `header` without `version-header`
     /// - accept an absolute or `..` header
     /// - accept a macro that is not an identifier
-    /// - check only the host's table
+    /// - check only that OS's table
     ///
     /// Each makes this test fail.
     #[test]
@@ -2156,10 +2156,10 @@ include = \"include\"
         );
     }
 
-    /// A wrong `[system.windows]` is refused whichever host reads it, so
+    /// A wrong `[system.windows]` is refused whichever OS it is read for, so
     /// the index's maintainer sees it on Linux too.
     ///
-    /// Mutation: check only the host's table; this test fails.
+    /// Mutation: check only that OS's table; this test fails.
     #[test]
     fn a_wrong_windows_table_is_refused_on_every_host() {
         let text = format!(

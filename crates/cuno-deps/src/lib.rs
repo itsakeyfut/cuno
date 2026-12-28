@@ -3239,6 +3239,7 @@ mod tests {
     /// - leave the found `lib_dirs` off its manifest
     /// - leave its headers out
     /// - leave its run directories off the package
+    /// - read the recipe's tables for the host instead of the target
     ///
     /// Each makes this test fail.
     #[test]
@@ -3283,7 +3284,10 @@ mod tests {
         let home = dir.path().join("home");
         let options = ResolveOptions {
             case: NameCase::Sensitive,
-            fetch_host: cuno_core::HostOs::Linux,
+            // Another host than the target: the recipe's table is the
+            // target's (`docs/en/specs/dependencies.md`, "The index and
+            // recipes").
+            fetch_host: cuno_core::HostOs::Windows,
             os: Os::Linux,
             cwd: dir.path(),
             home: &home,
