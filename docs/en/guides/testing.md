@@ -372,4 +372,4 @@ cuno's tests can be written in the same files alongside them. Tests written in t
 
 ## Planned
 
-- Testing in OS, embedded and other environments without a standard library: Planned (no date set, [roadmap](../roadmap.md#future-considerations)).
+- Testing in OS, embedded and other environments without a standard library: Planned (M17, [roadmap](../roadmap.md#m17-os-and-embedded-development)).
