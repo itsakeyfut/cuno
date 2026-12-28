@@ -12,14 +12,14 @@ use support::Project;
 use support::compilers::{Compiler, Language, require};
 
 /// The compilers of this system: MSVC and clang-cl are Windows', and GCC
-/// is run here on Linux.
+/// is run on Windows (MinGW) and Linux.
 const COMPILERS: &[(&str, Compiler)] = &[
     #[cfg(windows)]
     ("msvc", Compiler::Msvc),
     ("clang", Compiler::Clang),
     #[cfg(windows)]
     ("clang-cl", Compiler::ClangCl),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     ("gcc", Compiler::Gcc),
     #[cfg(target_os = "macos")]
     ("apple-clang", Compiler::AppleClang),
@@ -90,7 +90,14 @@ fn newest(name: &str, p: &Project, key: &str, newest: &str, older: &str) -> Stri
     let run = p.cuno(&["build", "--compiler", name]);
     let refused = format!("does not support {key} = \"{newest}\"");
     if run.code == Some(3) && run.stderr.contains(&refused) {
-        eprintln!("{name}: {key} = \"{newest}\" is refused here, so \"{older}\" is used");
+        // Written to the process's stderr, which the test harness does not
+        // capture, so a passing run still says which standard it fell back
+        // from.
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "{name}: {key} = \"{newest}\" is refused here, so \"{older}\" is used"
+        );
         return older.to_owned();
     }
     assert_eq!(run.code, Some(0), "{name}:\n{}", run.stderr);
@@ -110,8 +117,9 @@ support::per_compiler! {
     ///   (MSVC, clang-cl, clang on Windows)
     /// - #938, `wchar_t` taken as text under `/Zc:wchar_t-`, which reads
     ///   two `unsigned short` pointers as equal text (MSVC, clang-cl)
-    /// - #970, the `_POSIX_C_SOURCE` line removed from `bench_main.c`
-    ///   (Apple Clang, on the macOS job of CI)
+    /// - #970, `_POSIX_C_SOURCE` in `bench_main.c` lowered to `199309L`,
+    ///   below which macOS does not declare `snprintf` (Apple Clang, on the
+    ///   macOS job of CI)
     ///
     /// `test_registry.c` is built only beside another framework's `main`,
     /// which this package does not use. Its defects under these settings
@@ -168,7 +176,7 @@ support::per_compiler! {
         clang = Clang,
         #[cfg(windows)]
         clang_cl = ClangCl,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux"))]
         gcc = Gcc,
         #[cfg(target_os = "macos")]
         apple_clang = AppleClang,
