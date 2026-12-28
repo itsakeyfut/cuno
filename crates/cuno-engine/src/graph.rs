@@ -288,3 +288,49 @@ impl Graph {
         }));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a rule's step runs in the rules' environment; every other
+    /// kind, a recipe's included, runs in the toolchain's or its own
+    /// (`docs/en/specs/build.md`, "Custom rules"). The pipeline builds the
+    /// rules' environment for a graph with such a step, so a kind wrongly
+    /// answering yes would build it for nothing.
+    ///
+    /// Mutation: answer `true` for any kind but `Rule`, or `false` for
+    /// `Rule`; this test fails.
+    #[test]
+    fn only_a_rule_runs_in_the_rule_environment() {
+        let p = PathBuf::from;
+        let kinds = [
+            StepKind::Compile { source: p("a.c") },
+            StepKind::Check { source: p("a.c") },
+            StepKind::Link { bin: "app".into() },
+            StepKind::Archive { lib: "app".into() },
+            StepKind::LinkShared {
+                lib: "app".into(),
+                import: None,
+                api_macro: "APP_API".into(),
+            },
+            StepKind::Recipe {
+                also: Vec::new(),
+                clean: Vec::new(),
+                stand_ins: Vec::new(),
+                progress: None,
+            },
+        ];
+        for kind in &kinds {
+            assert!(!kind.runs_in_rule_env(), "{kind:?}");
+        }
+        let rule = StepKind::Rule {
+            input: p("a.png"),
+            also: Vec::new(),
+            then: Vec::new(),
+            beside: false,
+            dir: p("."),
+        };
+        assert!(rule.runs_in_rule_env());
+    }
+}

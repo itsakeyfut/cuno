@@ -719,10 +719,22 @@ fn run(
             cleaned = cuno_core::child::child_env(env, cuno_core::child::Child::Cmake).env;
             &cleaned
         }
-        // `runs_in_rule_env` answers for every kind, and the pipeline asks
-        // it too when it decides whether to build the rules' environment.
-        ref kind if kind.runs_in_rule_env() => rule_env,
-        _ => env,
+        // Every other kind is listed, so a new one has to choose here among
+        // the three environments; between the toolchain's and the rules' it
+        // asks `runs_in_rule_env`, as the pipeline does when it decides
+        // whether to build the rules' environment.
+        StepKind::Compile { .. }
+        | StepKind::Check { .. }
+        | StepKind::Link { .. }
+        | StepKind::Archive { .. }
+        | StepKind::LinkShared { .. }
+        | StepKind::Rule { .. } => {
+            if step.kind.runs_in_rule_env() {
+                rule_env
+            } else {
+                env
+            }
+        }
     };
     let output = match &step.kind {
         // Ninja's count, in a form `ninja_stage` reads, as each line is
