@@ -112,7 +112,7 @@ mod tests {
     /// `"none"` are not refused (`docs/en/specs/build.md`, "Hardening").
     ///
     /// Mutations, each failing this test:
-    /// - compare with `<=`, or not at all
+    /// - require cl 19.45, or no version at all
     /// - refuse a compiler that does not use the MSVC STL
     /// - refuse `"none"`
     #[test]
