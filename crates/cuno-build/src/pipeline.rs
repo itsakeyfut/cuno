@@ -565,8 +565,8 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
     // The rules' environment only for a graph with a rule, which alone runs
     // in it: building it resolves every `PATH` entry (#934). With no rule,
     // no step runs in it, so the toolchain's environment stands in.
-    let has_rule = (graph.steps.iter()).any(|step| matches!(step.kind, StepKind::Rule { .. }));
-    let rule_env = if has_rule {
+    let needs_rule_env = (graph.steps.iter()).any(|step| step.kind.runs_in_rule_env());
+    let rule_env = if needs_rule_env {
         tool.rule_env.get()
     } else {
         tool.env

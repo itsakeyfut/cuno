@@ -120,6 +120,22 @@ pub enum RecipeStage {
 }
 
 impl StepKind {
+    /// Whether a step of this kind runs in the rules' environment, the one
+    /// its program was found in, rather than the toolchain's
+    /// (`docs/en/specs/build.md`, "Custom rules"). A match over every kind,
+    /// so a new kind does not compile until it says which.
+    pub fn runs_in_rule_env(&self) -> bool {
+        match self {
+            StepKind::Rule { .. } => true,
+            StepKind::Compile { .. }
+            | StepKind::Check { .. }
+            | StepKind::Link { .. }
+            | StepKind::Archive { .. }
+            | StepKind::LinkShared { .. }
+            | StepKind::Recipe { .. } => false,
+        }
+    }
+
     /// What a step of this kind writes besides its output and needs there
     /// to count as done; its directory is made before the step runs, as the
     /// output's is. A file it may write and not need (a PDB) is not one.

@@ -719,14 +719,10 @@ fn run(
             cleaned = cuno_core::child::child_env(env, cuno_core::child::Child::Cmake).env;
             &cleaned
         }
-        StepKind::Compile { .. }
-        | StepKind::Check { .. }
-        | StepKind::Link { .. }
-        | StepKind::Archive { .. }
-        | StepKind::LinkShared { .. } => env,
-        // The environment its program was found in (`docs/en/specs/build.md`,
-        // "Custom rules").
-        StepKind::Rule { .. } => rule_env,
+        // `runs_in_rule_env` answers for every kind, and the pipeline asks
+        // it too when it decides whether to build the rules' environment.
+        ref kind if kind.runs_in_rule_env() => rule_env,
+        _ => env,
     };
     let output = match &step.kind {
         // Ninja's count, in a form `ninja_stage` reads, as each line is
