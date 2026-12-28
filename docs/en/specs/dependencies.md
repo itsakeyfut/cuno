@@ -764,9 +764,10 @@ error: could not compile `<name>`
 
 If CMake or Ninja cannot be fetched, it is an error (exit code 3).
 
-The result is kept in cuno home and reused across projects and after `cuno clean` ("Binary cache" below). The key is everything handed to the build: the recipe's content (`kind`, `links`, that version's `options`), the version, the source's SHA-256, the compiler's kind, location and version and its environment (`INCLUDE`, `LIB`, `LIBPATH` and so on, what the build's records compare), the runtime, the features, and the versions of CMake and Ninja.
+The result is kept in cuno home and reused across projects and after `cuno clean` ("Binary cache" below). The key is everything handed to the build: every argument given to CMake's configure (the recipe's `options`, the source's location (which includes its SHA-256), the compiler's location and version, the runtime, the sanitizers, Ninja's location (which includes its version) and so on), the content of the files cuno has CMake read, and what is not an argument (the recipe's `kind` and `links`, the version, the features, the compiler's environment (`INCLUDE`, `LIB`, `LIBPATH` and so on, what the build's records compare), and CMake's location (which includes its version)).
 
 - Reason: a setting left out of the key would have a build made with other settings used without a word. SDL3's first build takes about two minutes (almost all of it CMake's configure), which is not to be paid once per project.
+- Reason (the key made from the arguments): when cuno hands CMake something more, it cannot be left out of the key. When a new cuno version hands it something different, the key changes too, and the library is built again.
 - It is kept at `builds/<name>-<version>-<first 16 digits of the key>/` (holding `build/` and `install/`). The whole key is written to the `.id` beside it; if that differs, it is not used and the library is built again (nothing else whose first digits are the same is used).
 - When the host is Windows and the absolute path of the build directory (`builds/<name>-<version>-<first 16 digits of the key>/build`) is longer than 150 characters, it is an error (exit code 3) before anything is compiled. The length is counted in UTF-16 units.
 
