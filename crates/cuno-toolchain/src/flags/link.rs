@@ -899,7 +899,7 @@ mod tests {
                 && !linux_clang.iter().any(|a| a.contains("clang_rt")),
             "{linux_clang:?}"
         );
-        // AddressSanitizer or UndefinedBehaviorSanitizer alone takes it too.
+        // Any one sanitizer alone takes it too.
         for &sanitizer in Sanitizer::ALL {
             let profile = ProfileSettings {
                 sanitize: [sanitizer].into_iter().collect(),

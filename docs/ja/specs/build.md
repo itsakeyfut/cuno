@@ -246,15 +246,23 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 
 プロファイルの `sanitize`（[設定ファイルの仕様](manifest.md#profilename)）を、次の引数にする。コンパイルとリンクの両方に付ける（MSVC はコンパイルだけ。`link.exe` はオブジェクトから AddressSanitizer のライブラリを選ぶ。リンクの違いは表の下）。
 
-| コンパイラ | `"address"` | `"undefined"` |
-|---|---|---|
-| MSVC | `/fsanitize=address /Oi /wd5072` | エラー（終了コード 3） |
-| clang-cl | `-fsanitize=address` | `-fsanitize=undefined` |
-| clang（Windows） | `-fsanitize=address` | `-fsanitize=undefined` |
-| GCC（Windows、MinGW） | エラー（終了コード 3） | エラー（終了コード 3） |
-| GCC・Clang（Linux）、Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` |
+| コンパイラ | `"address"` | `"undefined"` | `"thread"` |
+|---|---|---|---|
+| MSVC | `/fsanitize=address /Oi /wd5072` | エラー（終了コード 3） | エラー（終了コード 3） |
+| clang-cl | `-fsanitize=address` | `-fsanitize=undefined` | エラー（終了コード 3） |
+| clang（Windows） | `-fsanitize=address` | `-fsanitize=undefined` | エラー（終了コード 3） |
+| GCC（Windows、MinGW） | エラー（終了コード 3） | エラー（終了コード 3） | エラー（終了コード 3） |
+| GCC・Clang（Linux）、Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` | `-fsanitize=thread` |
 
-- 両方を並べたときは、1 つの引数にまとめる（`-fsanitize=address,undefined`）。
+- 並べたときは、1 つの引数にまとめる（`-fsanitize=address,undefined`、`-fsanitize=undefined,thread`）。
+- `"address"` と `"thread"` は並べられない。どのコンパイラでも、ビルドする前にエラー（終了コード 3）にする。
+
+  ```text
+  error: `sanitize` in profile `tsan` cannot hold both "address" and "thread"
+  help: use one of them in this profile, and the other in a profile of its own
+  ```
+
+  - 理由: どのコンパイラも、この 2 つを 1 つのプログラムに入れられない（clang は `invalid argument '-fsanitize=address' not allowed with '-fsanitize=thread'`、GCC は `-fsanitize=thread is incompatible with -fsanitize=address` で止まる）。コンパイラのエラーより先に、どの設定かを示す。
 - Windows の clang と clang-cl では、`"undefined"` だけを C の実行時ライブラリの DLL（`runtime = "dynamic"`、既定）で使い、パッケージか依存に C++ のコードがあるときは、エラー（終了コード 3）にする。LLVM の UndefinedBehaviorSanitizer の C++ の実行時ライブラリは静的な C の実行時ライブラリ用しかなく、リンクできないため（`/failifmismatch`）。`runtime = "static"` にするか、`"address"` も並べれば使える（AddressSanitizer の DLL が UndefinedBehaviorSanitizer も含む）。
 - MSVC の `/Oi`: cl の AddressSanitizer は、重なる範囲への `memcpy`（`memcpy-param-overlap`）を、`memcpy` を組み込みで扱うときにだけ確かめる。`/Od`（`opt-level = 0`）はそれをしないので、加える。正しいプログラムの動きは変わらない。
 - MSVC の `/wd5072`: デバッグ情報なし（`debug-info = false`）で AddressSanitizer を使うと、cl は警告 C5072 を出し、`warnings-as-errors` ではビルドが失敗する。設定どおりのビルドが通るように止める。報告には行が出ず、実行ファイルの中の位置だけになる。
@@ -268,18 +276,21 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
   help: use clang or clang-cl for "undefined", or remove it from the profile
   ```
 
-  - 理由: MSVC には UndefinedBehaviorSanitizer がない。MinGW の GCC は、AddressSanitizer・UndefinedBehaviorSanitizer の実行時ライブラリを同梱していない（GCC 16.2 で、リンクが `__asan_*` の未定義で失敗することを確認）。黙って付けずにビルドすると、サニタイザなしの結果を、確かめたものと取り違える。
+  - 理由: MSVC には UndefinedBehaviorSanitizer がない。MinGW の GCC は、AddressSanitizer・UndefinedBehaviorSanitizer の実行時ライブラリを同梱していない（GCC 16.2 で、リンクが `__asan_*` の未定義で失敗することを確認）。Windows のどのコンパイラにも ThreadSanitizer はない（clang 22 と clang-cl 22 は `unsupported option '-fsanitize=thread' for target 'x86_64-pc-windows-msvc'` で止まる）。黙って付けずにビルドすると、サニタイザなしの結果を、確かめたものと取り違える。
+- `"thread"` を拒むときのヘルプは、Linux の clang か GCC、macOS の Apple Clang を使うよう案内する（`help: use clang or gcc on Linux, or Apple Clang on macOS, for "thread", or remove it from the profile`）。
+- Linux の GCC の ThreadSanitizer は、カーネルによっては、プログラムの起動時に `FATAL: ThreadSanitizer: unexpected memory mapping` で止まる（Ubuntu 24.04 の GCC 13 を、WSL のカーネルで確認。clang 18 は動いた）。cuno は起動の環境を変えず、そのプログラムやテストは失敗として報告される。clang か GCC 15 以降を使うか、`setarch -R` で起動する（GCC 15 の ThreadSanitizer は、この場合に配置をずらさずに起動し直す。GCC 14 以前にはない）。
 - Windows では、AddressSanitizer の実行時ライブラリ（DLL）を、`cuno run`・`cuno test` で起動するプログラムの `PATH` の先頭に置く。MSVC では `cl.exe` と同じディレクトリ、clang-cl・clang では LLVM の `lib/clang/<バージョン>/lib/windows`（`clang_rt.asan_dynamic-x86_64.dll` を持つもの）。
   - 理由: これがないと、プログラムは起動時に DLL がないと終わる（`0xC0000135`）。手で `PATH` を設定させない。
   - 見つからないときは、`warning:` で知らせる（そのままでは、そのプログラムは起動しない）。コンパイラがサニタイザの指定を拒否する組み合わせ（MinGW の GCC の `"address"` など）では探さず、拒否のエラーだけを出す。
   - `runtime = "static"` でも、AddressSanitizer を付けたプログラムはこの DLL を使う（どのコンパイラでも）。
-- Linux の clang では、サニタイザ（AddressSanitizer・UndefinedBehaviorSanitizer）の実行時ライブラリを、使えるときは共有ライブラリで使う。cuno のプログラム・テスト・`shared` のライブラリのリンクと、CMake で作るレシピのリンクのすべてに `-shared-libsan` を付け、実行時ライブラリのディレクトリを RUNPATH に書く（`-Xlinker -rpath -Xlinker <ディレクトリ>`。カンマを含むパスも分割されない形。レシピには CMake の `SHELL:` の 1 項目で渡す）。
-  - 使えるとき: clang に `-print-runtime-dir` で尋ねたディレクトリに `libclang_rt.asan-x86_64.so`（または `libclang_rt.asan.so`）があり、`readelf -rW` がそのファイルに `__asan_default_options` の再配置を示すとき。どれかが欠けるとき（`readelf` がないときを含む）は、これまでどおり静的な実行時ライブラリを使う。
+- Linux の clang では、サニタイザ（AddressSanitizer・UndefinedBehaviorSanitizer・ThreadSanitizer）の実行時ライブラリを、使えるときは共有ライブラリで使う。cuno のプログラム・テスト・`shared` のライブラリのリンクと、CMake で作るレシピのリンクのすべてに `-shared-libsan` を付け、実行時ライブラリのディレクトリを RUNPATH に書く（`-Xlinker -rpath -Xlinker <ディレクトリ>`。カンマを含むパスも分割されない形。レシピには CMake の `SHELL:` の 1 項目で渡す）。
+  - 使えるとき: clang に `-print-runtime-dir` で尋ねたディレクトリに、プロファイルが使う実行時ライブラリの共有ライブラリがあり、`readelf -rW` がそのファイルに、そのサニタイザの既定の設定を読む関数の再配置を示すとき。AddressSanitizer と UndefinedBehaviorSanitizer は `libclang_rt.asan-x86_64.so`（または `libclang_rt.asan.so`）と `__asan_default_options`、ThreadSanitizer は `libclang_rt.tsan-x86_64.so`（または `libclang_rt.tsan.so`）と `__tsan_default_options`。UndefinedBehaviorSanitizer だけのときにリンクされるのは `libclang_rt.ubsan_standalone` だが、AddressSanitizer のものの答えで代える（共有の実行時ライブラリを使い始めたときからの扱い）。どれかが欠けるとき（`readelf` がないときを含む）は、これまでどおり静的な実行時ライブラリを使う。
+  - ThreadSanitizer は、`runtime = "static"` では共有にせず、静的な実行時ライブラリを使う。共有の ThreadSanitizer はアンワインダー（`_Unwind_Backtrace`）を C の実行時ライブラリの共有ライブラリに頼るが、静的な C の実行時ライブラリはそれを隠すので、リンクが失敗する（clang 18 で確認）。
   - 理由（共有にする理由）: clang は既定では実行時ライブラリを実行ファイルにだけ静的に入れ、共有ライブラリのリンクには入れない。そのため、自分のリンクで未定義のシンボルを拒む共有ライブラリ（`-Wl,--no-undefined` を付ける SDL3 など）はリンクできない。共有の実行時ライブラリなら、ライブラリもプログラムも同じものを使い、リンクできる（GCC は初めからこの形）。ライブラリだけを共有にすると `Your application is linked against incompatible ASan runtimes.` で止まるので、すべてのリンクに付ける。RUNPATH に書くので、`cuno run` を通さずに起動しても、デバッガからでも動く。レシピがビルドの途中で動かす補助のプログラムにも同じ RUNPATH を付ける。
   - 理由（確かめる理由）: `-Wl,-Bsymbolic-functions` 付きでリンクされた実行時ライブラリ（Ubuntu の LLVM 19.1.6 より前のパッケージ。Ubuntu 24.04 の clang 18 を含む）は、プログラムが定める `__asan_default_options`・`__ubsan_default_options` を無視する。共有にすると、最初の誤りで止まるよう定めたプログラムが続けて動き、終了コード 0 で終わる（成功と報告して誤る）。その再配置がない実行時ライブラリは、これを無視するものなので使わない。場所を clang に尋ねるのは、ラッパー（ccache など）やシンボリックリンクを通しても、ドライバがリンクするものと同じ実行時ライブラリを指すため。
   - 費用: LLVM をメジャーバージョンで上げて古いディレクトリが消えると、前のビルドは起動時に実行時ライブラリが見つからずに止まる（ビルドし直せば直る）。`LD_PRELOAD` を使うと、AddressSanitizer は `ASan runtime does not come first in initial library list` で止まる（GCC で作ったものと同じ）。静的な実行時ライブラリで作ったホスト（clang の既定のサニタイザで作ったゲームエンジンなど）に読み込ませる共有ライブラリは、`Your application is linked against incompatible ASan runtimes.` で止まる。
 - 依存にも同じサニタイザを付ける。パス依存とワークスペースのメンバーはルートのプロファイルで、レシピで CMake を使ってビルドするものはルートのプロファイルの `sanitize` でビルドする（[依存ライブラリの仕様](dependencies.md#ビルド)）。
-- サニタイザが有効かは、コードから分かる: AddressSanitizer は `__has_feature(address_sanitizer)`（Clang）と `__SANITIZE_ADDRESS__`（MSVC・GCC）。独自のメモリ割り当てを持つコードは、これで `ASAN_POISON_MEMORY_REGION` などを使い分けられる。
+- サニタイザが有効かは、コードから分かる: AddressSanitizer は `__has_feature(address_sanitizer)`（Clang）と `__SANITIZE_ADDRESS__`（MSVC・GCC）、ThreadSanitizer は `__has_feature(thread_sanitizer)`（Clang）と `__SANITIZE_THREAD__`（GCC）。独自のメモリ割り当てを持つコードは、これで `ASAN_POISON_MEMORY_REGION` などを使い分けられる。
 - どの行も、実際の cl 19.52・clang-cl 22・clang 22・MinGW GCC 16.2 で確かめた（Linux は Ubuntu 24.04 の GCC 13・Clang 18）。
 
 ### ライブラリの作成

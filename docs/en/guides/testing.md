@@ -259,9 +259,9 @@ cuno test --profile asan
 
 - A build with sanitizers goes into that profile's output directory. It does not mix with the usual build, and switching does not rebuild everything.
 - Dependencies get the same sanitizers. Besides path dependencies and workspace members, libraries from recipes built with CMake are built with the same sanitizers too ([Build specification](../specs/build.md#sanitizers), [Dependencies specification](../specs/dependencies.md#building)).
-- `"address"` (AddressSanitizer) works with every compiler except MinGW GCC on Windows. `"undefined"` (UndefinedBehaviorSanitizer) works with every compiler except MSVC and MinGW GCC. On Windows, though, clang and clang-cl cannot use `"undefined"` alone with the default `runtime = "dynamic"` when there is C++ code: list it with `"address"`, or set `runtime = "static"`. A combination that is not supported is an error ([Build specification](../specs/build.md#sanitizers)).
+- `"address"` (AddressSanitizer) works with every compiler except MinGW GCC on Windows. `"undefined"` (UndefinedBehaviorSanitizer) works with every compiler except MSVC and MinGW GCC. On Windows, though, clang and clang-cl cannot use `"undefined"` alone with the default `runtime = "dynamic"` when there is C++ code: list it with `"address"`, or set `runtime = "static"`. `"thread"` (ThreadSanitizer) works with clang and GCC on Linux and Apple Clang on macOS, and cannot be listed with `"address"`. A combination that is not supported is an error ([Build specification](../specs/build.md#sanitizers)).
 - On Windows, cuno puts the sanitizer DLLs on `PATH`, so there is nothing to set up. If a DLL cannot be found, cuno says so with a `warning:`.
-- Put a sanitizer report (such as `heap-buffer-overflow`) in the text given to `cuno_expect_crash`, and the test checks that the sanitizer stops the code.
+- Put a sanitizer report (such as `heap-buffer-overflow`) in the text given to `cuno_expect_crash`, and the test checks that the sanitizer stops the code. ThreadSanitizer does not stop when it finds a race; it fails the test when the test ends.
 
 ## Measuring coverage
 

@@ -445,12 +445,19 @@ pub fn build(
     // and target every chosen package shares.
     let asan_dir = match chosen.iter().find(|p| asan_wanted(p)) {
         Some(p) => {
+            let runtime = (p.manifest.build_settings(
+                cuno_manifest::Os::from(build_target.os()),
+                cuno_manifest::CompilerName::from(selected.kind),
+                profile,
+            ))
+            .runtime;
             let setup = cuno_toolchain::flags::SanitizerSetup::new(
                 selected.kind,
                 build_target,
                 p.manifest.profile_settings(profile).sanitize,
+                runtime,
                 &selected.executable,
-                prepared.sanitizer_runtime.as_deref(),
+                prepared.sanitizer_runtime.as_ref(),
             );
             // Not found: the program will not start, so this is reported
             // now rather than left to an exit code from Windows.
@@ -675,11 +682,11 @@ pub fn build(
                         .filter(|&seconds| seconds > 0)
                         .map(std::time::Duration::from_secs),
                     fail_fast: *fail_fast,
-                    // Under coverage every test runs in its own process: a
-                    // batch that is rerun would add its counts to the
-                    // reruns' (testing.md, "Coverage").
-                    batch: coverage.is_none()
-                        && package.manifest.test.isolation == cuno_manifest::Isolation::Batch,
+                    batch: runs_in_batches(
+                        coverage.is_some(),
+                        package.manifest.profile_settings(profile).sanitize,
+                        package.manifest.test.isolation,
+                    ),
                     root,
                     package: &package.manifest.package.name,
                     cwd,
@@ -1244,9 +1251,49 @@ impl CunoError for CommandError {
     }
 }
 
+/// Whether a package's tests run in batches: as `isolation` asks, except
+/// under coverage, where a batch that is rerun would add its counts to the
+/// reruns' (`docs/en/specs/testing.md`, "Coverage"), and under
+/// ThreadSanitizer, where a race between two tests of a batch fails the
+/// batch and its reruns one at a time would all pass ("Execution model:
+/// running tests together").
+fn runs_in_batches(
+    coverage: bool,
+    sanitize: cuno_toolchain::flags::Sanitizers,
+    isolation: cuno_manifest::Isolation,
+) -> bool {
+    !coverage
+        && !sanitize.contains(cuno_toolchain::flags::Sanitizer::Thread)
+        && isolation == cuno_manifest::Isolation::Batch
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tests run in batches only when `isolation = "batch"` asks and the
+    /// profile counts no coverage and has no ThreadSanitizer
+    /// (`docs/en/specs/testing.md`, "Execution model: running tests
+    /// together").
+    ///
+    /// Mutation: batch under ThreadSanitizer or under coverage, or batch
+    /// with `isolation = "process"`; this test fails.
+    #[test]
+    fn tests_run_in_batches_only_where_a_rerun_cannot_hide_a_failure() {
+        use cuno_manifest::Isolation::{Batch, Process};
+        use cuno_toolchain::flags::Sanitizers;
+        let set = |names: &[&str]| Sanitizers::parse(names.iter().copied()).unwrap();
+        assert!(runs_in_batches(false, set(&[]), Batch));
+        assert!(runs_in_batches(false, set(&["address"]), Batch));
+        assert!(!runs_in_batches(false, set(&[]), Process));
+        assert!(!runs_in_batches(true, set(&[]), Batch));
+        assert!(!runs_in_batches(false, set(&["thread"]), Batch));
+        assert!(!runs_in_batches(
+            false,
+            set(&["undefined", "thread"]),
+            Batch
+        ));
+    }
 
     /// A missing coverage tool is named with where it was looked for and
     /// what to do: MSVC's as part of Visual Studio, and GCC's help naming

@@ -259,9 +259,9 @@ cuno test --profile asan
 
 - サニタイザを付けたビルドは、そのプロファイルの出力先に置かれます。ふだんのビルドと混ざらず、切り替えても全部をビルドし直しません。
 - 依存にも同じサニタイザが付きます。パス依存とワークスペースのメンバーに加え、CMake でビルドするレシピのライブラリも、同じサニタイザでビルドします（[ビルドの仕様](../specs/build.md#サニタイザ)、[依存ライブラリの仕様](../specs/dependencies.md#ビルド)）。
-- `"address"`（AddressSanitizer）はどのコンパイラでも使えます。ただし Windows の MinGW GCC は除きます。`"undefined"`（UndefinedBehaviorSanitizer）は、MSVC と MinGW GCC 以外で使えます。ただし Windows の clang と clang-cl では、C++ のコードがあるとき、`"undefined"` だけを既定の `runtime = "dynamic"` では使えません。`"address"` と一緒に書くか、`runtime = "static"` にします。使えない組み合わせはエラーになります（[ビルドの仕様](../specs/build.md#サニタイザ)）。
+- `"address"`（AddressSanitizer）はどのコンパイラでも使えます。ただし Windows の MinGW GCC は除きます。`"undefined"`（UndefinedBehaviorSanitizer）は、MSVC と MinGW GCC 以外で使えます。ただし Windows の clang と clang-cl では、C++ のコードがあるとき、`"undefined"` だけを既定の `runtime = "dynamic"` では使えません。`"address"` と一緒に書くか、`runtime = "static"` にします。`"thread"`（ThreadSanitizer）は、Linux の clang と GCC、macOS の Apple Clang で使えます。`"address"` とは一緒に書けません。使えない組み合わせはエラーになります（[ビルドの仕様](../specs/build.md#サニタイザ)）。
 - Windows では、サニタイザの DLL を cuno が `PATH` に置くので、設定は要りません。DLL が見つからないときは、`warning:` で知らせます。
-- `cuno_expect_crash` の文言にサニタイザの報告（`heap-buffer-overflow` など）を書けば、サニタイザが止めることを確かめるテストにもできます。
+- `cuno_expect_crash` の文言にサニタイザの報告（`heap-buffer-overflow` など）を書けば、サニタイザが止めることを確かめるテストにもできます。ThreadSanitizer は競合を見つけても止まらず、終わるときにテストを失敗にします。
 
 ## カバレッジを取る
 

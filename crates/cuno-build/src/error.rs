@@ -160,6 +160,14 @@ pub enum BuildError {
         /// The profile.
         profile: String,
     },
+    /// A profile's `sanitize` holds two sanitizers no compiler puts in one
+    /// program (`docs/en/specs/build.md`, "Sanitizers").
+    SanitizersIncompatible {
+        /// The two, in the order of `Sanitizer::ALL`.
+        sanitizers: [cuno_toolchain::flags::Sanitizer; 2],
+        /// The profile.
+        profile: String,
+    },
     /// UndefinedBehaviorSanitizer alone for C++ with the C runtime's DLL,
     /// which clang and clang-cl cannot link on Windows (`build.md`,
     /// "Sanitizers").
@@ -378,6 +386,15 @@ impl fmt::Display for BuildError {
                 "{compiler} does not support `sanitize = [\"{}\"]` in profile `{profile}`",
                 sanitizer.name()
             ),
+            BuildError::SanitizersIncompatible {
+                sanitizers: [a, b],
+                profile,
+            } => write!(
+                f,
+                "`sanitize` in profile `{profile}` cannot hold both \"{}\" and \"{}\"",
+                a.name(),
+                b.name()
+            ),
             BuildError::UndefinedNeedsStaticRuntime { compiler, profile } => write!(
                 f,
                 "{compiler} cannot link C++ built with `sanitize = [\"undefined\"]` in profile `{profile}` to the C runtime's DLL"
@@ -468,6 +485,7 @@ impl CunoError for BuildError {
             | BuildError::PlacedTwice { .. }
             | BuildError::PlacedOverCuno { .. }
             | BuildError::SanitizerNotSupported { .. }
+            | BuildError::SanitizersIncompatible { .. }
             | BuildError::UndefinedNeedsStaticRuntime { .. }
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
@@ -555,17 +573,24 @@ impl CunoError for BuildError {
             BuildError::DuplicateBenchName { .. } => {
                 Some("rename one of the files in benches/".to_owned())
             }
+            BuildError::SanitizersIncompatible { .. } => Some(
+                "use one of them in this profile, and the other in a profile of its own"
+                    .to_owned(),
+            ),
             BuildError::UndefinedNeedsStaticRuntime { .. } => Some(
                 "set `runtime = \"static\"` in [build], or add \"address\" to `sanitize`".to_owned(),
             ),
-            // The compilers that have each sanitizer where cuno refuses it,
-            // on Windows (`docs/en/specs/build.md`, "Sanitizers"): a match,
-            // so a new sanitizer names its own.
+            // The compilers that have the sanitizer cuno refused here
+            // (`docs/en/specs/build.md`, "Sanitizers"): a match, so a new
+            // sanitizer names its own.
             BuildError::SanitizerNotSupported { sanitizer, .. } => Some(format!(
                 "use {} for \"{}\", or remove it from the profile",
                 match sanitizer {
                     cuno_toolchain::flags::Sanitizer::Address => "msvc, clang-cl or clang",
                     cuno_toolchain::flags::Sanitizer::Undefined => "clang or clang-cl",
+                    cuno_toolchain::flags::Sanitizer::Thread => {
+                        "clang or gcc on Linux, or Apple Clang on macOS,"
+                    }
                 },
                 sanitizer.name()
             )),
@@ -614,11 +639,12 @@ mod tests {
     use super::*;
 
     /// A refused sanitizer names the compiler, the sanitizer and the
-    /// profile, points at the compilers that have it, and exits 3
+    /// profile, points at the compilers that have it, and exits 3; two
+    /// sanitizers that cannot be combined name the profile and both
     /// (`build.md`, "Sanitizers").
     ///
-    /// Mutation: drop a part of the sentence, point at the wrong
-    /// compilers, or give it another exit class; this test fails.
+    /// Mutation: drop a part of either sentence or help, point at the wrong
+    /// compilers, or give either another exit class; this test fails.
     #[test]
     fn a_refused_sanitizer_says_where_it_is_had() {
         let undefined = BuildError::SanitizerNotSupported {
@@ -644,6 +670,33 @@ mod tests {
             address.help().as_deref(),
             Some("use msvc, clang-cl or clang for \"address\", or remove it from the profile")
         );
+        let thread = BuildError::SanitizerNotSupported {
+            compiler: "clang-cl",
+            sanitizer: cuno_toolchain::flags::Sanitizer::Thread,
+            profile: "tsan".into(),
+        };
+        assert_eq!(
+            thread.help().as_deref(),
+            Some(
+                "use clang or gcc on Linux, or Apple Clang on macOS, for \"thread\", or remove it from the profile"
+            )
+        );
+        let both = BuildError::SanitizersIncompatible {
+            sanitizers: [
+                cuno_toolchain::flags::Sanitizer::Address,
+                cuno_toolchain::flags::Sanitizer::Thread,
+            ],
+            profile: "tsan".into(),
+        };
+        assert_eq!(
+            both.to_string(),
+            "`sanitize` in profile `tsan` cannot hold both \"address\" and \"thread\""
+        );
+        assert_eq!(
+            both.help().as_deref(),
+            Some("use one of them in this profile, and the other in a profile of its own")
+        );
+        assert_eq!(both.exit_class(), ExitClass::Setup);
     }
 
     /// What a user reads, and the exit code, for the errors a build

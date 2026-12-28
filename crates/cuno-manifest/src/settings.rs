@@ -1853,17 +1853,17 @@ mod tests {
         assert!(!m.profile_settings(Profile::named("plain")).sanitize.any());
         assert!(!m.profile_settings(Profile::DEV).sanitize.any());
         let err = crate::parse_manifest(
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[profile.dev]\nsanitize = [\"thread\"]\n",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[profile.dev]\nsanitize = [\"memory\"]\n",
             Path::new("Cuno.toml"),
             Path::new("r"),
         )
         .unwrap_err();
         assert!(
             err.message
-                .contains("`profile.dev.sanitize` holds \"thread\"")
+                .contains("`profile.dev.sanitize` holds \"memory\"")
                 && err
                     .message
-                    .contains("which is not one of address, undefined"),
+                    .contains("which is not one of address, undefined, thread"),
             "{err}"
         );
     }

@@ -13,6 +13,57 @@ use super::{Runtime, Sanitizer, Sanitizers};
 use crate::compiler::CompilerKind;
 use crate::{Target, TargetOs};
 
+/// Linux clang's shared sanitizer runtimes, in the directory the driver
+/// reports (`-print-runtime-dir`), with whether each honours a program's
+/// own options (`docs/en/specs/build.md`, "Sanitizers"). A runtime that
+/// does not is not linked shared: a program that asks to stop at its first
+/// error would run on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedSanitizerRuntime {
+    /// The directory.
+    pub dir: PathBuf,
+    /// AddressSanitizer's (`libclang_rt.asan`) honours
+    /// `__asan_default_options`; it also stands for UndefinedBehaviorSanitizer
+    /// alone, which links `libclang_rt.ubsan_standalone`.
+    pub address: bool,
+    /// ThreadSanitizer's (`libclang_rt.tsan`) honours `__tsan_default_options`.
+    pub thread: bool,
+}
+
+/// The shared runtime library a set of sanitizers links on Linux clang, in
+/// the order one wins over another.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SharedRuntime {
+    Address,
+    Thread,
+}
+
+impl SharedSanitizerRuntime {
+    /// The directory, when the runtime that `sanitizers` links can be
+    /// shared with the C runtime `runtime`: ThreadSanitizer's for a set with
+    /// it, which also needs the C runtime's shared libraries (clang links
+    /// none of its unwinder into the shared ThreadSanitizer, and a static
+    /// C runtime hides it: `_Unwind_Backtrace` is then undefined), and
+    /// AddressSanitizer's otherwise. UndefinedBehaviorSanitizer alone links
+    /// its own runtime (`libclang_rt.ubsan_standalone`); AddressSanitizer's
+    /// answer stands for it, as it has since the shared runtime was added
+    /// (`docs/en/specs/build.md`, "Sanitizers").
+    pub fn dir_for(&self, sanitizers: Sanitizers, runtime: Runtime) -> Option<&Path> {
+        // Which shared runtime each sanitizer needs; ThreadSanitizer's holds
+        // UndefinedBehaviorSanitizer too, so it wins over the others.
+        let needs = |sanitizer| match sanitizer {
+            Sanitizer::Thread => SharedRuntime::Thread,
+            Sanitizer::Address | Sanitizer::Undefined => SharedRuntime::Address,
+        };
+        let linked = sanitizers.iter().map(needs).max()?;
+        let usable = match linked {
+            SharedRuntime::Thread => self.thread && runtime == Runtime::Dynamic,
+            SharedRuntime::Address => self.address,
+        };
+        usable.then_some(self.dir.as_path())
+    }
+}
+
 /// What a build does about one compiler's sanitizers for one target and
 /// set, once [`sanitizer_refusal`] has not refused them
 /// (`docs/en/specs/build.md`, "Sanitizers"). Empty when none is asked for.
@@ -40,19 +91,21 @@ pub struct SanitizerSetup {
 
 impl SanitizerSetup {
     /// The setup for `sanitizers` with `kind`, whose driver is `executable`,
-    /// for `target`; `shared_runtime` is the shared runtime directory the
-    /// prepared toolchain found (Linux clang). Looks on disk only when a
-    /// sanitizer is asked for.
+    /// for `target` with the C runtime `runtime`; `shared_runtime` is what the prepared toolchain found
+    /// of Linux clang's shared runtimes, used when the one `sanitizers`
+    /// link can be shared. Looks on disk only when a sanitizer is asked for.
     pub fn new(
         kind: CompilerKind,
         target: Target,
         sanitizers: Sanitizers,
+        runtime: Runtime,
         executable: &Path,
-        shared_runtime: Option<&Path>,
+        shared_runtime: Option<&SharedSanitizerRuntime>,
     ) -> SanitizerSetup {
         if !sanitizers.any() {
             return SanitizerSetup::default();
         }
+        let shared_runtime = shared_runtime.and_then(|r| r.dir_for(sanitizers, runtime));
         let dll_needed =
             target.os() == TargetOs::Windows && sanitizers.contains(Sanitizer::Address);
         let run_dll_dir = dll_needed
@@ -124,8 +177,10 @@ pub(crate) fn sanitize_flag(kind: CompilerKind, sanitizers: Sanitizers) -> Optio
 }
 
 /// Whether `kind` has `sanitizer` for programs that run on `os`: MSVC has no
-/// UndefinedBehaviorSanitizer, and MinGW's GCC ships neither runtime
-/// (`docs/en/specs/build.md`, "Sanitizers").
+/// UndefinedBehaviorSanitizer, MinGW's GCC ships no runtime, and no Windows
+/// compiler has ThreadSanitizer (`docs/en/specs/build.md`, "Sanitizers").
+/// GCC has none for macOS either (its libsanitizer leaves it out), though
+/// cuno does not select GCC on macOS at all (`toolchain.md`).
 fn supported(kind: CompilerKind, os: TargetOs, sanitizer: Sanitizer) -> bool {
     match (sanitizer, kind, os) {
         (Sanitizer::Address, CompilerKind::Gcc, TargetOs::Windows) => false,
@@ -146,13 +201,49 @@ fn supported(kind: CompilerKind, os: TargetOs, sanitizer: Sanitizer) -> bool {
             CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::AppleClang,
             _,
         ) => true,
+        (Sanitizer::Thread, CompilerKind::Msvc | CompilerKind::ClangCl, _) => false,
+        (
+            Sanitizer::Thread,
+            CompilerKind::Clang | CompilerKind::Gcc | CompilerKind::AppleClang,
+            TargetOs::Windows,
+        ) => false,
+        (Sanitizer::Thread, CompilerKind::Gcc, TargetOs::Macos) => false,
+        (Sanitizer::Thread, CompilerKind::Gcc, TargetOs::Linux) => true,
+        (
+            Sanitizer::Thread,
+            CompilerKind::Clang | CompilerKind::AppleClang,
+            TargetOs::Linux | TargetOs::Macos,
+        ) => true,
     }
+}
+
+/// Whether `a` and `b` can be in one program, for any compiler: clang and
+/// GCC both refuse AddressSanitizer with ThreadSanitizer
+/// (`docs/en/specs/build.md`, "Sanitizers"). Every pair is spelled out, no
+/// wildcard, so a new sanitizer must decide each of its pairs here.
+fn combine(a: Sanitizer, b: Sanitizer) -> bool {
+    match (a, b) {
+        (Sanitizer::Address, Sanitizer::Thread) | (Sanitizer::Thread, Sanitizer::Address) => false,
+        (Sanitizer::Address, Sanitizer::Address | Sanitizer::Undefined)
+        | (Sanitizer::Undefined, Sanitizer::Address | Sanitizer::Undefined | Sanitizer::Thread)
+        | (Sanitizer::Thread, Sanitizer::Undefined | Sanitizer::Thread) => true,
+    }
+}
+
+/// Every pair of different sanitizers in `sanitizers`, in the order of
+/// `Sanitizer::ALL`.
+fn pairs(sanitizers: Sanitizers) -> impl Iterator<Item = (Sanitizer, Sanitizer)> {
+    (sanitizers.iter().enumerate())
+        .flat_map(move |(i, a)| sanitizers.iter().skip(i + 1).map(move |b| (a, b)))
 }
 
 /// Why a program cannot be built with a set of sanitizers
 /// (`docs/en/specs/build.md`, "Sanitizers").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SanitizerRefusal {
+    /// Two sanitizers no compiler puts in one program: AddressSanitizer and
+    /// ThreadSanitizer.
+    Incompatible(Sanitizer, Sanitizer),
     /// The compiler has no such sanitizer for the target.
     Unsupported(Sanitizer),
     /// LLVM's UndefinedBehaviorSanitizer for C++ on Windows is built for
@@ -172,6 +263,13 @@ pub fn sanitizer_refusal(
     runtime: Runtime,
     cxx: bool,
 ) -> Option<SanitizerRefusal> {
+    // Whatever the compiler, and before what it lacks, so the message names
+    // the setting rather than the compiler.
+    for (a, b) in pairs(sanitizers) {
+        if !combine(a, b) {
+            return Some(SanitizerRefusal::Incompatible(a, b));
+        }
+    }
     if let Some(sanitizer) = sanitizers
         .iter()
         .find(|s| !supported(kind, target.os(), *s))
@@ -354,14 +452,16 @@ mod tests {
     }
 
     /// Each sanitizer is given or refused for each compiler on each
-    /// system: MSVC has no UndefinedBehaviorSanitizer, MinGW's GCC has
-    /// neither, every other pair has both (`docs/en/specs/build.md`,
-    /// "Sanitizers"). LLVM's UndefinedBehaviorSanitizer for C++ on Windows
+    /// system: MSVC has no UndefinedBehaviorSanitizer, MinGW's GCC has none,
+    /// no Windows compiler has ThreadSanitizer, and the others have all
+    /// (`docs/en/specs/build.md`, "Sanitizers"). LLVM's UndefinedBehaviorSanitizer for C++ on Windows
     /// is refused with the C runtime's DLL unless AddressSanitizer comes
     /// with it.
     ///
     /// Mutations, each failing this test:
     /// - allow `Undefined` for MSVC, or `Address` for Windows GCC
+    /// - allow `Thread` on Windows or for macOS GCC, or refuse it for Linux
+    ///   GCC or Apple Clang
     /// - refuse `Address` for Apple Clang or Linux GCC
     /// - drop the C runtime rule, or apply it to C or outside Windows
     #[test]
@@ -375,6 +475,13 @@ mod tests {
                         (kind, host, sanitizer),
                         (CompilerKind::Gcc, HostOs::Windows, _)
                             | (CompilerKind::Msvc, _, Sanitizer::Undefined)
+                            | (
+                                CompilerKind::Msvc | CompilerKind::ClangCl,
+                                _,
+                                Sanitizer::Thread
+                            )
+                            | (_, HostOs::Windows, Sanitizer::Thread)
+                            | (CompilerKind::Gcc, HostOs::Macos, Sanitizer::Thread)
                     );
                     let one = [sanitizer].into_iter().collect::<Sanitizers>();
                     let refusal = sanitizer_refusal(kind, target, one, Runtime::Static, true);
@@ -418,6 +525,48 @@ mod tests {
                 "{host:?} {kind:?}"
             );
         }
+    }
+
+    /// AddressSanitizer with ThreadSanitizer is refused as incompatible for
+    /// every compiler and system, before what a compiler lacks; the flag
+    /// joins ThreadSanitizer with UndefinedBehaviorSanitizer
+    /// (`docs/en/specs/build.md`, "Sanitizers").
+    ///
+    /// Mutations, each failing this test:
+    /// - allow AddressSanitizer with ThreadSanitizer
+    /// - refuse UndefinedBehaviorSanitizer with ThreadSanitizer
+    /// - check what a compiler lacks first (MSVC then says Unsupported)
+    /// - pair only neighbouring sanitizers
+    #[test]
+    fn address_with_thread_is_refused_for_every_compiler() {
+        use crate::HostOs;
+        // Also when another sanitizer stands between them.
+        let all = Sanitizers::parse(["address", "undefined", "thread"]).unwrap();
+        for host in [HostOs::Windows, HostOs::Linux, HostOs::Macos] {
+            let target = Target::native(host).unwrap();
+            for (kind, set) in CompilerKind::ALL.into_iter().flat_map(|kind| {
+                [Sanitizers::parse(["address", "thread"]).unwrap(), all].map(|set| (kind, set))
+            }) {
+                assert_eq!(
+                    sanitizer_refusal(kind, target, set, Runtime::Static, false),
+                    Some(SanitizerRefusal::Incompatible(
+                        Sanitizer::Address,
+                        Sanitizer::Thread
+                    )),
+                    "{host:?} {kind:?}"
+                );
+            }
+        }
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let racy = Sanitizers::parse(["thread", "undefined"]).unwrap();
+        assert_eq!(
+            sanitizer_refusal(CompilerKind::Clang, linux, racy, Runtime::Dynamic, true),
+            None
+        );
+        assert_eq!(
+            sanitize_flag(CompilerKind::Clang, racy).as_deref(),
+            Some("-fsanitize=undefined,thread")
+        );
     }
 
     /// A profile's sanitizers become one argument, MSVC's spelling for cl;
@@ -607,6 +756,11 @@ mod tests {
     /// - ask for a DLL on macOS, or for UndefinedBehaviorSanitizer alone
     /// - give a recipe the other C runtime's thunk
     /// - give cl's `/Oi` to another compiler
+    /// - share a runtime that does not honour a program's options, or take
+    ///   AddressSanitizer's answer for ThreadSanitizer's
+    /// - require AddressSanitizer's answer for ThreadSanitizer too
+    /// - share ThreadSanitizer's runtime with a static C runtime
+    /// - give a recipe's CMake link the shared runtime regardless
     #[test]
     fn a_setup_holds_each_compiler_s_part_on_each_system() {
         use crate::HostOs;
@@ -618,11 +772,23 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("clang_rt.asan_dynamic-x86_64.dll"), "").unwrap();
         let shared = Path::new("/usr/lib/llvm-18/lib/clang/18/lib/linux");
+        let runtimes = SharedSanitizerRuntime {
+            dir: shared.to_owned(),
+            address: true,
+            thread: true,
+        };
         let address = [Sanitizer::Address].into_iter().collect::<Sanitizers>();
         let windows = Target::native(HostOs::Windows).unwrap();
         let linux = Target::native(HostOs::Linux).unwrap();
         let setup = |kind, target, exe: &str| {
-            SanitizerSetup::new(kind, target, address, &bin.join(exe), Some(shared))
+            SanitizerSetup::new(
+                kind,
+                target,
+                address,
+                Runtime::Dynamic,
+                &bin.join(exe),
+                Some(&runtimes),
+            )
         };
 
         let msvc = setup(CompilerKind::Msvc, windows, "cl.exe");
@@ -675,6 +841,7 @@ mod tests {
             CompilerKind::Clang,
             windows,
             undefined,
+            Runtime::Dynamic,
             &bin.join("clang.exe"),
             None,
         );
@@ -696,7 +863,7 @@ mod tests {
             (CompilerKind::ClangCl, "clang-cl.exe"),
         ] {
             let exe = bare.path().join("bin").join(exe);
-            let without = SanitizerSetup::new(kind, windows, address, &exe, None);
+            let without = SanitizerSetup::new(kind, windows, address, Runtime::Dynamic, &exe, None);
             assert_eq!(
                 (without.run_dll_dir, without.dll_missing),
                 (None, true),
@@ -739,10 +906,83 @@ mod tests {
             CompilerKind::Clang,
             windows,
             Sanitizers::default(),
+            Runtime::Dynamic,
             &bin.join("clang.exe"),
-            Some(shared),
+            Some(&runtimes),
         );
         assert_eq!(none, SanitizerSetup::default());
+
+        // The shared runtime is used only where the one a set links honours
+        // a program's own options: ThreadSanitizer's for a set with it.
+        let thread = [Sanitizer::Undefined, Sanitizer::Thread]
+            .into_iter()
+            .collect::<Sanitizers>();
+        let asan_only = SharedSanitizerRuntime {
+            thread: false,
+            ..runtimes.clone()
+        };
+        let on = |set, runtimes: &SharedSanitizerRuntime| {
+            SanitizerSetup::new(
+                CompilerKind::Clang,
+                linux,
+                set,
+                Runtime::Dynamic,
+                &bin.join("clang"),
+                Some(runtimes),
+            )
+            .driver_link_dir
+        };
+        assert_eq!(on(thread, &asan_only), None);
+        assert_eq!(on(address, &asan_only).as_deref(), Some(shared));
+        assert_eq!(on(thread, &runtimes).as_deref(), Some(shared));
+        let tsan_only = SharedSanitizerRuntime {
+            address: false,
+            ..runtimes.clone()
+        };
+        let undefined = [Sanitizer::Undefined].into_iter().collect::<Sanitizers>();
+        assert_eq!(on(undefined, &tsan_only), None);
+        assert_eq!(on(thread, &tsan_only).as_deref(), Some(shared));
+        // A recipe's CMake link follows the same choice.
+        let cmake_shares = |set, runtimes: &SharedSanitizerRuntime| {
+            SanitizerSetup::new(
+                CompilerKind::Clang,
+                linux,
+                set,
+                Runtime::Dynamic,
+                &bin.join("clang"),
+                Some(runtimes),
+            )
+            .cmake(Runtime::Dynamic)
+            .link
+            .iter()
+            .any(|arg| arg == "-shared-libsan")
+        };
+        assert!(!cmake_shares(thread, &asan_only));
+        assert!(cmake_shares(thread, &runtimes));
+        // ThreadSanitizer with a static C runtime links the static runtime:
+        // the shared one needs the C runtime's shared unwinder.
+        let static_crt = SanitizerSetup::new(
+            CompilerKind::Clang,
+            linux,
+            thread,
+            Runtime::Static,
+            &bin.join("clang"),
+            Some(&runtimes),
+        );
+        assert_eq!(static_crt.driver_link_dir, None);
+        assert_eq!(
+            SanitizerSetup::new(
+                CompilerKind::Clang,
+                linux,
+                address,
+                Runtime::Static,
+                &bin.join("clang"),
+                Some(&runtimes),
+            )
+            .driver_link_dir
+            .as_deref(),
+            Some(shared)
+        );
         assert_eq!(none.cmake(Runtime::Dynamic), CMakeSanitizers::default());
     }
 }

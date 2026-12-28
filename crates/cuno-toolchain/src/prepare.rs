@@ -271,12 +271,11 @@ pub struct Prepared {
     /// `MACOSX_DEPLOYMENT_TARGET` (`docs/en/specs/toolchain.md`, "macOS");
     /// empty elsewhere.
     pub macos_identity: Vec<OsString>,
-    /// Where Linux clang's shared sanitizer runtime is, as the driver
-    /// reports it (`-print-runtime-dir`), when that runtime honours a
-    /// program's own options (`docs/en/specs/build.md`, "Sanitizers"); none
-    /// for any other compiler, or when the runtime is missing or ignores
-    /// them, and the static runtime is linked.
-    pub sanitizer_runtime: Option<PathBuf>,
+    /// Linux clang's shared sanitizer runtimes that honour a program's own
+    /// options (`docs/en/specs/build.md`, "Sanitizers"); none for any other
+    /// compiler, or when no runtime is there or none honours them, and the
+    /// static runtime is linked.
+    pub sanitizer_runtime: Option<crate::flags::SharedSanitizerRuntime>,
 }
 
 impl Prepared {
@@ -625,14 +624,18 @@ fn bundled_include(selected: &Selected, env: &Env, run: &dyn Runner) -> Option<P
     (output.success && resource.is_absolute() && asked.is_dir()).then_some(asked)
 }
 
-/// The directory `driver` names with `-print-runtime-dir`, when it holds
-/// the shared AddressSanitizer runtime under either of LLVM's names
-/// (`libclang_rt.asan-x86_64.so` in `lib/linux`, `libclang_rt.asan.so` in
-/// a per-target directory) and that runtime honours a program's own
-/// options. Asked of the driver, so a wrapper or a link reaches the runtime
-/// the driver links; anything else is none, and the static runtime is
-/// linked as before.
-fn sanitizer_runtime(driver: &Path, env: &Env, run: &dyn Runner) -> Option<PathBuf> {
+/// The shared runtimes in the directory `driver` names with
+/// `-print-runtime-dir`: AddressSanitizer's and ThreadSanitizer's, each
+/// under either of LLVM's names (`libclang_rt.asan-x86_64.so` in
+/// `lib/linux`, `libclang_rt.asan.so` in a per-target directory), each
+/// counted when it honours a program's own options. Asked of the driver,
+/// so a wrapper or a link reaches the runtime the driver links; none when
+/// neither counts, and the static runtime is linked as before.
+fn sanitizer_runtime(
+    driver: &Path,
+    env: &Env,
+    run: &dyn Runner,
+) -> Option<crate::flags::SharedSanitizerRuntime> {
     let env = env.with("LC_ALL", "C".into()).without(&["LANGUAGE"]);
     let cwd = driver.parent().unwrap_or(Path::new("."));
     let output = run
@@ -647,27 +650,39 @@ fn sanitizer_runtime(driver: &Path, env: &Env, run: &dyn Runner) -> Option<PathB
         return None;
     }
     let dir = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    let asan = ["libclang_rt.asan-x86_64.so", "libclang_rt.asan.so"]
+    let honours = |runtime: &str, options: &str| {
+        [
+            format!("libclang_rt.{runtime}-x86_64.so"),
+            format!("libclang_rt.{runtime}.so"),
+        ]
         .iter()
         .map(|name| dir.join(name))
-        .find(|file| file.is_file())?;
-    honours_own_options(&asan, &env, run).then_some(dir)
+        .find(|file| file.is_file())
+        .is_some_and(|file| honours_own_options(&file, options, &env, run))
+    };
+    let address = honours("asan", "__asan_default_options");
+    let thread = honours("tsan", "__tsan_default_options");
+    (address || thread).then_some(crate::flags::SharedSanitizerRuntime {
+        dir,
+        address,
+        thread,
+    })
 }
 
-/// Whether the shared runtime `file` lets a program's own
-/// `__asan_default_options` and `__ubsan_default_options` take the place of
-/// its defaults: its calls to them go through a dynamic relocation, which
+/// Whether the shared runtime `file` lets a program's own `options`
+/// function (`__asan_default_options`, `__tsan_default_options`) take the
+/// place of its defaults: its calls to it go through a dynamic relocation, which
 /// `readelf -rW` lists. A runtime linked with `-Wl,-Bsymbolic-functions`,
 /// as Ubuntu built LLVM before 19.1.6, binds them to its own defaults and
 /// has none, so a program that asks to stop at its first error runs on and
 /// exits 0 (`docs/en/specs/build.md`, "Sanitizers"). No `readelf` reads as
 /// no.
-fn honours_own_options(file: &Path, env: &Env, run: &dyn Runner) -> bool {
+fn honours_own_options(file: &Path, options: &str, env: &Env, run: &dyn Runner) -> bool {
     let args = [std::ffi::OsStr::new("-rW"), file.as_os_str()];
     run.run(Path::new("readelf"), &args, env)
         .is_ok_and(|output| {
             let text = String::from_utf8_lossy(&output.stdout);
-            output.success && text.contains("__asan_default_options")
+            output.success && text.contains(options)
         })
 }
 
@@ -1106,8 +1121,10 @@ End of search list.
         runtime_asked: std::cell::Cell<u32>,
         /// Whether `-print-runtime-dir` fails.
         runtime_fails: bool,
-        /// What `readelf -rW` prints for the runtime.
+        /// What `readelf -rW` prints for AddressSanitizer's runtime.
         relocations: &'static str,
+        /// What it prints for ThreadSanitizer's.
+        tsan_relocations: &'static str,
     }
 
     impl LinuxClang {
@@ -1120,6 +1137,7 @@ End of search list.
                 runtime_asked: Default::default(),
                 runtime_fails: false,
                 relocations: "",
+                tsan_relocations: "",
             }
         }
     }
@@ -1132,9 +1150,17 @@ End of search list.
                 "Clang is asked in its own directory"
             );
             assert_eq!(args[0], OsStr::new("-rW"));
+            // Each runtime answers for itself, so a check that reads the
+            // wrong file is caught.
+            let file = args[1].to_string_lossy();
+            let text = if file.contains("tsan") {
+                self.tsan_relocations
+            } else {
+                self.relocations
+            };
             Ok(crate::Output {
                 success: true,
-                stdout: self.relocations.as_bytes().to_vec(),
+                stdout: text.as_bytes().to_vec(),
                 stderr: Vec::new(),
             })
         }
@@ -1173,17 +1199,20 @@ End of search list.
         }
     }
 
-    /// Linux clang is asked where its shared sanitizer runtime is, and the
-    /// answer is kept only when the AddressSanitizer runtime is there and
-    /// `readelf` lists a relocation for `__asan_default_options`, so a
-    /// program's own options take effect; a runtime without one (Ubuntu's
-    /// clang 18), a failed answer or an empty directory leave none, and
-    /// the static runtime is linked (`docs/en/specs/build.md`,
-    /// "Sanitizers").
+    /// Linux clang is asked where its shared sanitizer runtimes are, and
+    /// each runtime counts only when its file is there, under either of
+    /// LLVM's names, and `readelf` lists a relocation for its own
+    /// `__<runtime>_default_options`, so a program's own options take
+    /// effect; a runtime without one (Ubuntu's clang 18), a failed answer or
+    /// an empty directory leave none, and the static runtime is linked
+    /// (`docs/en/specs/build.md`, "Sanitizers").
     ///
     /// Mutations:
-    /// - keep a runtime without the relocation;
-    /// - keep a directory that holds no runtime, or a failed answer.
+    /// - keep a runtime without the relocation
+    /// - keep a directory that holds no runtime, or a failed answer
+    /// - read AddressSanitizer's file for ThreadSanitizer's answer
+    /// - keep the directory only when AddressSanitizer's runtime counts
+    /// - look for one of the two names only
     ///
     /// Each makes this test fail.
     #[test]
@@ -1194,18 +1223,18 @@ End of search list.
         std::fs::create_dir_all(&dir).unwrap();
         let empty = root.path().join("empty");
         std::fs::create_dir_all(&empty).unwrap();
-        std::fs::write(dir.join("libclang_rt.asan-x86_64.so"), "").unwrap();
-        const HONOURS: &str =
-            "000000123 000000a07 R_X86_64_JUMP_SLOT 0 __asan_default_options + 0\n";
-        let ask = |kind: CompilerKind, runtime: &Path, runtime_fails: bool, relocations| {
+        const ASAN: &str = "000000123 000000a07 R_X86_64_JUMP_SLOT 0 __asan_default_options + 0\n";
+        const TSAN: &str = "000000124 000000a08 R_X86_64_JUMP_SLOT 0 __tsan_default_options + 0\n";
+        let ask = |runtime: &Path, runtime_fails: bool, relocations, tsan_relocations| {
             let run = LinuxClang {
                 runtime: Some(runtime.to_owned()),
                 runtime_fails,
                 relocations,
+                tsan_relocations,
                 ..LinuxClang::answering()
             };
             let selected = Selected {
-                kind,
+                kind: CompilerKind::Clang,
                 executable: "/usr/bin/clang".into(),
                 ..selected(None)
             };
@@ -1218,17 +1247,25 @@ End of search list.
                 &run,
             );
             (
-                prepared.ok().and_then(|p| p.sanitizer_runtime),
+                prepared
+                    .ok()
+                    .and_then(|p| p.sanitizer_runtime)
+                    .map(|r| (r.dir, r.address, r.thread)),
                 run.runtime_asked.get(),
             )
         };
-        assert_eq!(
-            ask(CompilerKind::Clang, &dir, false, HONOURS),
-            (Some(dir.clone()), 1)
-        );
-        assert_eq!(ask(CompilerKind::Clang, &dir, false, "").0, None);
-        assert_eq!(ask(CompilerKind::Clang, &empty, false, HONOURS).0, None);
-        assert_eq!(ask(CompilerKind::Clang, &dir, true, HONOURS).0, None);
+        let found = |address, thread| Some((dir.clone(), address, thread));
+        std::fs::write(dir.join("libclang_rt.asan-x86_64.so"), "").unwrap();
+        assert_eq!(ask(&dir, false, ASAN, ""), (found(true, false), 1));
+        assert_eq!(ask(&dir, false, "", "").0, None);
+        assert_eq!(ask(&empty, false, ASAN, TSAN).0, None);
+        assert_eq!(ask(&dir, true, ASAN, TSAN).0, None);
+        // ThreadSanitizer's runtime, under LLVM's per-target name, answering
+        // for itself: alone it keeps the directory.
+        std::fs::write(dir.join("libclang_rt.tsan.so"), "").unwrap();
+        assert_eq!(ask(&dir, false, ASAN, TSAN).0, found(true, true));
+        assert_eq!(ask(&dir, false, "", TSAN).0, found(false, true));
+        assert_eq!(ask(&dir, false, ASAN, "").0, found(true, false));
     }
 
     /// A Clang building for Linux is asked where its system headers are,

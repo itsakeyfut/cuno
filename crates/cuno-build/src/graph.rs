@@ -131,9 +131,10 @@ pub struct Plan<'a> {
     pub version: Version,
     /// Its driver, which compiles and links.
     pub program: &'a Path,
-    /// Where Linux clang's shared sanitizer runtime is, when it is used
+    /// Linux clang's shared sanitizer runtimes that honour a program's own
+    /// options, which the link uses when the one its set links is among them
     /// (`docs/en/specs/build.md`, "Sanitizers").
-    pub sanitizer_runtime: Option<&'a Path>,
+    pub sanitizer_runtime: Option<&'a cuno_toolchain::flags::SharedSanitizerRuntime>,
     /// The settings a source of each language compiles with.
     pub compile: SettingsFor<'a>,
     /// The settings every link uses.
@@ -870,6 +871,7 @@ pub fn plan(p: &Plan<'_>) -> Graph {
         p.kind,
         layout.target(),
         p.link.1.sanitize,
+        p.link.0.runtime,
         p.program,
         p.sanitizer_runtime,
     )

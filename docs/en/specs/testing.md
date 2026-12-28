@@ -232,7 +232,9 @@ cuno_test("null is refused") {
 
 ### Execution model: running tests together
 
-With `[test] isolation = "batch"` ([Configuration files specification](manifest.md#test)), several tests run one after another in one process. The default is `"process"` (one process per test, as above). When the profile has `coverage = true` ([Coverage](#coverage)), tests run one per process regardless of `isolation`.
+With `[test] isolation = "batch"` ([Configuration files specification](manifest.md#test)), several tests run one after another in one process. The default is `"process"` (one process per test, as above). When the profile has `coverage = true` ([Coverage](#coverage)), and when its `sanitize` holds `"thread"` ([Sanitizers](#sanitizers)), tests run one per process regardless of `isolation`.
+
+- Reason (`"thread"`): ThreadSanitizer reports a race without stopping and exits non-zero at its end. Rerun one test at a time, a race between tests no longer happens, every test passes, and the run would be reported as a success.
 
 - For each test executable, cuno splits the tests into batches, runs each batch in one process, and runs the batches in parallel. The number of batches is at least the number of parallel jobs (or the number of tests, when there are fewer), and the tests are shared out as evenly as possible. A batch holds at most 64 tests, and a batch whose names add up to more than 8,000 characters is split (because of the length limit of a command line on Windows).
 - The result of each test in a batch is read from the result file that the process writes. For cuno's tests, `--exact` is passed to the runtime library several times. For GoogleTest the names are joined with `:` in `--gtest_filter`, for Catch2 with `,` in the test spec, and for doctest with `,` in `--test-case`. A test whose name contains a character that the framework uses as a separator or for filtering and that cannot be escaped (`:`, `*`, `?` and `-` in GoogleTest; `*` and `?` in doctest) is not put in a batch and runs in its own process.
@@ -319,7 +321,7 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 A profile's `sanitize` ([Configuration files specification](manifest.md#profilename)) builds and runs the tests with sanitizers. For example, write `inherits = "dev"` and `sanitize = ["address"]` in `[profile.asan]`, and use it with `cuno test --profile asan`. There is no command-line option.
 
 - Reason: each profile has its own output directory, so objects built with and without sanitizers do not mix, and switching does not rebuild everything. No new rule for where things go is needed either.
-- It works for the tests of every framework. A test that a sanitizer reports and stops fails, like any other crash, and the report appears in the captured standard error. Write part of a sanitizer report (`heap-buffer-overflow` and the like) as the text of `cuno_expect_crash`, and the test can check that the code stops.
+- It works for the tests of every framework. A test that a sanitizer reports and stops fails, like any other crash, and the report appears in the captured standard error. ThreadSanitizer does not stop the test when it reports a data race; the test runs on and returns exit code 66 when it ends, so the test fails. As it does not stop, `cuno_expect_crash` cannot check for a race (the test fails as having run to its end). Write part of a sanitizer report (`heap-buffer-overflow` and the like) as the text of `cuno_expect_crash`, and the test can check that the code stops.
 - For the sanitizers available, their arguments and where the runtime library is put on Windows, see [Build specification](build.md#sanitizers).
 
 ### Coverage
@@ -345,10 +347,12 @@ A profile's `coverage = true` ([Configuration files specification](manifest.md#p
 
 **How instrumentation is added and collected** (the flags are added to the compilation of the test build and to the linking of the test executables):
 
+- Reason (GCC's `-fprofile-update=atomic`): GCC adds to its counts from threads without synchronising. ThreadSanitizer reports that as a race, and a correct test with no race of its own failed (GCC 13). Atomic updates are not reported. Builds without ThreadSanitizer do not get it, so their flags and speed do not change.
+
 | Compiler | Compile | Link | Collection tools |
 |---|---|---|---|
 | clang, clang-cl, Apple Clang | `-fprofile-instr-generate -fcoverage-mapping` | `-fprofile-instr-generate` | `llvm-profdata`, `llvm-cov` |
-| GCC | `--coverage` | `--coverage` | `gcov` |
+| GCC | `--coverage` (and `-fprofile-update=atomic` when `sanitize` holds `"thread"`) | `--coverage` | `gcov` |
 | MSVC | (debug info only) | `/PROFILE /OPT:NOREF` | `Microsoft.CodeCoverage.Console` |
 
 - clang family: every test process is given `target/<profile name>/coverage/raw/%p-%m.profraw` in `LLVM_PROFILE_FILE`, so that each process writes its own file. Afterwards, `llvm-profdata merge` merges them into one, and `llvm-cov export -format=lcov` reads it for all the test executables. The tools are the ones in the same directory as the compiler (for Apple Clang, found with `xcrun --find`).
