@@ -323,12 +323,14 @@ fn generated_library(name: &str, compiler: Compiler) {
         }
         // As strict as a user may make it: C++ without exceptions or RTTI
         // too, which neither the samples nor cuno's test runtime need.
+        // They join the `[build]` table `cuno new` writes.
         let strict = if standard.contains("c++") {
-            "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nexceptions = false\nrtti = false\n"
+            "[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\nexceptions = false\nrtti = false\n"
         } else {
-            "\n[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n"
+            "[build]\nwarnings = \"pedantic\"\nwarnings-as-errors = true\n"
         };
-        std::fs::write(lib.join("Cuno.toml"), format!("{manifest}{strict}")).unwrap();
+        assert!(manifest.contains("[build]\n"), "{at}: {manifest}");
+        std::fs::write(lib.join("Cuno.toml"), manifest.replace("[build]\n", strict)).unwrap();
         // Run in the package, a directory below the project's.
         let cuno = |args: &[&str]| {
             let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));

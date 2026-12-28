@@ -242,6 +242,44 @@ The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fP
 
 - Reason: a static library may be linked into the `.so` of a shared library that depends on it. When objects that are not position-independent (including Ubuntu's GCC and Clang default, `-fPIE`) use global data, the `.so` fails to link with `relocation R_X86_64_PC32 against symbol ... can not be used when making a shared object; recompile with -fPIC` (checked with GCC 13 on Ubuntu 24.04). Where the library will be linked in is not known when it is built, so the flag is always given. `-fvisibility=hidden` is not given because a static library marks nothing public with `<NAME>_API` (it is empty), and hiding would make it unreachable to the users of a `.so` that links it in.
 
+### Hardening
+
+`hardening = "standard"` ([Configuration files specification](manifest.md#build)) gives the following to the compiles of the sources of the root package and of the dependencies cuno builds with it (path dependencies, workspace members). The link and the builds of recipes are not changed.
+
+| Check | MSVC, clang-cl, clang on Windows (MSVC STL) | GCC, clang on Linux (libstdc++) | Apple Clang, clang on macOS (libc++) |
+|---|---|---|---|
+| The standard library's bounds checks (C++) | `_MSVC_STL_HARDENING=1` | `_GLIBCXX_ASSERTIONS` | `_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST` |
+| `_FORTIFY_SOURCE` | none | `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3` | the same |
+| Stack protection | none for cl and clang-cl (`/GS` is on by default); `-fstack-protector-strong` for clang on Windows | `-fstack-protector-strong` | the same |
+
+- The standard library's column is chosen by the standard library the target uses. clang on Windows (the MSVC target) uses the MSVC STL, and MinGW's GCC uses libstdc++. C sources are not given the standard library's define.
+- The MSVC STL's hardening exists from Visual Studio 2022 17.14 (MSVC toolset 14.44, cl 19.44). With an older toolset, `hardening = "standard"` is an error (exit code 3), when writing `compile_commands.json` too.
+
+  ```text
+  error: `hardening = "standard"` needs the MSVC STL of Visual Studio 2022 17.14 or later (cl 19.44); this toolset's cl is <version>
+  help: use Visual Studio 2022 17.14 or later, or set hardening = "none"
+  ```
+
+  - Reason: an older STL ignores the define silently, and a build without the checks succeeds.
+- The root's value is used, not the dependency's `hardening`.
+  - Reason: of the standard library's inline functions, only one copy is linked into a program. If only a dependency is hardened, in a build without optimization the linker keeps the root's copy without the checks, and even an out-of-bounds access inside the dependency does not stop the program (seen with MSVC, clang-cl and clang).
+- When a package defines that standard library's macro (`_MSVC_STL_HARDENING` and the like) itself in `defines` or `flags`, cuno gives none, and its value stands.
+- `_FORTIFY_SOURCE` is given only to an optimized build (`opt-level` other than `0`).
+  - Reason: it does not work in a build without optimization, and glibc warns `_FORTIFY_SOURCE requires compiling with optimization (-O)`, which fails the build under `warnings-as-errors`.
+  - `-U` comes first because a distribution's GCC may define it by default, and defining it again is a warning, which fails the build under `warnings-as-errors`.
+  - The level is the highest, `3`. Ubuntu 24.04's GCC already defines `3` by default for an optimized build, so a lower level would weaken the check.
+  - When a package defines `_FORTIFY_SOURCE` itself in `defines` or `flags` (`-U` included), cuno gives none, and its value stands.
+  - MinGW's GCC before 12 does not support level `3`. MinGW's headers then warn that level `2` is used, which presumably fails the build under `warnings-as-errors` (read in the headers only, not run).
+- clang on Windows (the GNU-style driver), unlike cl and clang-cl, does not protect the stack by default (seen with clang 22).
+- In a profile whose `sanitize` holds `"address"`, `_FORTIFY_SOURCE` is not given.
+  - Reason: AddressSanitizer checks the same functions itself. With both, which of them reports differs by compiler.
+- MSVC's `/sdl` is not given.
+  - Reason: `/sdl` makes the warnings on deprecated functions (`strcpy` and the like) errors, so compiling stops on MSVC alone. Only checks at run time are added, and the result of compiling is not changed. Not using unsafe functions is planned to be checked by a lint rule (#980).
+- How a program a check catches stops differs by compiler. In a test, each fails like any other crash.
+  - The MSVC STL's bounds checks: `__fastfail` with cl (exit code `0xC0000409`), and `__builtin_verbose_trap` with clang-cl and clang (`0xC000001D`, illegal instruction).
+  - libstdc++'s bounds checks, `_FORTIFY_SOURCE` and stack protection: `abort` (`0xC0000409` with MinGW on Windows).
+- libc++'s `_LIBCPP_HARDENING_MODE` exists from libc++ 18, and an older libc++ ignores it silently. Not verified on macOS.
+
 ### Sanitizers
 
 A profile's `sanitize` ([Configuration files specification](manifest.md#profilename)) becomes the following arguments. They are given both when compiling and when linking (with MSVC, only when compiling: `link.exe` chooses the AddressSanitizer libraries from the objects; the differences in linking are below the table).

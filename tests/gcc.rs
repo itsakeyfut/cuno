@@ -227,9 +227,14 @@ fn the_whole_flow_works_with_gcc() {
         let app = parent.path().join("app");
         let manifest = app.join("Cuno.toml");
         let text = std::fs::read_to_string(&manifest).unwrap();
+        // The settings join the `[build]` table `cuno new` writes.
+        assert!(text.contains("[build]\n"), "{text}");
         std::fs::write(
             &manifest,
-            format!("{text}\n[build]\nwarnings = \"all\"\nwarnings-as-errors = true\n"),
+            text.replace(
+                "[build]\n",
+                "[build]\nwarnings = \"all\"\nwarnings-as-errors = true\n",
+            ),
         )
         .unwrap();
         let cuno = |args: &[&str]| {

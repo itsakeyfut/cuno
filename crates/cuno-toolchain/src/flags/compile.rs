@@ -4,7 +4,9 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use super::{BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings};
+use super::{
+    BuildSettings, Hardening, Lang, OptLevel, ProfileSettings, Runtime, Standard, Warnings,
+};
 use crate::compiler::{CompilerKind, Dependencies, Family, Syntax};
 use crate::{Target, TargetOs, ToolchainError, Version, triple};
 
@@ -216,6 +218,18 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
         }
     }
 
+    // build.md, "Hardening": a distribution's GCC may define
+    // `_FORTIFY_SOURCE` itself, and defining it again is a warning.
+    if fortifies(input) {
+        out.push(&["-U_FORTIFY_SOURCE"]);
+    }
+    // cl and clang-cl protect the stack by default (`/GS`). A GNU-style
+    // driver may or may not (Ubuntu's GCC does, clang on Windows does not),
+    // so it is told.
+    if hardened(input) && !msvc_style {
+        out.push(&["-fstack-protector-strong"]);
+    }
+
     let define = if msvc_style { "/D" } else { "-D" };
     for d in defines(input) {
         out.0.push(format!("{define}{d}").into());
@@ -264,7 +278,82 @@ fn defines<'a>(input: &CompileInput<'a>) -> Vec<&'a str> {
     if input.lang == Lang::Cxx && !build.exceptions && input.kind.uses_msvc_stl(input.target) {
         defines.push("_HAS_EXCEPTIONS=0");
     }
+    // build.md, "Hardening": the standard library's bounds checks, named
+    // by the library the target uses, unless the package sets that macro
+    // itself, whose value stands.
+    if hardened(input) && input.lang == Lang::Cxx {
+        let (name, define) = match standard_library(input.kind, input.target) {
+            StandardLibrary::MsvcStl => ("_MSVC_STL_HARDENING", "_MSVC_STL_HARDENING=1"),
+            StandardLibrary::Libstdcxx => ("_GLIBCXX_ASSERTIONS", "_GLIBCXX_ASSERTIONS"),
+            StandardLibrary::Libcxx => (
+                "_LIBCPP_HARDENING_MODE",
+                "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST",
+            ),
+        };
+        if !sets_macro(input, name) {
+            defines.push(define);
+        }
+    }
+    // Level 3, the highest: Ubuntu's GCC already defines 3 for an
+    // optimised build, and a lower one would weaken it.
+    if fortifies(input) {
+        defines.push("_FORTIFY_SOURCE=3");
+    }
     defines
+}
+
+/// Whether `input` is a compile of a package that asks for hardening.
+fn hardened(input: &CompileInput<'_>) -> bool {
+    match input.build.hardening {
+        Hardening::None => false,
+        Hardening::Standard => true,
+    }
+}
+
+/// Whether `input` takes `_FORTIFY_SOURCE`: hardened and optimised (glibc
+/// warns of it at `-O0`, where it does nothing), off the MSVC STL's C
+/// runtime, which has none, not under AddressSanitizer, which checks the
+/// same functions itself, and not where the package sets it itself, whose
+/// level stands (`docs/en/specs/build.md`, "Hardening").
+fn fortifies(input: &CompileInput<'_>) -> bool {
+    hardened(input)
+        && input.profile.opt_level != OptLevel::O0
+        && !input.kind.uses_msvc_stl(input.target)
+        && !input.profile.sanitize.contains(super::Sanitizer::Address)
+        && !sets_macro(input, "_FORTIFY_SOURCE")
+}
+
+/// Whether the package defines or undefines `name` itself, in `defines` or
+/// in its compiler's `flags`; a macro cuno would set then keeps the
+/// package's value, and defining it twice would be a warning.
+fn sets_macro(input: &CompileInput<'_>, name: &str) -> bool {
+    let named = |text: &str| text.split('=').next() == Some(name);
+    (input.build.defines.iter()).any(|d| named(d))
+        || (input.build.flags.iter()).any(|f| {
+            ["-D", "/D", "-U", "/U"]
+                .iter()
+                .any(|p| f.strip_prefix(p).is_some_and(named))
+        })
+}
+
+/// The C++ standard library a compile for `target` uses: the MSVC STL
+/// wherever the compiler uses MSVC's toolset, libc++ on macOS, libstdc++
+/// elsewhere (MinGW's GCC and Linux).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StandardLibrary {
+    MsvcStl,
+    Libstdcxx,
+    Libcxx,
+}
+
+fn standard_library(kind: CompilerKind, target: Target) -> StandardLibrary {
+    if kind.uses_msvc_stl(target) {
+        return StandardLibrary::MsvcStl;
+    }
+    match (kind, target.os()) {
+        (CompilerKind::AppleClang, _) | (_, TargetOs::Macos) => StandardLibrary::Libcxx,
+        (_, TargetOs::Windows | TargetOs::Linux) => StandardLibrary::Libstdcxx,
+    }
 }
 
 /// The include directories a compile of `input` passes with `/I` or `-I`,
@@ -688,6 +777,155 @@ mod tests {
         );
     }
 
+    /// `hardening = "standard"` gives each compile the checks of the
+    /// standard library its target uses, C++ alone the library's define;
+    /// `_FORTIFY_SOURCE=3` (after `-U`) to an optimised compile off the MSVC
+    /// STL's C runtime, not under AddressSanitizer; stack protection to the
+    /// GNU-style drivers, Windows clang included; a macro the package sets
+    /// itself, in `defines` or `flags`, keeps its value; `"none"` gives none
+    /// of them (`docs/en/specs/build.md`, "Hardening").
+    ///
+    /// Mutations, each failing this test:
+    /// - give a target another library's define, or C the C++ define
+    /// - give the MSVC STL `_FORTIFY_SOURCE` or `-U`, give cl or clang-cl
+    ///   stack protection, or leave it off Windows clang
+    /// - give `_FORTIFY_SOURCE` at `-O0`, under AddressSanitizer, without
+    ///   `-U`, at a level below 3, or drop it under another sanitizer
+    /// - drop stack protection under AddressSanitizer
+    /// - override a package's own `_FORTIFY_SOURCE` or library macro, bare,
+    ///   with a value, or written in `flags`
+    /// - harden a `"none"` build
+    #[test]
+    fn hardening_gives_each_library_its_checks() {
+        use crate::flags::Sanitizer;
+        let linux = Target::native(crate::HostOs::Linux).unwrap();
+        let macos = Target::native(crate::HostOs::Macos).unwrap();
+        let case = |target, lang| {
+            let mut c = Case::new();
+            c.target = target;
+            c.lang = lang;
+            c.standard = match lang {
+                Lang::C => Standard::C17,
+                Lang::Cxx => Standard::Cxx20,
+            };
+            c.build.hardening = Hardening::Standard;
+            c.profile.opt_level = OptLevel::O2;
+            c
+        };
+        let has = |flags: &[String], flag: &str| flags.iter().any(|f| f.ends_with(flag));
+        let stl = "_MSVC_STL_HARDENING=1";
+        let glibcxx = "_GLIBCXX_ASSERTIONS";
+        let libcxx = "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST";
+        let fortify = "_FORTIFY_SOURCE=3";
+        let protector = "-fstack-protector-strong";
+        for kind in [
+            CompilerKind::Msvc,
+            CompilerKind::ClangCl,
+            CompilerKind::Clang,
+        ] {
+            let f = case(windows(), Lang::Cxx).flags(kind);
+            assert!(
+                has(&f, stl) && !has(&f, glibcxx) && !has(&f, libcxx),
+                "{kind:?} {f:?}"
+            );
+            assert!(
+                !f.iter().any(|a| a.contains("_FORTIFY_SOURCE")),
+                "{kind:?} {f:?}"
+            );
+            // cl and clang-cl protect the stack by default; Windows clang's
+            // GNU-style driver does not.
+            assert_eq!(
+                has(&f, protector),
+                kind == CompilerKind::Clang,
+                "{kind:?} {f:?}"
+            );
+            assert!(!has(&case(windows(), Lang::C).flags(kind), stl), "{kind:?}");
+            let mut none = case(windows(), Lang::Cxx);
+            none.build.hardening = Hardening::None;
+            let none = none.flags(kind);
+            assert!(
+                !has(&none, stl) && !has(&none, protector),
+                "{kind:?} {none:?}"
+            );
+        }
+        for (kind, target, library) in [
+            (CompilerKind::Gcc, windows(), glibcxx),
+            (CompilerKind::Gcc, linux, glibcxx),
+            (CompilerKind::Clang, linux, glibcxx),
+            (CompilerKind::AppleClang, macos, libcxx),
+            (CompilerKind::Clang, macos, libcxx),
+        ] {
+            let f = case(target, Lang::Cxx).flags(kind);
+            let others = [stl, glibcxx, libcxx].into_iter().filter(|l| *l != library);
+            assert!(has(&f, library), "{kind:?} {f:?}");
+            assert!(others.into_iter().all(|o| !has(&f, o)), "{kind:?} {f:?}");
+            let undefine = f.iter().position(|a| a == "-U_FORTIFY_SOURCE");
+            let define = f.iter().position(|a| a == "-D_FORTIFY_SOURCE=3");
+            assert!(undefine.is_some() && undefine < define, "{kind:?} {f:?}");
+            assert!(has(&f, protector), "{kind:?} {f:?}");
+            let c = case(target, Lang::C).flags(kind);
+            assert!(
+                !has(&c, library) && has(&c, fortify) && has(&c, protector),
+                "{kind:?} {c:?}"
+            );
+            // Not at `-O0`, where glibc warns of it.
+            let mut dev = case(target, Lang::C);
+            dev.profile.opt_level = OptLevel::O0;
+            let dev = dev.flags(kind);
+            assert!(
+                !dev.iter().any(|a| a.contains("_FORTIFY_SOURCE")) && has(&dev, protector),
+                "{kind:?} {dev:?}"
+            );
+            // Not under AddressSanitizer, which checks the same functions;
+            // under the others it stays.
+            let under = |sanitizer| {
+                let mut c = case(target, Lang::C);
+                c.profile.sanitize.insert(sanitizer);
+                c.flags(kind)
+            };
+            let asan = under(Sanitizer::Address);
+            assert!(
+                !asan.iter().any(|a| a.contains("_FORTIFY_SOURCE")) && has(&asan, protector),
+                "{kind:?} {asan:?}"
+            );
+            assert!(has(&under(Sanitizer::Undefined), fortify), "{kind:?}");
+            let mut none = case(target, Lang::Cxx);
+            none.build.hardening = Hardening::None;
+            let none = none.flags(kind);
+            assert!(
+                [stl, glibcxx, libcxx, fortify, protector]
+                    .iter()
+                    .all(|x| !has(&none, x)),
+                "{kind:?} {none:?}"
+            );
+        }
+        // A package's own macros stand, from `defines` or from `flags`.
+        let own = |defines: &[&str], flags: &[&str]| {
+            let mut c = case(linux, Lang::Cxx);
+            c.build.defines = defines.iter().map(|d| (*d).to_owned()).collect();
+            c.build.flags = flags.iter().map(|f| (*f).to_owned()).collect();
+            c.flags(CompilerKind::Gcc)
+        };
+        for f in [
+            own(&["_FORTIFY_SOURCE=1"], &[]),
+            own(&["_FORTIFY_SOURCE"], &[]),
+            own(&[], &["-D_FORTIFY_SOURCE=2"]),
+            own(&[], &["-U_FORTIFY_SOURCE"]),
+        ] {
+            assert!(
+                !has(&f, "-D_FORTIFY_SOURCE=3")
+                    && f.iter().filter(|a| *a == "-U_FORTIFY_SOURCE").count() <= 1,
+                "{f:?}"
+            );
+        }
+        let assertions = own(&["_GLIBCXX_ASSERTIONS=0"], &[]);
+        assert!(!has(&assertions, "-D_GLIBCXX_ASSERTIONS"), "{assertions:?}");
+        let mut msvc = case(windows(), Lang::Cxx);
+        msvc.build.defines = vec!["_MSVC_STL_HARDENING=0".to_owned()];
+        let msvc = msvc.flags(CompilerKind::Msvc);
+        assert!(!has(&msvc, stl), "{msvc:?}");
+    }
+
     /// GCC's coverage counts atomically under ThreadSanitizer, whose
     /// reports would otherwise fail a correct test on the counters' own
     /// updates, and only there: a coverage build without it, a build with
@@ -845,6 +1083,7 @@ mod tests {
         BuildSettings {
             warnings: Warnings::Default,
             warnings_as_errors: false,
+            hardening: crate::flags::Hardening::None,
             defines: vec![],
             include_dirs: vec![],
             links: vec![],

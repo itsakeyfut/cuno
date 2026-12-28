@@ -197,7 +197,7 @@ help: write an absolute path, or a path relative to the current directory
 
 | ファイル | 内容 |
 |---|---|
-| `Cuno.toml` | `[package]` の `name` / `version`（`0.1.0`）と、`--std` の言語のキー（`c-std` か `cxx-std`、両方を指定すれば両方。`--std` がなければ `cxx-std = "c++20"`）。`--compiler` を指定したときだけ `[toolchain]` の `compiler`。指定しなければコンパイラは書かない（自動選択に任せる） |
+| `Cuno.toml` | `[package]` の `name` / `version`（`0.1.0`）と、`--std` の言語のキー（`c-std` か `cxx-std`、両方を指定すれば両方。`--std` がなければ `cxx-std = "c++20"`）。`[build]` の `hardening = "standard"`（新しいプロジェクトは強化した状態から始める。[設定ファイルの仕様](manifest.md#build)）。`--compiler` を指定したときだけ `[toolchain]` の `compiler`。指定しなければコンパイラは書かない（自動選択に任せる） |
 | `src/main.cpp`（C は `src/main.c`） | `src/calc.cpp`（C と、C と C++ の両方では `src/calc.c`）の関数を呼び、結果を出力する `main`。出力は規格に合わせる。C++17 / C++20 は `std::cout << ... << '\n'`、C++23 は `std::println`。ただし標準ライブラリが `std::println` を持たないとき（`__cpp_lib_print` がない。GCC 13 の libstdc++ など）は `std::cout << std::format(...)` を使うよう、サンプル自身が `#if` で分ける。C は `printf` |
 | `src/calc.cpp` / `src/calc.h`（C は `.c` / `.h`。C と C++ の両方なら `.c` / `.h`） | 小さな関数と、そのソース内テスト（[テストの仕様](testing.md)）。C と C++ の両方では、`src/main.cpp` が呼ぶ C の関数で、`src/calc.h` の宣言を `#ifdef __cplusplus` の `extern "C"` で囲む。標準ヘッダ（`math.h` 等）と同じ名前を避ける（`src/` はインクルードパスに入るため、衝突すると標準ライブラリ側の `#include <math.h>` がこちらを読み込んでしまう） |
 | `.gitignore` | `target/`、`.cuno/`、`compile_commands.json`、`.clang-format`、`.clang-tidy`、`/*.sln`（後の 4 つは cuno の生成物。[開発ツールの仕様](dev-tools.md)、[`cuno ide vs`](#cuno-ide-vs)） |
@@ -299,7 +299,7 @@ warning: git init failed: <git の出力>
 
 言語は `--std` で決まり、C と C++ の両方を指定すれば C++（`cuno new` と同じ）。`--std` がなければ、`src/` のソースから決める。C++ のソースが 1 つでもあれば C++（`cxx-std = "c++20"`）、`.c` だけなら C（`c-std = "c17"`）、ソースがなければ C++（`cuno new` と同じ）。
 
-`Cuno.toml` の中身は `cuno new` と同じ（`[package]` の `name` / `version` と、言語のキー。`--compiler` を指定したときだけ `[toolchain]`）。
+`Cuno.toml` の中身は `cuno new` と同じ（`[package]` の `name` / `version` と、言語のキー、`[build]` の `hardening = "standard"`。`--compiler` を指定したときだけ `[toolchain]`）。
 
 `--lib` では、`cuno new --lib` と同じく、ライブラリにできない名前をエラーにする。`Cuno.toml` に `cuno new --lib` と同じ `[lib]` を書き、上の表を次のように読み替える。
 

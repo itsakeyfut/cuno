@@ -936,6 +936,7 @@ impl Manifest {
         let mut out = BuildSettings {
             warnings: Warnings::All,
             warnings_as_errors: false,
+            hardening: cuno_toolchain::flags::Hardening::None,
             defines: Vec::new(),
             include_dirs: Vec::new(),
             links: Vec::new(),
@@ -960,6 +961,9 @@ impl Manifest {
             }
             if let Some(v) = table.warnings_as_errors {
                 out.warnings_as_errors = v;
+            }
+            if let Some(v) = table.hardening {
+                out.hardening = v;
             }
             out.defines.extend(table.defines.iter().flatten().cloned());
             out.include_dirs
@@ -1195,6 +1199,7 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
     let BuildTable {
         warnings,
         warnings_as_errors,
+        hardening: _,
         defines,
         include_dirs,
         links,
@@ -1214,6 +1219,11 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
     BuildTable {
         warnings,
         warnings_as_errors,
+        // The root's: the standard library's inline functions are linked
+        // once into the program, so a dependency hardened apart from the
+        // root keeps whichever copy the linker picks (`manifest.md`,
+        // `hardening`).
+        hardening: root.hardening,
         defines,
         include_dirs,
         links,
@@ -1807,6 +1817,50 @@ mod tests {
         assert_eq!(dep.unity(Os::Linux, Profile::DEV), Some(Vec::new()));
     }
 
+    /// A dependency is hardened as its root is, in every layer, whatever it
+    /// sets itself: the standard library's inline functions are linked once
+    /// into the program (`manifest.md`, `hardening`).
+    ///
+    /// Mutations, each failing this test:
+    /// - keep the dependency's own value
+    /// - take neither (`None`)
+    #[test]
+    fn a_dependency_is_hardened_as_its_root() {
+        use cuno_toolchain::flags::Hardening;
+        let hardening = |root: &str, dep: &str, os: Os, profile: Profile| {
+            let (dep, _) = manifest("dep", dep).as_dependency_of(&manifest("root", root), os);
+            dep.build_settings(os, CompilerName::Gcc, profile).hardening
+        };
+        let standard = "[build]\nhardening = \"standard\"\n";
+        let none = "[build]\nhardening = \"none\"\n";
+        assert_eq!(
+            hardening(standard, none, Os::Linux, Profile::DEV),
+            Hardening::Standard
+        );
+        assert_eq!(
+            hardening("", standard, Os::Linux, Profile::DEV),
+            Hardening::None
+        );
+        assert_eq!(
+            hardening(
+                "[platform.linux.build]\nhardening = \"standard\"\n",
+                "",
+                Os::Linux,
+                Profile::DEV
+            ),
+            Hardening::Standard
+        );
+        assert_eq!(
+            hardening(
+                "[profile.release.build]\nhardening = \"standard\"\n",
+                none,
+                Os::Linux,
+                Profile::RELEASE
+            ),
+            Hardening::Standard
+        );
+    }
+
     /// `coverage` is read and layers as other profile keys do: through
     /// `inherits`, and a later layer turning it off.
     ///
@@ -2044,6 +2098,7 @@ mod tests {
             BuildSettings {
                 warnings: Warnings::All,
                 warnings_as_errors: false,
+                hardening: cuno_toolchain::flags::Hardening::None,
                 defines: vec![],
                 include_dirs: vec![],
                 links: vec![],
@@ -2462,8 +2517,8 @@ mod tests {
         let text = concat!(
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
             "[build]\ninclude-dirs = [\"i1\"]\nlinks = [\"l1\"]\nlib-dirs = [\"d1\"]\nlink-flags = [\"f1\"]\nwarnings-as-errors = true\nexceptions = false\n",
-            "[platform.windows.build]\ninclude-dirs = [\"i2\"]\nlinks = [\"l2\"]\nlib-dirs = [\"d2\"]\nlink-flags = [\"f2\"]\n",
-            "[profile.dev.build]\ninclude-dirs = [\"i3\"]\nwarnings-as-errors = false\nexceptions = true\n",
+            "[platform.windows.build]\ninclude-dirs = [\"i2\"]\nlinks = [\"l2\"]\nlib-dirs = [\"d2\"]\nlink-flags = [\"f2\"]\nhardening = \"standard\"\n",
+            "[profile.dev.build]\ninclude-dirs = [\"i3\"]\nwarnings-as-errors = false\nexceptions = true\nhardening = \"none\"\n",
         );
         let m = crate::parse_manifest(text, Path::new("Cuno.toml"), Path::new("r"))
             .unwrap()
@@ -2476,7 +2531,15 @@ mod tests {
         assert_eq!(dev.link_flags, ["f1", "f2"]);
         assert!(!dev.warnings_as_errors);
         assert!(dev.exceptions);
+        // The profile's own overrides the platform's, which overrides none.
+        assert_eq!(dev.hardening, cuno_toolchain::flags::Hardening::None);
+        let windows_release = m.build_settings(Os::Windows, CompilerName::Msvc, Profile::RELEASE);
+        assert_eq!(
+            windows_release.hardening,
+            cuno_toolchain::flags::Hardening::Standard
+        );
         let release = m.build_settings(Os::Linux, CompilerName::Msvc, Profile::RELEASE);
+        assert_eq!(release.hardening, cuno_toolchain::flags::Hardening::None);
         assert!(release.warnings_as_errors);
         assert!(!release.exceptions);
         assert_eq!(release.include_dirs, [r.join("i1")]);

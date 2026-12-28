@@ -11,6 +11,7 @@ cuno makes the checks that compilers, sanitizers and static analysis tools alrea
 | Check | Settings and command | Catches | Does not catch |
 |---|---|---|---|
 | Compiler warnings | `warnings` and `warnings-as-errors` in `[build]`, `cuno build` | Mistakes the compiler finds in the source and warns about. `warnings-as-errors = true` turns warnings into build failures | Mistakes that show only when the program runs. Which warnings are issued depends on the compiler and the value of `warnings`, and some GCC warnings appear only in optimized builds |
+| Hardening at run time | `hardening = "standard"` in `[build]` (written by `cuno new`), `cuno build` | Out-of-bounds accesses through the standard library (a `std::vector`'s `[]` and the like), buffer overflows in the functions `_FORTIFY_SOURCE` checks, and a smashed stack. It works in release builds too, and stops the program when it finds one | Accesses that do not go through the standard library (raw pointers and arrays). `_FORTIFY_SOURCE` works only in optimized builds and is not in MSVC's C runtime. The root's value applies to dependencies too, and recipes are not hardened |
 | AddressSanitizer | `sanitize = ["address"]` in a profile, `cuno test --profile <name>` | Out-of-bounds accesses, use after free and so on, on the paths that run. When it finds one, it stops the program and the test fails | Paths that do not run. Data races. Not available with MinGW GCC |
 | UndefinedBehaviorSanitizer | `sanitize = ["undefined"]` | Undefined behavior such as signed integer overflow on the paths that run. Its first report stops the program, and the test fails | Paths that do not run. Not available with MSVC or MinGW GCC |
 | ThreadSanitizer | `sanitize = ["thread"]` | Reports data races on the paths that run. If anything is reported, the test fails when it finishes | Paths that do not run. Available only with clang and GCC on Linux and Apple Clang on macOS, and cannot be combined with `"address"` |
@@ -18,6 +19,7 @@ cuno makes the checks that compilers, sanitizers and static analysis tools alrea
 | Formatting | `[fmt]`, `cuno fmt --check` | Departures from the chosen style | No safety-related mistakes. It exists to keep a team's code written the same way |
 | Tests and coverage | `cuno test`, `coverage = true` in a profile | Behavior that contradicts the checks written in tests. Coverage shows the lines the tests did not run | What the tests do not check. Coverage does not tell whether the lines that ran behave correctly |
 
+- The flags hardening gives, and where it cannot be used (an old MSVC toolset), are in the [Build specification](../specs/build.md#hardening).
 - What each sanitizer finds is in the `sanitize` table of the [Configuration files specification](../specs/manifest.md#profilename), and the compilers and combinations that are available are in the [Build specification](../specs/build.md#sanitizers).
 - Sanitizers find mistakes by running a program built with instrumentation, so they do not find mistakes on paths the tests do not take. A test that a sanitizer reports and stops fails like any other crash ([Testing specification](../specs/testing.md#sanitizers)).
 - Which warnings are issued is decided by the compiler flags for each value of `warnings` ([Build specification](../specs/build.md#settings-and-flags)).
@@ -31,6 +33,7 @@ Add a sanitizer profile to `Cuno.toml` ([Configuration files specification](../s
 ```toml
 [build]
 warnings-as-errors = true
+hardening = "standard"
 
 [lint]
 deny = ["bugprone-*"]          # makes cuno lint fail on any finding
@@ -73,5 +76,4 @@ There is no command that runs them all at once. Each command reports failure thr
 
 ## Planned
 
-- Runtime hardening (standard library bounds checks, `_FORTIFY_SOURCE`, stack protection) configured with `[build] hardening`: planned (M12, #979).
 - Named coding rules (`[lint] rules`): planned (M12, #980).

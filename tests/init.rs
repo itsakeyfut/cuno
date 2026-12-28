@@ -138,7 +138,7 @@ fn the_language_comes_from_the_sources_unless_given() {
 /// empty directory the C++ sample; this test fails.
 #[test]
 fn a_c_and_a_cxx_standard_are_both_written() {
-    let both = "cxx-std = \"c++20\"\nc-std = \"c17\"\n";
+    let both = "cxx-std = \"c++20\"\nc-std = \"c17\"\n\n[build]\nhardening = \"standard\"\n";
     let p = Project::new()
         .file("src/bin/app.cpp", "int main() { return 0; }\n")
         .file("src/more.c", "int more(void) { return 0; }\n");
@@ -667,7 +667,7 @@ fn lib_makes_a_library_package_or_a_manifest_for_one() {
     assert_eq!(files(sources.path()), ["Cuno.toml", "src/add.c"]);
     let manifest = read(&sources.path().join("Cuno.toml"));
     assert!(
-        manifest.ends_with("\n[lib]\nkind = \"static\"\n"),
+        manifest.ends_with("\n[lib]\nkind = \"static\"\n\n[build]\nhardening = \"standard\"\n"),
         "{manifest}"
     );
     let build = sources.cuno(&["-q", "build", "--compiler", HOST.0]);

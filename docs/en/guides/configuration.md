@@ -17,7 +17,7 @@ This page covers what to write in `Cuno.toml` and how, and how settings per comp
 
 ## `Cuno.toml` basics
 
-The `Cuno.toml` that `cuno new` writes holds only the package's name, version and standard. Any other item that is not written takes its default value ([Configuration files specification](../specs/manifest.md#package)).
+The `Cuno.toml` that `cuno new` writes holds only the package's name, version and standard, and `hardening = "standard"` in `[build]`. Any other item that is not written takes its default value ([Configuration files specification](../specs/manifest.md#package)).
 
 ```toml
 [package]

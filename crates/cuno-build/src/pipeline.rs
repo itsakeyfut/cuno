@@ -95,8 +95,7 @@ fn compile_commands(
         };
         // Described with the dev profile (build.md, "Output"), refused
         // where a build with it would be.
-        let checked =
-            preflight(tool.selected.kind, target, package, Profile::DEV).map_err(named)?;
+        let checked = preflight(tool.selected, target, package, Profile::DEV).map_err(named)?;
         let generated = editor_rules(package, target_dir, host, target, members).map_err(named)?;
         let sources = sources::accepted(
             package.root(),
@@ -873,7 +872,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     } = *request;
     let (root, manifest) = (package.root(), &package.manifest);
     let tool = &request.toolchain;
-    let checked = preflight(tool.selected.kind, target, package, profile)?;
+    let checked = preflight(tool.selected, target, package, profile)?;
     let test = match goal {
         Goal::Build | Goal::Check { .. } | Goal::Run { .. } | Goal::Bench => false,
         Goal::Test => true,
@@ -3872,7 +3871,7 @@ pub(crate) mod tests {
             )
             .map(|_| ())
             .unwrap_err();
-            let build = preflight(tool.selected.kind, target, &package, Profile::DEV)
+            let build = preflight(tool.selected, target, &package, Profile::DEV)
                 .map(|_| ())
                 .unwrap_err();
             assert_eq!(editors.to_string(), build.to_string());
@@ -3958,6 +3957,52 @@ pub(crate) mod tests {
         };
         assert!(header(Profile::RELEASE));
         assert!(!header(Profile::DEV));
+    }
+
+    /// compile_commands.json refuses a hardened package on an MSVC STL too
+    /// old for it, as the build does (`build.md`, "Hardening").
+    ///
+    /// Mutation: give compile_commands.json's `preflight` a compiler with no
+    /// toolset known; this test fails.
+    #[test]
+    fn the_editors_files_refuse_hardening_on_an_old_stl() {
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let cl = Version::find_in("19.43.34808").unwrap();
+        let selected: &'static Selected = Box::leak(Box::new(Selected {
+            kind: CompilerKind::Msvc,
+            executable: PathBuf::from("cl.exe"),
+            version: cl,
+            msvc: Some(cuno_toolchain::msvc::MsvcToolset {
+                dir: PathBuf::from("VC/Tools/MSVC/14.43.34808"),
+                cl_version: cl,
+            }),
+            source: cuno_toolchain::select::Source::CommandLine,
+        }));
+        let tool = Toolchain {
+            sanitizer_runtime: None,
+            selected,
+            env: &env,
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
+            include: Vec::new(),
+            bundled_include: None,
+            identity: vec![OsString::from("19.43")],
+        };
+        let (root, manifest) = package_with("[build]\nhardening = \"standard\"\n", &[]);
+        let package = ResolvedPackage::new(root.path(), manifest);
+        let target_dir = cuno_manifest::OutputDir::for_tests(root.path().join("target"));
+        let written = write_compile_commands_of(
+            &package,
+            &target_dir,
+            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
+            &tool,
+            Path::new(BUNDLED),
+        );
+        assert!(
+            matches!(written, Err(BuildError::HardeningNeedsNewerStl { .. })),
+            "{written:?}"
+        );
+        assert!(!root.path().join(compdb::FILE).exists());
     }
 
     /// When a build cannot be planned, a failure to write

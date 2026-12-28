@@ -242,7 +242,7 @@ fn what_choosing_members_refuses() {
     assert_eq!(outside.code, Some(2), "{}", outside.stderr);
 }
 
-/// Members built together that disagree on `runtime` for a dependency
+/// Members built together that disagree on `exceptions` for a dependency
 /// they share, or both make an executable of one name, are refused before
 /// anything is built (`docs/en/specs/manifest.md`, "What is shared"). The
 /// workspace's compile_commands.json is still written first
@@ -256,14 +256,17 @@ fn members_that_cannot_share_a_build_are_refused() {
     let Some(name) = compiler() else { return };
     let p = three().file(
         "editor/Cuno.toml",
-        "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[build]\nruntime = \"static\"\n\n[dependencies]\nengine = { path = \"../engine\" }\n",
+        // `exceptions` rather than `runtime`: macOS refuses a static
+        // runtime before the members are compared, compile_commands.json
+        // included (`build.md`, "Linking").
+        "[package]\nname = \"editor\"\nversion = \"0.1.0\"\n\n[build]\nexceptions = false\n\n[dependencies]\nengine = { path = \"../engine\" }\n",
     );
     let differ = cuno_in(&p, ".", &["build", "--compiler", name]);
     assert_eq!(differ.code, Some(3), "{}", differ.stderr);
     assert!(
         differ
             .stderr
-            .contains("both use `engine`, but would build it with `runtime`"),
+            .contains("both use `engine`, but would build it with `exceptions`"),
         "{}",
         differ.stderr
     );

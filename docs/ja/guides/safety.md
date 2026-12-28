@@ -11,6 +11,7 @@ cuno は、コンパイラ、サニタイザ、静的解析のツールがすで
 | 検査 | 設定とコマンド | 捕まえるもの | 捕まえないもの |
 |---|---|---|---|
 | コンパイラの警告 | `[build]` の `warnings`・`warnings-as-errors`、`cuno build` | コンパイラがソースから見つけて警告する誤り。`warnings-as-errors = true` で、警告をビルドの失敗にする | 実行してはじめてわかる誤り。どの警告を出すかはコンパイラと `warnings` の値で決まり、GCC の一部の警告は最適化したビルドでしか出ない |
+| 実行時の強化 | `[build]` の `hardening = "standard"`（`cuno new` が書く）、`cuno build` | 標準ライブラリの範囲外のアクセス（`std::vector` の `[]` など）、`_FORTIFY_SOURCE` が調べる関数でのバッファのあふれ、スタックの破壊。リリースのビルドでも働き、見つけたらプログラムを止める | 標準ライブラリを通らないアクセス（生のポインタや配列）。`_FORTIFY_SOURCE` は最適化したビルドでだけ働き、MSVC の C ランタイムにはない。ルートの値が依存にも効き、レシピは強化しない |
 | AddressSanitizer | プロファイルの `sanitize = ["address"]`、`cuno test --profile <名前>` | 実行した経路での、範囲外のアクセスや解放した後の使用など。見つけたらプログラムを止め、テストは失敗する | 実行しなかった経路。データ競合。MinGW の GCC では使えない |
 | UndefinedBehaviorSanitizer | `sanitize = ["undefined"]` | 実行した経路での、符号付き整数のあふれなどの未定義動作。最初の報告でプログラムを止め、テストは失敗する | 実行しなかった経路。MSVC と MinGW の GCC では使えない |
 | ThreadSanitizer | `sanitize = ["thread"]` | 実行した経路でのデータ競合を報告する。報告があれば、テストは終わったときに失敗する | 実行しなかった経路。Linux の clang と GCC、macOS の Apple Clang でだけ使え、`"address"` とは一緒に使えない |
@@ -18,6 +19,7 @@ cuno は、コンパイラ、サニタイザ、静的解析のツールがすで
 | 整形 | `[fmt]`、`cuno fmt --check` | 決めたスタイルからの外れ | 安全に関わる誤りは捕まえない。チームの書き方をそろえるためのもの |
 | テストとカバレッジ | `cuno test`、プロファイルの `coverage = true` | テストに書いた確かめに反する動き。カバレッジは、テストが実行しなかった行を示す | テストに書いていないこと。実行した行が正しく動くかどうかは、カバレッジではわからない |
 
+- 実行時の強化が渡すフラグと、使えないとき（古い MSVC のツールセット）は [ビルドの仕様](../specs/build.md#ハードニング) にあります。
 - 各サニタイザが何を見つけるかは [設定ファイルの仕様](../specs/manifest.md#profilename) の `sanitize` の表に、使えるコンパイラと組み合わせは [ビルドの仕様](../specs/build.md#サニタイザ) にあります。
 - サニタイザは、検査を入れてビルドしたプログラムを実行して誤りを見つけるので、テストが通らない経路の誤りは見つけません。サニタイザが報告して止めたテストは、ほかのクラッシュと同じく失敗になります（[テストの仕様](../specs/testing.md#サニタイザ)）。
 - どの警告を出すかは、`warnings` の値ごとのコンパイラのフラグで決まります（[ビルドの仕様](../specs/build.md#設定とフラグの対応)）。
@@ -31,6 +33,7 @@ cuno は、コンパイラ、サニタイザ、静的解析のツールがすで
 ```toml
 [build]
 warnings-as-errors = true
+hardening = "standard"
 
 [lint]
 deny = ["bugprone-*"]          # 指摘があれば cuno lint を失敗させる
@@ -73,5 +76,4 @@ test result: FAILED. 0 passed; 1 failed; 0 skipped; finished in 0.04s
 
 ## 予定
 
-- 実行時の強化（標準ライブラリの範囲の検査、`_FORTIFY_SOURCE`、スタックの保護）を `[build] hardening` で設定する: 予定（M12、#979）。
 - 名前の付いたコーディングルール（`[lint] rules`）: 予定（M12、#980）。

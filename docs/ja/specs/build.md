@@ -242,6 +242,44 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 
 - 理由: static のライブラリは、それに依存する shared のライブラリの `.so` に取り込まれることがある。位置独立でないオブジェクト（Ubuntu の GCC・Clang の既定の `-fPIE` を含む）がグローバルなデータを使うと、`.so` のリンクが `relocation R_X86_64_PC32 against symbol ... can not be used when making a shared object; recompile with -fPIC` で失敗する（Ubuntu 24.04 の GCC 13 で確認）。どこに取り込まれるかはライブラリのビルドでは決まらないので、いつも付ける。`-fvisibility=hidden` を付けないのは、static のライブラリは `<NAME>_API` で公開を示さず（空）、隠すと、それを取り込んだ `.so` を通して使う側から見えなくなるため。
 
+### ハードニング
+
+`hardening = "standard"`（[設定ファイルの仕様](manifest.md#build)）は、ルートのパッケージと、cuno がそれと一緒にビルドする依存（パス依存、ワークスペースのメンバー）のソースのコンパイルに次を渡す。リンクと、レシピのビルドは変えない。
+
+| 検査 | MSVC・clang-cl・Windows の clang（MSVC STL） | GCC・Linux の clang（libstdc++）| Apple Clang・macOS の clang（libc++） |
+|---|---|---|---|
+| 標準ライブラリの範囲の検査（C++） | `_MSVC_STL_HARDENING=1` | `_GLIBCXX_ASSERTIONS` | `_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST` |
+| `_FORTIFY_SOURCE` | なし | `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3` | 同左 |
+| スタックの保護 | cl と clang-cl はなし（`/GS` が既定で有効）。Windows の clang は `-fstack-protector-strong` | `-fstack-protector-strong` | 同左 |
+
+- 標準ライブラリの列は、ターゲットで使う標準ライブラリで選ぶ。Windows の clang（MSVC のターゲット）は MSVC STL、MinGW の GCC は libstdc++ を使う。C のソースには標準ライブラリの定義を渡さない。
+- MSVC STL の強化は、Visual Studio 2022 17.14（MSVC のツールセット 14.44、cl 19.44）からある。それより古いツールセットでは、`hardening = "standard"` はエラー（終了コード 3）。`compile_commands.json` を書くときも同じ。
+
+  ```text
+  error: `hardening = "standard"` needs the MSVC STL of Visual Studio 2022 17.14 or later (cl 19.44); this toolset's cl is <バージョン>
+  help: use Visual Studio 2022 17.14 or later, or set hardening = "none"
+  ```
+
+  - 理由: 古い STL はこの定義を黙って無視し、検査のないビルドが成功する。
+- 依存の `hardening` ではなく、ルートの値を使う。
+  - 理由: 標準ライブラリのインライン関数は、プログラムの中で 1 つのコピーだけがリンクされる。依存だけを強化すると、最適化しないビルドでは、リンカーがルートの検査のないコピーを残し、依存の中の範囲外のアクセスでも止まらない（MSVC、clang-cl、clang で確認）。
+- パッケージが、その標準ライブラリのマクロ（`_MSVC_STL_HARDENING` など）を `defines` か `flags` で自分で定義したときは、cuno は付けず、その値のままにする。
+- `_FORTIFY_SOURCE` は、最適化したビルド（`opt-level` が `0` でない）にだけ付ける。
+  - 理由: 最適化しないビルドでは働かず、glibc は `_FORTIFY_SOURCE requires compiling with optimization (-O)` と警告するので、`warnings-as-errors` ではビルドが失敗する。
+  - `-U` を先に付けるのは、ディストリビューションの GCC が既定で定義していることがあり、定義し直すと警告になり、`warnings-as-errors` ではビルドが失敗するため。
+  - 水準は最も高い `3`。Ubuntu 24.04 の GCC は、最適化したビルドで既定で `3` を定義するので、それより低い水準を付けると、検査を弱めることになる。
+  - パッケージが `_FORTIFY_SOURCE` を `defines` か `flags` で自分で定義したとき（`-U` も含む）は、cuno は付けず、その値のままにする。
+  - MinGW の GCC 12 より前は水準 `3` に対応しない。MinGW のヘッダは「水準 `2` を使う」と警告するので、`warnings-as-errors` ではビルドが失敗すると思われる（ヘッダで読んだだけで、動かしては確かめていない）。
+- Windows の clang（GNU 形式のドライバー）は、cl や clang-cl と違い、既定ではスタックを保護しない（clang 22 で確認）。
+- `sanitize` が `"address"` を含むプロファイルでは、`_FORTIFY_SOURCE` を付けない。
+  - 理由: AddressSanitizer が同じ関数を自分で調べる。両方を付けると、どちらの報告になるかがコンパイラごとに変わる。
+- MSVC の `/sdl` は付けない。
+  - 理由: `/sdl` は非推奨の関数（`strcpy` など）の警告をエラーにするので、MSVC でだけコンパイルが止まる。実行時の検査だけを足し、コンパイルの結果は変えない。安全でない関数を使わないことは、lint のルールで確かめる予定（#980）。
+- 検査に引っかかったプログラムの止まり方は、コンパイラごとに違う。テストでは、どれもほかのクラッシュと同じく失敗になる。
+  - MSVC STL の範囲の検査: cl では `__fastfail`（終了コード `0xC0000409`）、clang-cl と clang では `__builtin_verbose_trap`（`0xC000001D`、illegal instruction）。
+  - libstdc++ の範囲の検査、`_FORTIFY_SOURCE`、スタックの保護: `abort`（Windows の MinGW では `0xC0000409`）。
+- libc++ の `_LIBCPP_HARDENING_MODE` は libc++ 18 からで、それより古い libc++ は黙って無視する。macOS では確かめていない。
+
 ### サニタイザ
 
 プロファイルの `sanitize`（[設定ファイルの仕様](manifest.md#profilename)）を、次の引数にする。コンパイルとリンクの両方に付ける（MSVC はコンパイルだけ。`link.exe` はオブジェクトから AddressSanitizer のライブラリを選ぶ。リンクの違いは表の下）。
