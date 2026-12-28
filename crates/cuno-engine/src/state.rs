@@ -87,8 +87,9 @@ pub enum NotRecorded {
     /// (`docs/en/specs/build.md`, "Deciding what changed"). All of them are
     /// kept, so the error can name each one.
     DatedAhead(Vec<PathBuf>),
-    /// Anything else: an input that changed while the step ran, one that
-    /// cannot be read or written in the record, or a failed write.
+    /// Anything else: an input that changed while the step ran or since
+    /// the build first saw it, one that cannot be read or written in the
+    /// record, or a failed write.
     Other(io::Error),
 }
 
@@ -324,9 +325,11 @@ pub struct Records {
     paths: Mutex<Interner>,
     /// The stamp known of each path, by number.
     known: Mutex<Vec<Option<Stamp>>>,
-    /// Each file as the build first saw it: a file is stat'ed once per
-    /// build, and every check judges it by that (`build.md`, "Deciding
+    /// Each file as the build first saw it: every check of whether a step
+    /// runs judges a file by one stat per build (`build.md`, "Deciding
     /// what changed", "Deciding by the state at the start of the build").
+    /// Recording a step that ran stats its inputs once more, to compare
+    /// them with this view.
     /// A file a step of this build writes is first looked at after it is
     /// written: a step is checked only once the steps it waits for are
     /// done, so what it reads of theirs is already written. Should the
@@ -592,10 +595,12 @@ impl Records {
 
     /// Records that `step`, started at `started`, succeeded having read
     /// `inputs` and `built`, the outputs of the steps it waited for. The
-    /// step is left unrecorded, and so runs again, in two cases. One is an
-    /// input that may have been modified while it ran, since the compiler
-    /// may have read either version (`docs/en/specs/build.md`, "Deciding
-    /// what changed"). The other is a path the record cannot hold. A step is
+    /// step is left unrecorded, and so runs again, in three cases. One is
+    /// an input that may have been modified while it ran, since the
+    /// compiler may have read either version (`docs/en/specs/build.md`,
+    /// "Deciding what changed"). Another is an input whose time or size now
+    /// differs from what the build first saw, which the record would
+    /// otherwise hold. The third is a path the record cannot hold. A step is
     /// never judged up to date on inputs it may not have read. `built` is judged by cuno's
     /// clock with no margin: this build finished writing them before the
     /// step started, so nobody's edit can race it.
@@ -615,7 +620,8 @@ impl Records {
     }
 
     /// Writes `step`'s record. When `started` is given, an input modified
-    /// while the step ran ([`changed_during`]) is refused, as are the
+    /// while the step ran ([`changed_during`]) is refused, as is one that
+    /// differs from the build's first view of it, and so are the
     /// same-named files its search could find. When any of them is dated
     /// after now, the error is [`NotRecorded::DatedAhead`], naming all of
     /// them. The record is written next to the old one and then renamed
@@ -629,16 +635,20 @@ impl Records {
         let during = |read: Read, modified: u128| {
             started.is_some_and(|started| changed_during(started, read, modified))
         };
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
         // Every refused file is looked at, so all those dated ahead are
-        // named at once rather than one per build.
+        // named at once rather than one per build. The clock is read at
+        // each refusal, after the file's stat: one read before the loop
+        // would take a file saved since for one dated ahead.
         let mut ahead = Vec::new();
         let mut changed = None;
-        let mut refuse = |path: &Path, modified: Option<u128>, why: &'static str| match modified {
-            Some(modified) if modified > now => ahead.push(path.to_owned()),
-            _ => changed = Some(why),
+        let mut refuse = |path: &Path, modified: Option<u128>, why: &'static str| {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            match modified {
+                Some(modified) if modified > now => ahead.push(path.to_owned()),
+                _ => changed = Some(why),
+            }
         };
         let mut text = format!("{HEADER}\ncommand {:016x}\n", self.command(step));
         let mut seen = std::collections::HashSet::new();
@@ -658,19 +668,20 @@ impl Records {
                 );
                 continue;
             }
-            // The stamp is the build's first view of the input. A step that
-            // ran may have read another version, edited after that view and
-            // even changed back as it ran, whose time the first view cannot
-            // show; the input is stat'ed again and must still match it
-            // (`docs/en/specs/build.md`, "Deciding what changed"). What this
-            // build wrote before the step is not re-read.
+            // The stamp holds the build's first view of the input. The input
+            // may have been edited after that view and changed back while
+            // the step ran. The first-seen time is then older than the step,
+            // so the check above passes it, and only a new stat shows the
+            // change (`docs/en/specs/build.md`, "Deciding what changed").
+            // An output of a step this one waited for is not stat'ed again:
+            // this build wrote it before the step, so no edit races it.
             if started.is_some() && matches!(read, Read::Input) {
                 self.stats.fetch_add(1, Ordering::Relaxed);
-                let now = read_meta(path)?;
-                if now.modified != stamp.modified || now.size != stamp.size {
+                let current = read_meta(path)?;
+                if current.modified != stamp.modified || current.size != stamp.size {
                     refuse(
                         path,
-                        Some(now.modified),
+                        Some(current.modified),
                         "an input changed after the build first saw it",
                     );
                     continue;
@@ -1151,7 +1162,7 @@ impl Records {
         self.stamp_of(self.id(path), path)
     }
 
-    /// `path`, numbered `id`, as it is now. Its content is hashed only when
+    /// `path`, numbered `id`, as the build first saw it ([`Records::meta_of`]). Its content is hashed only when
     /// its time or size differs from what is known of it.
     fn stamp_of(&self, id: PathId, path: &Path) -> io::Result<Stamp> {
         let meta = self.meta_of(id, path)?;
@@ -1601,7 +1612,10 @@ mod tests {
     ///
     /// Mutations, each failing this test:
     /// - compare against the first view instead of a new stat
-    /// - leave out the new stat
+    /// - leave out the new stat, or its size comparison
+    /// - refuse only a newer time
+    /// - pass no time, or the first view's, to `refuse` (dated ahead lost)
+    /// - keep the first view when the new stat fails
     /// - stat built inputs again too
     /// - stat again on the scan path
     #[test]
@@ -1616,6 +1630,43 @@ mod tests {
         let refused = records.record(&case.step, std::slice::from_ref(&case.input), &[], later());
         assert!(refused.is_err(), "the reverted save is recorded");
         assert!(!fresh().up_to_date(&case.step), "the step must run again");
+
+        // Another size, the time kept.
+        let (case, _) = recorded();
+        let records = fresh();
+        records.stamp(&case.input).unwrap();
+        fs::write(&case.input, "int a, longer;").unwrap();
+        set_time(&case.input, 1_000);
+        let changed = records.record(&case.step, std::slice::from_ref(&case.input), &[], later());
+        assert!(changed.is_err(), "a size change is recorded");
+
+        // Gone since the first view.
+        let (case, _) = recorded();
+        let records = fresh();
+        records.stamp(&case.input).unwrap();
+        fs::remove_file(&case.input).unwrap();
+        let gone = records.record(&case.step, std::slice::from_ref(&case.input), &[], later());
+        assert!(gone.is_err(), "a deleted input is recorded");
+
+        // Saved back with an older time, as a copy that keeps times does.
+        let (case, _) = recorded();
+        let records = fresh();
+        records.stamp(&case.input).unwrap();
+        set_time(&case.input, 500);
+        let older = records.record(&case.step, std::slice::from_ref(&case.input), &[], later());
+        assert!(older.is_err(), "an older time is recorded");
+
+        // Saved since the first view with a time ahead of the clock: named,
+        // as the warning about it needs.
+        let (case, _) = recorded();
+        let records = fresh();
+        records.stamp(&case.input).unwrap();
+        set_time(&case.input, 4_000_000_000);
+        let ahead = records.record(&case.step, std::slice::from_ref(&case.input), &[], later());
+        assert!(
+            matches!(&ahead, Err(NotRecorded::DatedAhead(named)) if named[..] == [case.input.clone()]),
+            "{ahead:?}"
+        );
 
         let built = case.input.with_file_name("gen.h");
         fs::write(&built, "int g;").unwrap();
@@ -2754,11 +2805,7 @@ mod tests {
         records.meta(&case.input).unwrap();
         fs::write(&case.input, "int b;").unwrap();
         set_time(&case.input, 2_000);
-        assert!(
-            records
-                .record(&case.step, std::slice::from_ref(&case.input), &[], later())
-                .is_err()
-        );
+        assert!(records.stamp(&case.input).is_err());
     }
 
     /// Two compiles with the same search that read one header from
