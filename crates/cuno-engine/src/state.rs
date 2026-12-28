@@ -658,6 +658,24 @@ impl Records {
                 );
                 continue;
             }
+            // The stamp is the build's first view of the input. A step that
+            // ran may have read another version, edited after that view and
+            // even changed back as it ran, whose time the first view cannot
+            // show; the input is stat'ed again and must still match it
+            // (`docs/en/specs/build.md`, "Deciding what changed"). What this
+            // build wrote before the step is not re-read.
+            if started.is_some() && matches!(read, Read::Input) {
+                self.stats.fetch_add(1, Ordering::Relaxed);
+                let now = read_meta(path)?;
+                if now.modified != stamp.modified || now.size != stamp.size {
+                    refuse(
+                        path,
+                        Some(now.modified),
+                        "an input changed after the build first saw it",
+                    );
+                    continue;
+                }
+            }
             // A path that is not Unicode cannot be written. (A line break,
             // which no Windows path has, would leave the record unreadable,
             // and so the step would run again.)
@@ -1572,6 +1590,54 @@ mod tests {
         fs::write(&case.input, "int edited and longer;").unwrap();
         assert!(records.up_to_date(&case.step), "seen as at the start");
         assert!(!fresh().up_to_date(&case.step), "the next build sees it");
+    }
+
+    /// A step that ran is recorded only if its inputs still have the time
+    /// and size the build first saw: one saved again before the step read
+    /// it, even with the same bytes (a save and revert), may have been read
+    /// as another version (`docs/en/specs/build.md`, "Deciding what
+    /// changed"; #1121). What this build wrote is not stat'ed again, and a
+    /// scan that runs nothing stats each input once.
+    ///
+    /// Mutations, each failing this test:
+    /// - compare against the first view instead of a new stat
+    /// - leave out the new stat
+    /// - stat built inputs again too
+    /// - stat again on the scan path
+    #[test]
+    fn a_step_is_recorded_only_on_inputs_as_first_seen() {
+        let (case, _) = recorded();
+        let records = fresh();
+        records.stamp(&case.input).unwrap();
+        // The step runs, as `exec` runs it, with its old record forgotten.
+        records.forget(&case.step);
+        // The same bytes saved again, before the step started.
+        set_time(&case.input, 1_500);
+        let refused = records.record(&case.step, std::slice::from_ref(&case.input), &[], later());
+        assert!(refused.is_err(), "the reverted save is recorded");
+        assert!(!fresh().up_to_date(&case.step), "the step must run again");
+
+        let built = case.input.with_file_name("gen.h");
+        fs::write(&built, "int g;").unwrap();
+        set_time(&built, 1_000);
+        let records = fresh();
+        records.stamp(&built).unwrap();
+        set_time(&built, 1_200);
+        let (other, _) = recorded();
+        (records.record(
+            &other.step,
+            std::slice::from_ref(&other.input),
+            &[built],
+            later(),
+        ))
+        .expect("a built input is judged by this build's clock alone");
+
+        // A scan whose record moved (time only) rewrites it with no new stat.
+        let (case, _) = recorded();
+        set_time(&case.input, 2_000);
+        let records = fresh();
+        assert!(records.up_to_date(&case.step));
+        assert_eq!(records.stat_count(), 1);
     }
 
     /// `fnv` is FNV-1a with its published offset and prime: names on disk

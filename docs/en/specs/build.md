@@ -123,6 +123,10 @@ An input that cuno itself finished writing earlier in the same build, before the
 
 - Reason: checking the modification time of every input for each step made a build with nothing changed check the same headers as many times as there are steps, and the more parallel it ran, the slower it got (#868). An edit during a build that is not picked up by that build is always picked up by the next, so the build never keeps reporting success with stale code.
 
+When a step that ran is recorded, the modification time and size of its inputs are checked again, and if any differs from what the build first saw, the step is not recorded. It runs in the next build.
+
+- Reason: the record holds the state at the start of the build, so when an input is edited during the build and changed back while the step runs, the step read the edited content but the record is of the original. In the next build the modification time differs but the content's hash matches the record, so the stale object was taken as up to date (#1121). Only the inputs of steps that ran are checked again, so a build with nothing changed is as fast as before.
+
 For the same reason, a step is not recorded when one of its inputs is dated after the moment the step finishes and is recorded (in the future). Every build runs that step until that input's time has passed.
 
 Each build then prints the following warning once per file. `<path>` is relative to the project root; a file outside it is given as an absolute path.
