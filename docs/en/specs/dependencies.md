@@ -640,7 +640,7 @@ links = ["glfw3dll"]
 ```
 
 - `[platform.<OS>]` may hold only `links`, which may not be empty. Another OS name is an error when the recipe is read (exit code 3).
-- Reason: a CMake build may produce libraries named differently on each OS (GLFW names its shared library's import library `glfw3dll` on Windows and `glfw` on Linux and macOS). The OS names are those of `Cuno.toml`'s `[platform.<OS>.build]` that cuno runs on (`windows`, `linux`, `macos`).
+- Reason: a CMake build may produce libraries named differently on each OS (GLFW names its shared library's import library `glfw3dll` on Windows and `glfw` on Linux and macOS). The OS names are those of `Cuno.toml`'s `[platform.<OS>.build]` for the targets cuno can build for (`windows`, `linux`, `macos`). Which table applies, `[system.<OS>]` included, is decided by the root's target OS, as for `Cuno.toml`'s `[platform.<OS>.build]`.
 - `[platform.<OS>]` is for a library built from the recipe, and for a header-only library (the system libraries that OS needs; see header-only libraries below). It does not apply to an installed library (`system = true`), whose `links` for each OS are written in `[system.<OS>]` (see "System libraries" below).
 
 A header-only library is written with `kind = "header-only"` and `include`, the header directory inside the archive (for example `include = "src"`). Nothing is built. The only things linked are that OS's system libraries written in `links` of `[platform.<OS>]` (the linker finds them where it always looks). The directory at `include` in the extracted archive is passed to the dependent's compiles as system headers, as with the libraries of other recipes (and is written to `compile_commands.json` too).
