@@ -133,7 +133,7 @@ pub struct Plan<'a> {
     pub program: &'a Path,
     /// Where Linux clang's shared sanitizer runtime is, when it is used
     /// (`docs/en/specs/build.md`, "Sanitizers").
-    pub sanitizer_runtime: Option<&'a Path>,
+    pub sanitizer_runtime: Option<&'a cuno_toolchain::flags::SharedSanitizerRuntime>,
     /// The settings a source of each language compiles with.
     pub compile: SettingsFor<'a>,
     /// The settings every link uses.

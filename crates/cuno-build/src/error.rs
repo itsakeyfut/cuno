@@ -160,6 +160,14 @@ pub enum BuildError {
         /// The profile.
         profile: String,
     },
+    /// A profile's `sanitize` holds two sanitizers no compiler puts in one
+    /// program (`docs/en/specs/build.md`, "Sanitizers").
+    SanitizersIncompatible {
+        /// The two, in the order of `Sanitizer::ALL`.
+        sanitizers: [cuno_toolchain::flags::Sanitizer; 2],
+        /// The profile.
+        profile: String,
+    },
     /// UndefinedBehaviorSanitizer alone for C++ with the C runtime's DLL,
     /// which clang and clang-cl cannot link on Windows (`build.md`,
     /// "Sanitizers").
@@ -378,6 +386,15 @@ impl fmt::Display for BuildError {
                 "{compiler} does not support `sanitize = [\"{}\"]` in profile `{profile}`",
                 sanitizer.name()
             ),
+            BuildError::SanitizersIncompatible {
+                sanitizers: [a, b],
+                profile,
+            } => write!(
+                f,
+                "`sanitize` in profile `{profile}` cannot hold both \"{}\" and \"{}\"",
+                a.name(),
+                b.name()
+            ),
             BuildError::UndefinedNeedsStaticRuntime { compiler, profile } => write!(
                 f,
                 "{compiler} cannot link C++ built with `sanitize = [\"undefined\"]` in profile `{profile}` to the C runtime's DLL"
@@ -468,6 +485,7 @@ impl CunoError for BuildError {
             | BuildError::PlacedTwice { .. }
             | BuildError::PlacedOverCuno { .. }
             | BuildError::SanitizerNotSupported { .. }
+            | BuildError::SanitizersIncompatible { .. }
             | BuildError::UndefinedNeedsStaticRuntime { .. }
             | BuildError::Unreadable { .. }
             | BuildError::NotPlaced { .. }
@@ -555,6 +573,10 @@ impl CunoError for BuildError {
             BuildError::DuplicateBenchName { .. } => {
                 Some("rename one of the files in benches/".to_owned())
             }
+            BuildError::SanitizersIncompatible { .. } => Some(
+                "use one of them in this profile, and the other in a profile of its own"
+                    .to_owned(),
+            ),
             BuildError::UndefinedNeedsStaticRuntime { .. } => Some(
                 "set `runtime = \"static\"` in [build], or add \"address\" to `sanitize`".to_owned(),
             ),
@@ -566,6 +588,7 @@ impl CunoError for BuildError {
                 match sanitizer {
                     cuno_toolchain::flags::Sanitizer::Address => "msvc, clang-cl or clang",
                     cuno_toolchain::flags::Sanitizer::Undefined => "clang or clang-cl",
+                    cuno_toolchain::flags::Sanitizer::Thread => "clang or gcc on Linux or macOS",
                 },
                 sanitizer.name()
             )),

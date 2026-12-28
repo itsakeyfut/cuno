@@ -154,7 +154,8 @@ pub(crate) fn cmake_sanitizers(
                         format!("/wholearchive:{}", dir.join(thunk).display()),
                     ]
                 }),
-                Sanitizer::Undefined => Vec::new(),
+                // clang-cl has no ThreadSanitizer; it is refused before.
+                Sanitizer::Undefined | Sanitizer::Thread => Vec::new(),
             })
             .collect(),
         (CompilerKind::ClangCl, _) => Vec::new(),

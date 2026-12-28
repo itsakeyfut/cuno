@@ -1077,7 +1077,7 @@ pub struct Toolchain<'a> {
     pub identity: Vec<OsString>,
     /// Where Linux clang's shared sanitizer runtime is, when it is used
     /// (`cuno_toolchain::prepare::Prepared::sanitizer_runtime`).
-    pub sanitizer_runtime: Option<&'a Path>,
+    pub sanitizer_runtime: Option<&'a cuno_toolchain::flags::SharedSanitizerRuntime>,
 }
 
 impl<'a> Toolchain<'a> {
@@ -1094,7 +1094,7 @@ impl<'a> Toolchain<'a> {
             include: prepared.include_dirs(),
             bundled_include: prepared.bundled_include.clone(),
             identity: prepared.identity(&version),
-            sanitizer_runtime: prepared.sanitizer_runtime.as_deref(),
+            sanitizer_runtime: prepared.sanitizer_runtime.as_ref(),
         }
     }
 }

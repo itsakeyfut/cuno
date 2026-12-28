@@ -78,7 +78,7 @@ pub(crate) fn recipe_home(
         // Linux clang's shared runtime changes how the recipe links, so a
         // build linked before it was found, or against another one, is not
         // reused (`build.md`, "Sanitizers").
-        if let Some(dir) = tool.sanitizer_runtime {
+        if let Some(dir) = tool.sanitizer_runtime.and_then(|r| r.dir_for(sanitize)) {
             key.push(format!("sanitizer-runtime {}", dir.display()));
         }
     }

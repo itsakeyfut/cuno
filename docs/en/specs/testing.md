@@ -319,7 +319,7 @@ test result: FAILED. 1 passed; 1 failed; 1 skipped; finished in 0.02s
 A profile's `sanitize` ([Configuration files specification](manifest.md#profilename)) builds and runs the tests with sanitizers. For example, write `inherits = "dev"` and `sanitize = ["address"]` in `[profile.asan]`, and use it with `cuno test --profile asan`. There is no command-line option.
 
 - Reason: each profile has its own output directory, so objects built with and without sanitizers do not mix, and switching does not rebuild everything. No new rule for where things go is needed either.
-- It works for the tests of every framework. A test that a sanitizer reports and stops fails, like any other crash, and the report appears in the captured standard error. Write part of a sanitizer report (`heap-buffer-overflow` and the like) as the text of `cuno_expect_crash`, and the test can check that the code stops.
+- It works for the tests of every framework. A test that a sanitizer reports and stops fails, like any other crash, and the report appears in the captured standard error. ThreadSanitizer does not stop the test when it reports a data race; the test runs on and returns exit code 66 when it ends, so the test fails. Write part of a sanitizer report (`heap-buffer-overflow` and the like) as the text of `cuno_expect_crash`, and the test can check that the code stops.
 - For the sanitizers available, their arguments and where the runtime library is put on Windows, see [Build specification](build.md#sanitizers).
 
 ### Coverage

@@ -212,6 +212,8 @@ sanitizers! {
     Address => "address",
     /// `"undefined"`: UndefinedBehaviorSanitizer.
     Undefined => "undefined",
+    /// `"thread"`: ThreadSanitizer.
+    Thread => "thread",
 }
 
 impl Sanitizer {
@@ -309,7 +311,7 @@ mod tests {
             let one = Sanitizers::parse([sanitizer.name()]).unwrap();
             assert_eq!(one.iter().collect::<Vec<_>>(), [sanitizer]);
         }
-        assert_eq!(Sanitizers::parse(["thread"]), Err("thread"));
+        assert_eq!(Sanitizers::parse(["memory"]), Err("memory"));
     }
 
     /// A sanitizer written twice is asked for once, and taking away one

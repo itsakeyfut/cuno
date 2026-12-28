@@ -535,6 +535,7 @@ fmt = { git = "https://github.com/example/fmt.git", tag = "v1.2.0" }
 |---|---|
 | `"address"` | AddressSanitizer。範囲外のアクセス、解放後の使用などを実行時に見つけて止める |
 | `"undefined"` | UndefinedBehaviorSanitizer。符号付き整数のオーバーフローなどの未定義動作を実行時に報告する |
+| `"thread"` | ThreadSanitizer。スレッドのあいだのデータ競合を実行時に報告する。`"address"` とは並べられない |
 
 - ほかのプロファイルの項目と同じく重ねられる。後の層の `sanitize = []` は、前の層のものを消す。
 - そのプロファイルの `cuno build`・`cuno run`・`cuno test` に効く。サニタイザを付けたものは、そのプロファイルの出力先に置かれるので、付けないものと混ざらない。

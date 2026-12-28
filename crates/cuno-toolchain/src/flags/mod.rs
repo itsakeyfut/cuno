@@ -23,7 +23,7 @@ pub use compile::{
 };
 pub use link::{LinkInput, Linked, library_files, library_name, link_args, links_incrementally};
 pub(crate) use sanitize::shared_sanitizer_runtime;
-pub use sanitize::{SanitizerRefusal, SanitizerSetup, sanitizer_refusal};
+pub use sanitize::{SanitizerRefusal, SanitizerSetup, SharedSanitizerRuntime, sanitizer_refusal};
 
 pub use settings::{
     BuildSettings, Lang, Linker, OptLevel, ProfileSettings, Runtime, Sanitizer, Sanitizers,

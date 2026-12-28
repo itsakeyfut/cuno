@@ -450,7 +450,7 @@ pub fn build(
                 build_target,
                 p.manifest.profile_settings(profile).sanitize,
                 &selected.executable,
-                prepared.sanitizer_runtime.as_deref(),
+                prepared.sanitizer_runtime.as_ref(),
             );
             // Not found: the program will not start, so this is reported
             // now rather than left to an exit code from Windows.

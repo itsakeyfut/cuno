@@ -137,6 +137,10 @@ fn refuse_sanitizers(
     use cuno_toolchain::flags::SanitizerRefusal;
     match sanitizer_refusal_of(kind, target, package, profile) {
         None => Ok(()),
+        Some(SanitizerRefusal::Incompatible(a, b)) => Err(BuildError::SanitizersIncompatible {
+            sanitizers: [a, b],
+            profile: profile.as_str().to_owned(),
+        }),
         Some(SanitizerRefusal::Unsupported(sanitizer)) => Err(BuildError::SanitizerNotSupported {
             compiler: kind.name(),
             sanitizer,

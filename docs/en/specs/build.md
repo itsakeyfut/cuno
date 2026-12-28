@@ -246,15 +246,23 @@ The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fP
 
 A profile's `sanitize` ([Configuration files specification](manifest.md#profilename)) becomes the following arguments. They are given both when compiling and when linking (with MSVC, only when compiling: `link.exe` chooses the AddressSanitizer libraries from the objects; the differences in linking are below the table).
 
-| Compiler | `"address"` | `"undefined"` |
-|---|---|---|
-| MSVC | `/fsanitize=address /Oi /wd5072` | Error (exit code 3) |
-| clang-cl | `-fsanitize=address` | `-fsanitize=undefined` |
-| clang (Windows) | `-fsanitize=address` | `-fsanitize=undefined` |
-| GCC (Windows, MinGW) | Error (exit code 3) | Error (exit code 3) |
-| GCC and Clang (Linux), Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` |
+| Compiler | `"address"` | `"undefined"` | `"thread"` |
+|---|---|---|---|
+| MSVC | `/fsanitize=address /Oi /wd5072` | Error (exit code 3) | Error (exit code 3) |
+| clang-cl | `-fsanitize=address` | `-fsanitize=undefined` | Error (exit code 3) |
+| clang (Windows) | `-fsanitize=address` | `-fsanitize=undefined` | Error (exit code 3) |
+| GCC (Windows, MinGW) | Error (exit code 3) | Error (exit code 3) | Error (exit code 3) |
+| GCC and Clang (Linux), Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` | `-fsanitize=thread` |
 
-- When both are listed, they are combined into one argument (`-fsanitize=address,undefined`).
+- When several are listed, they are combined into one argument (`-fsanitize=address,undefined`, `-fsanitize=undefined,thread`).
+- `"address"` and `"thread"` cannot be listed together. With every compiler, this is an error (exit code 3) before building.
+
+  ```text
+  error: `sanitize` in profile `tsan` cannot hold both "address" and "thread"
+  help: use one of them in this profile, and the other in a profile of its own
+  ```
+
+  - Reason: no compiler can put these two into one program (clang stops with `invalid argument '-fsanitize=address' not allowed with '-fsanitize=thread'`, GCC with `-fsanitize=thread is incompatible with -fsanitize=address`). The error names the setting before the compiler's error would.
 - On Windows clang and clang-cl, `"undefined"` alone with the C runtime's DLL (`runtime = "dynamic"`, the default) is an error (exit code 3) when the package or a dependency has C++ code. LLVM's C++ runtime for UndefinedBehaviorSanitizer exists only for the static C runtime, so it cannot be linked (`/failifmismatch`). It can be used with `runtime = "static"`, or with `"address"` listed too (the AddressSanitizer DLL includes UndefinedBehaviorSanitizer).
 - MSVC's `/Oi`: cl's AddressSanitizer checks a `memcpy` over overlapping ranges (`memcpy-param-overlap`) only when it treats `memcpy` as an intrinsic. `/Od` (`opt-level = 0`) does not, so it is added. It does not change how a correct program behaves.
 - MSVC's `/wd5072`: using AddressSanitizer without debug information (`debug-info = false`) makes cl emit warning C5072, which fails the build under `warnings-as-errors`. The warning is suppressed so that the build the configuration asks for succeeds. Reports then show no line, only the location inside the executable.
@@ -268,18 +276,20 @@ A profile's `sanitize` ([Configuration files specification](manifest.md#profilen
   help: use clang or clang-cl for "undefined", or remove it from the profile
   ```
 
-  - Reason: MSVC has no UndefinedBehaviorSanitizer. MinGW's GCC does not ship the AddressSanitizer or UndefinedBehaviorSanitizer runtime libraries (checked with GCC 16.2: the link fails with undefined `__asan_*`). Building without them silently would let a result without sanitizers be mistaken for a checked one.
+  - Reason: MSVC has no UndefinedBehaviorSanitizer. MinGW's GCC does not ship the AddressSanitizer or UndefinedBehaviorSanitizer runtime libraries (checked with GCC 16.2: the link fails with undefined `__asan_*`). No compiler on Windows has ThreadSanitizer (clang 22 and clang-cl 22 stop with `unsupported option '-fsanitize=thread' for target 'x86_64-pc-windows-msvc'`). Building without them silently would let a result without sanitizers be mistaken for a checked one.
+- When `"thread"` is refused, the help points to clang or GCC on Linux or macOS (`help: use clang or gcc on Linux or macOS for "thread", or remove it from the profile`).
+- GCC's ThreadSanitizer on Linux, depending on the kernel, stops at program startup with `FATAL: ThreadSanitizer: unexpected memory mapping` (seen with GCC 13 on Ubuntu 24.04 under the WSL kernel; clang 18 worked). cuno does not change the environment the program starts in, and that program or test is reported as failed. Use clang or a newer GCC.
 - On Windows, the AddressSanitizer runtime library (DLL) is put at the front of the `PATH` of the programs that `cuno run` and `cuno test` start. With MSVC, that is the directory of `cl.exe`; with clang-cl and clang, LLVM's `lib/clang/<version>/lib/windows` (the one holding `clang_rt.asan_dynamic-x86_64.dll`).
   - Reason: without it, the program ends at startup because the DLL is missing (`0xC0000135`). Users are not made to set `PATH` by hand.
   - When it is not found, a `warning:` says so (as things are, that program will not start). For a combination whose sanitizer settings the compiler refuses (`"address"` with MinGW's GCC, for example), it is not looked for, and only the refusal's error is shown.
   - Even with `runtime = "static"`, a program built with AddressSanitizer uses this DLL (with every compiler).
-- With clang on Linux, the sanitizer (AddressSanitizer, UndefinedBehaviorSanitizer) runtime library is used as a shared library when it can be. `-shared-libsan` is added to every link: cuno's programs, tests and `shared` libraries, and the links of recipes built with CMake. The runtime library's directory is written into RUNPATH (`-Xlinker -rpath -Xlinker <directory>`, a form that does not split a path containing a comma; recipes get it as one CMake `SHELL:` item).
-  - When it can be used: the directory that clang reports for `-print-runtime-dir` holds `libclang_rt.asan-x86_64.so` (or `libclang_rt.asan.so`), and `readelf -rW` shows a relocation of `__asan_default_options` in that file. When any of these is missing (including when there is no `readelf`), the static runtime library is used as before.
+- With clang on Linux, the sanitizer (AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer) runtime library is used as a shared library when it can be. `-shared-libsan` is added to every link: cuno's programs, tests and `shared` libraries, and the links of recipes built with CMake. The runtime library's directory is written into RUNPATH (`-Xlinker -rpath -Xlinker <directory>`, a form that does not split a path containing a comma; recipes get it as one CMake `SHELL:` item).
+  - When it can be used: the directory that clang reports for `-print-runtime-dir` holds the shared library of the runtime library the profile uses, and `readelf -rW` shows, in that file, a relocation of the function that reads that sanitizer's default options. For AddressSanitizer and UndefinedBehaviorSanitizer, these are `libclang_rt.asan-x86_64.so` (or `libclang_rt.asan.so`) and `__asan_default_options`; for ThreadSanitizer, `libclang_rt.tsan-x86_64.so` (or `libclang_rt.tsan.so`) and `__tsan_default_options`. When any of these is missing (including when there is no `readelf`), the static runtime library is used as before.
   - Reason (for making it shared): by default, clang links the runtime library statically into executables only, not into shared libraries. So a shared library that rejects undefined symbols in its own link (SDL3, which passes `-Wl,--no-undefined`, and the like) cannot be linked. With the shared runtime library, the libraries and the program use the same one, and they link (GCC works this way from the start). Making only the libraries shared stops with `Your application is linked against incompatible ASan runtimes.`, so it is added to every link. Because the directory is written into RUNPATH, the program also runs when started without `cuno run`, and from a debugger. The helper programs that a recipe runs during its build get the same RUNPATH.
   - Reason (for checking): a runtime library linked with `-Wl,-Bsymbolic-functions` (Ubuntu's LLVM packages before 19.1.6, including clang 18 on Ubuntu 24.04) ignores the `__asan_default_options` and `__ubsan_default_options` that the program defines. Made shared, a program set to stop at the first error keeps running and ends with exit code 0 (reported as success, and wrong). A runtime library without that relocation is one that ignores them, so it is not used. clang is asked for the location so that, even through a wrapper (ccache and the like) or a symbolic link, it points to the same runtime library that the driver links.
   - Cost: when LLVM is upgraded to a new major version and the old directory is removed, earlier builds stop at startup because the runtime library is not found (rebuilding fixes this). With `LD_PRELOAD`, AddressSanitizer stops with `ASan runtime does not come first in initial library list` (the same as for programs built with GCC). A shared library loaded into a host built with the static runtime library (a game engine built with clang's default sanitizer setup, and the like) stops with `Your application is linked against incompatible ASan runtimes.`.
 - Dependencies are given the same sanitizers. Path dependencies and workspace members are built with the root's profile, and dependencies that a recipe builds with CMake with the root profile's `sanitize` ([Dependencies specification](dependencies.md#building)).
-- Code can tell whether a sanitizer is enabled: for AddressSanitizer, `__has_feature(address_sanitizer)` (Clang) and `__SANITIZE_ADDRESS__` (MSVC, GCC). Code with its own memory allocator can use these to choose whether to use `ASAN_POISON_MEMORY_REGION` and the like.
+- Code can tell whether a sanitizer is enabled: for AddressSanitizer, `__has_feature(address_sanitizer)` (Clang) and `__SANITIZE_ADDRESS__` (MSVC, GCC); for ThreadSanitizer, `__has_feature(thread_sanitizer)` (Clang) and `__SANITIZE_THREAD__` (GCC). Code with its own memory allocator can use these to choose whether to use `ASAN_POISON_MEMORY_REGION` and the like.
 - Every row was checked with real cl 19.52, clang-cl 22, clang 22 and MinGW GCC 16.2 (on Linux, GCC 13 and Clang 18 on Ubuntu 24.04).
 
 ### Building a library

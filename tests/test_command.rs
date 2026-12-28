@@ -525,6 +525,96 @@ fn junit_reports_every_test() {
     assert!(text.contains("<testsuites "), "{text}");
 }
 
+/// A package with `[profile.tsan] sanitize = ["thread"]`: on Linux clang
+/// and Apple Clang, `cuno test --profile tsan` reports a test whose threads
+/// race as failed, ThreadSanitizer's report in its standard error. On
+/// Windows every compiler refuses `"thread"` with exit code 3, and
+/// `"address"` with `"thread"` is refused as incompatible, naming the
+/// profile, whatever the compiler (`docs/en/specs/build.md`, "Sanitizers").
+/// GCC is left out: its ThreadSanitizer may stop at start on the kernel a
+/// runner has.
+///
+/// Mutations:
+/// - leave `-fsanitize=thread` out of the compile or the link
+/// - let a Windows compiler take `"thread"`
+/// - let `"address"` and `"thread"` through to the compiler
+///
+/// Each of these makes this test fail.
+#[test]
+fn a_thread_sanitizer_profile_reports_a_race() {
+    let manifest = |set: &str| {
+        format!(
+            "[package]\nname = \"racy\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [profile.tsan]\ninherits = \"dev\"\nsanitize = [{set}]\n"
+        )
+    };
+    let test = "#include <pthread.h>\n#include <cuno/test.h>\n\
+                static int counter;\n\
+                static void *bump(void *unused) {\n\
+                (void)unused;\n\
+                for (int i = 0; i < 100000; ++i) counter++;\n\
+                return 0;\n\
+                }\n\
+                cuno_test(\"races\") {\n\
+                pthread_t a, b;\n\
+                pthread_create(&a, 0, bump, 0);\n\
+                pthread_create(&b, 0, bump, 0);\n\
+                pthread_join(a, 0);\n\
+                pthread_join(b, 0);\n\
+                cuno_check(counter > 0);\n\
+                }\n";
+    let project = |set: &str| {
+        Project::new()
+            .file("Cuno.toml", &manifest(set))
+            .file("src/main.c", "int main(void) { return 0; }\n")
+            .file("tests/race.c", test)
+    };
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) || cfg!(windows) || compiler == Compiler::Gcc {
+            continue;
+        }
+        let run = project("\"thread\"").cuno(&["test", "--profile", "tsan", "--compiler", name]);
+        assert_eq!(run.code, Some(1), "{name}:\n{}", run.stderr);
+        assert!(
+            run.stderr.contains("ThreadSanitizer: data race"),
+            "{name}:\n{}",
+            run.stderr
+        );
+    }
+    #[cfg(windows)]
+    for &(name, compiler) in COMPILERS {
+        if !here(compiler) {
+            continue;
+        }
+        let run = project("\"thread\"").cuno(&["test", "--profile", "tsan", "--compiler", name]);
+        assert_eq!(run.code, Some(3), "{name}:\n{}", run.stderr);
+        assert!(
+            run.stderr.contains(&format!(
+                "error: {name} does not support `sanitize = [\"thread\"]` in profile `tsan`"
+            )) && run
+                .stderr
+                .contains("help: use clang or gcc on Linux or macOS for \"thread\""),
+            "{name}:\n{}",
+            run.stderr
+        );
+        let run = project("\"address\", \"thread\"").cuno(&[
+            "test",
+            "--profile",
+            "tsan",
+            "--compiler",
+            name,
+        ]);
+        assert_eq!(run.code, Some(3), "{name}:\n{}", run.stderr);
+        assert!(
+            run.stderr.contains(
+                "error: `sanitize` in profile `tsan` cannot hold both \"address\" and \"thread\""
+            ),
+            "{name}:\n{}",
+            run.stderr
+        );
+    }
+}
+
 /// A package with `[profile.asan] sanitize = ["address"]`, on every
 /// compiler here that has AddressSanitizer: `cuno test --profile asan`
 /// runs a test that overflows a heap buffer and one that copies over

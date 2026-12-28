@@ -535,6 +535,7 @@ Values of `opt-level` (for the flags, see [Build specification](build.md#setting
 |---|---|
 | `"address"` | AddressSanitizer. Detects out-of-bounds accesses, use after free and the like at run time, and stops the program |
 | `"undefined"` | UndefinedBehaviorSanitizer. Reports undefined behavior such as signed integer overflow at run time |
+| `"thread"` | ThreadSanitizer. Reports data races between threads at run time. Cannot be listed together with `"address"` |
 
 - It is layered like the other profile items. `sanitize = []` in a later layer clears what earlier layers set.
 - It applies to `cuno build`, `cuno run` and `cuno test` with that profile. What is built with sanitizers goes into that profile's output directory, so it does not mix with what is built without them.
