@@ -401,6 +401,8 @@ help: set runtime = "dynamic" for macOS, in [platform.macos.build] to keep "stat
 ```
 
 - 理由: 書いたとおりにできない設定を、黙って共有のリンクに変えない。
+- `compile_commands.json` を書くとき（`cuno lint`・`cuno ide` など）も同じエラーにする。
+  - 理由: ビルドできない設定を説明するファイルを書かない。サニタイザ（上の「サニタイザ」）やプリコンパイル済みヘッダと同じく、設定から決まるビルド前の確認は、ビルドとエディタのファイルで同じにする。
 
 macOS の Clang の LTO では、`<n>` を `-Wl,-mllvm,-O<n>` として渡す。
 

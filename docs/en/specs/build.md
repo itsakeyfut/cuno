@@ -401,6 +401,8 @@ help: set runtime = "dynamic" for macOS, in [platform.macos.build] to keep "stat
 ```
 
 - Reason: a setting that cannot be carried out as written is not silently turned into a shared link.
+- Writing `compile_commands.json` (`cuno lint`, `cuno ide` and so on) is the same error.
+  - Reason: no file is written that describes a setting that cannot be built. As with sanitizers ("Sanitizers" above) and the precompiled header, the checks before a build that the settings decide are the same for the build and for the editors' files.
 
 With Clang's LTO on macOS, `<n>` is passed as `-Wl,-mllvm,-O<n>`.
 

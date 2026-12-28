@@ -91,9 +91,10 @@ fn compile_commands(
             },
             false => error,
         };
-        // Described with the dev profile (build.md, "Output"), its
-        // sanitizers refused as a build with it would refuse them.
-        refuse_sanitizers(tool.selected.kind, target, package, Profile::DEV).map_err(named)?;
+        // Described with the dev profile (build.md, "Output"), refused
+        // where a build with it would be.
+        let checked =
+            preflight(tool.selected.kind, target, package, Profile::DEV).map_err(named)?;
         let generated = editor_rules(package, target_dir, host, target, members).map_err(named)?;
         let sources = sources::accepted(
             package.root(),
@@ -115,13 +116,51 @@ fn compile_commands(
         }
         editors.append(
             editor_graph(
-                package, target_dir, host, target, tool, bundled, &sources, &generated, dir,
+                package, &checked, target_dir, host, target, tool, bundled, &sources, &generated,
+                dir,
             )
             .map_err(named)?,
         );
     }
     let context = ToolContext::of(tool.selected, &tool.include, target);
     Ok(compdb::write(dir, &editors, context).map(|()| described(&editors)))
+}
+
+/// What a package's settings allow, checked once for every command that
+/// compiles with them, the editors' files included: its sanitizers, its
+/// runtime and its precompiled header (`docs/en/specs/build.md`,
+/// "Sanitizers", "Linking" and "Build settings"). Only [`preflight`] makes
+/// one, so a path that plans a package without it does not compile.
+///
+/// The checks the planned build decides (`ascii::check`, `too_long`,
+/// `check_percent`) are not here: they need the graph and what the goal
+/// links, and the editors' files write no build output.
+pub(crate) struct Preflight {
+    pch_header: Option<PathBuf>,
+}
+
+/// Checks `package`'s settings for `profile`, built by `kind` for
+/// `target`, and gives what the plan uses of them.
+fn preflight(
+    kind: cuno_toolchain::select::CompilerKind,
+    target: Target,
+    package: &ResolvedPackage,
+    profile: Profile,
+) -> Result<Preflight, BuildError> {
+    let manifest = &package.manifest;
+    // A sanitizer the compiler cannot provide is refused before anything is
+    // built, rather than left out of a build that then claims to have it.
+    refuse_sanitizers(kind, target, package, profile)?;
+    let runtime = (manifest.build_settings(
+        cuno_manifest::Os::from(target.os()),
+        cuno_manifest::CompilerName::from(kind),
+        profile,
+    ))
+    .runtime;
+    static_runtime_available(target, runtime)?;
+    Ok(Preflight {
+        pch_header: precompiled_header(manifest, target, profile)?,
+    })
 }
 
 /// An error when `manifest`'s `profile` enables a sanitizer that `kind`
@@ -345,6 +384,7 @@ pub fn run_rules(
 #[allow(clippy::too_many_arguments)]
 fn editor_graph(
     package: &ResolvedPackage,
+    checked: &Preflight,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     target: Target,
@@ -374,7 +414,7 @@ fn editor_graph(
             mode: Mode::Compile,
         },
     );
-    let pch_header = precompiled_header(manifest, target, Profile::DEV)?;
+    let pch_header = &checked.pch_header;
     // `benches/` too, which `cuno bench` builds (build.md, "Output").
     let benches: Vec<crate::sources::Source> = crate::sources::bench_executables(root, host)?
         .into_iter()
@@ -869,10 +909,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     } = *request;
     let (root, manifest) = (package.root(), &package.manifest);
     let tool = &request.toolchain;
-    // A sanitizer the compiler cannot provide is refused before anything is
-    // built, rather than left out of a build that then claims to have it
-    // (`build.md`, "Sanitizers").
-    refuse_sanitizers(tool.selected.kind, target, package, profile)?;
+    let checked = preflight(tool.selected.kind, target, package, profile)?;
     let test = match goal {
         Goal::Build | Goal::Check { .. } | Goal::Run { .. } | Goal::Bench => false,
         Goal::Test => true,
@@ -972,7 +1009,6 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         Goal::Test | Goal::Bench => Some(linking(&[][..])),
     };
     crate::ascii::check(tool.selected.kind, &layout, target_dir, linking, tool.env)?;
-    static_runtime_available(target, link.build.runtime)?;
     // Chosen, and named, before anything is built, so a wrong `--bin` or
     // two test executables with the same name cost nothing.
     let (mode, exe) = match goal {
@@ -1131,7 +1167,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let inputs = link_inputs(request.package, &built, request);
     inputs.add_to(&mut link.build);
     let unity = manifest.unity(cuno_manifest::Os::from(target.os()), profile);
-    let pch_header = precompiled_header(manifest, target, profile)?;
+    let pch_header = &checked.pch_header;
     let mut unmatched: Option<Vec<cuno_manifest::UnityExclude>> = None;
     for products in products {
         let offset = graph.steps.len();
@@ -1608,6 +1644,9 @@ fn plan_dependency(
     let offset = graph.steps.len();
     // A dependency's precompiled header and unity build are its own, in
     // the root's profile.
+    // Built with the root's profile, runtime and sanitizers, which the
+    // root's `preflight` checked; the dependency's own are not used, so its
+    // header is the one setting of its own to check.
     let pch_header = precompiled_header(&dependency.manifest, request.target, request.profile)?;
     let unity = dependency.manifest.unity(
         cuno_manifest::Os::from(request.target.os()),
@@ -3822,6 +3861,65 @@ pub(crate) mod tests {
         assert_eq!(fake.runs.load(Ordering::SeqCst), 0, "nothing ran");
         let compdb = std::fs::read_to_string(root.path().join(compdb::FILE)).unwrap();
         assert!(compdb.contains("main.cpp"), "{compdb}");
+    }
+
+    /// compile_commands.json refuses what the build refuses for the
+    /// package's settings, through the same check: the static runtime on
+    /// macOS, a sanitizer the compiler lacks, and a precompiled header that
+    /// is not there (`build.md`, "Linking", "Sanitizers" and "Build
+    /// settings").
+    ///
+    /// Mutation: leave `static_runtime_available`, `refuse_sanitizers` or
+    /// `precompiled_header` out of `preflight`; this test fails.
+    #[test]
+    fn the_editors_files_refuse_what_the_build_refuses() {
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let tool = Toolchain {
+            sanitizer_runtime: None,
+            selected: clang(Version::find_in("22.1.8").unwrap()),
+            env: &env,
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
+            include: Vec::new(),
+            bundled_include: None,
+            identity: vec![OsString::from("22.1.8")],
+        };
+        let refused = |extra: &str, host: HostOs| {
+            let (root, manifest) = package_with(extra, &[]);
+            let package = ResolvedPackage::new(root.path(), manifest);
+            let target_dir = cuno_manifest::OutputDir::for_tests(root.path().join("target"));
+            let target = Target::native(host).unwrap();
+            let editors = write_compile_commands_of(
+                &package,
+                &target_dir,
+                host,
+                target,
+                &tool,
+                Path::new(BUNDLED),
+            )
+            .map(|_| ())
+            .unwrap_err();
+            let build = preflight(tool.selected.kind, target, &package, Profile::DEV)
+                .map(|_| ())
+                .unwrap_err();
+            assert_eq!(editors.to_string(), build.to_string());
+            assert!(!root.path().join(compdb::FILE).exists());
+            editors
+        };
+        assert!(matches!(
+            refused("[build]\nruntime = \"static\"\n", HostOs::Macos),
+            BuildError::StaticRuntimeOnMacos
+        ));
+        assert!(matches!(
+            refused("[profile.dev]\nsanitize = [\"thread\"]\n", HostOs::Windows),
+            BuildError::SanitizerNotSupported { .. }
+        ));
+        assert!(matches!(
+            refused(
+                "[profile.dev.build]\nprecompiled-header = \"src/pch.h\"\n",
+                HostOs::Windows
+            ),
+            BuildError::NoPrecompiledHeader { .. }
+        ));
     }
 
     /// When a build cannot be planned, a failure to write
