@@ -32,12 +32,54 @@ pub enum CoverageTools {
 /// A tool the compiler's coverage needs that is not where it is looked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissingCoverageTool {
-    /// The compiler, as `Cuno.toml` names it.
-    pub compiler: &'static str,
+    /// The compiler whose coverage needs it.
+    pub compiler: CompilerKind,
     /// The tool's name, as the message gives it.
     pub tool: String,
     /// The compiler's executable, which it was looked for beside.
     pub beside: PathBuf,
+}
+
+/// What the message and its help say depends on where the compiler's tools
+/// come from (`docs/en/specs/testing.md`, "Coverage"); the matches are
+/// exhaustive, so a new compiler kind does not compile until its words are
+/// chosen.
+impl MissingCoverageTool {
+    /// The error's message: MSVC's tool is part of a Visual Studio, the
+    /// others' are beside the compiler.
+    pub fn message(&self) -> String {
+        match self.compiler {
+            CompilerKind::Msvc => format!(
+                "coverage with msvc needs {}, which this Visual Studio does not have",
+                self.tool
+            ),
+            CompilerKind::Clang
+            | CompilerKind::ClangCl
+            | CompilerKind::AppleClang
+            | CompilerKind::Gcc => format!(
+                "coverage with {} needs {}, which is not beside {}",
+                self.compiler.name(),
+                self.tool,
+                self.beside.display()
+            ),
+        }
+    }
+
+    /// What to do about it, for a profile named `profile`.
+    pub fn help(&self, profile: &str) -> String {
+        let tools = match self.compiler {
+            CompilerKind::Msvc => {
+                return "use clang-cl, or a Visual Studio that includes code coverage".to_owned();
+            }
+            CompilerKind::Gcc => "GCC's gcov",
+            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => {
+                "LLVM's tools"
+            }
+        };
+        format!(
+            "install {tools} beside the compiler, or remove `coverage` from profile `{profile}`"
+        )
+    }
 }
 
 /// Why a profile cannot count with a compiler (`docs/en/specs/testing.md`,
@@ -114,7 +156,7 @@ fn tools_beside(
     xcrun: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Result<CoverageTools, MissingCoverageTool> {
     let missing = |tool: &str| MissingCoverageTool {
-        compiler: kind.name(),
+        compiler: kind,
         tool: tool.to_owned(),
         beside: executable.to_owned(),
     };
@@ -320,7 +362,7 @@ mod tests {
                 missing.tool.as_str(),
                 missing.beside.as_path()
             ),
-            ("clang", "llvm-cov", Path::new("/usr/bin/clang"))
+            (CompilerKind::Clang, "llvm-cov", Path::new("/usr/bin/clang"))
         );
         // A link into its LLVM's directory: the tools are looked for there
         // too, and a missing one is reported against the selected compiler.
@@ -443,7 +485,69 @@ mod tests {
             coverage_tools(CompilerKind::Msvc, cl, None, &there(&[]), &no_xcrun).unwrap_err();
         assert_eq!(
             (missing.compiler, missing.tool.as_str()),
-            ("msvc", "Microsoft.CodeCoverage.Console")
+            (CompilerKind::Msvc, "Microsoft.CodeCoverage.Console")
         );
+    }
+
+    /// Each compiler kind's message and help for a missing coverage tool,
+    /// word for word (`docs/en/specs/testing.md`, "Coverage"): MSVC's tool
+    /// is part of a Visual Studio, GCC's `gcov` and the LLVM tools are
+    /// beside the compiler, named by its name.
+    ///
+    /// Mutations, each failing this test:
+    /// - give clang-cl or Apple Clang GCC's help, or GCC LLVM's
+    /// - give GCC, clang-cl or Apple Clang MSVC's message
+    /// - name every compiler `clang` in the message
+    #[test]
+    fn a_missing_tool_is_worded_for_each_compiler() {
+        let worded = |compiler: CompilerKind, tool: &str| {
+            let missing = MissingCoverageTool {
+                compiler,
+                tool: tool.to_owned(),
+                beside: PathBuf::from("/x/cc"),
+            };
+            (missing.message(), missing.help("cov"))
+        };
+        let llvm =
+            "install LLVM's tools beside the compiler, or remove `coverage` from profile `cov`";
+        let cases = [
+            (
+                CompilerKind::Msvc,
+                "Microsoft.CodeCoverage.Console",
+                "coverage with msvc needs Microsoft.CodeCoverage.Console, which this Visual Studio does not have",
+                "use clang-cl, or a Visual Studio that includes code coverage",
+            ),
+            (
+                CompilerKind::Clang,
+                "llvm-cov",
+                "coverage with clang needs llvm-cov, which is not beside /x/cc",
+                llvm,
+            ),
+            (
+                CompilerKind::ClangCl,
+                "llvm-cov",
+                "coverage with clang-cl needs llvm-cov, which is not beside /x/cc",
+                llvm,
+            ),
+            (
+                CompilerKind::AppleClang,
+                "llvm-cov",
+                "coverage with apple-clang needs llvm-cov, which is not beside /x/cc",
+                llvm,
+            ),
+            (
+                CompilerKind::Gcc,
+                "gcov",
+                "coverage with gcc needs gcov, which is not beside /x/cc",
+                "install GCC's gcov beside the compiler, or remove `coverage` from profile `cov`",
+            ),
+        ];
+        for (kind, tool, message, help) in cases {
+            assert_eq!(
+                worded(kind, tool),
+                (message.to_owned(), help.to_owned()),
+                "{kind:?}"
+            );
+        }
     }
 }
