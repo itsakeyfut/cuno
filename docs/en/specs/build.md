@@ -119,11 +119,15 @@ An input that cuno itself finished writing earlier in the same build, before the
 
 - Reason: cuno finishes writing it before the step starts, so it cannot race a user's edit.
 
-**Deciding by the state at the start of the build**: the modification time and size of an input are checked only once per file in a build, and that build's decisions use those values. If an input is edited during a build, that build still decides by the state at its start, and the edit is found as a change by the next build (the record holds the state at the start). A file cuno writes during the same build (an object, or a header a custom rule generates) is written before any step that reads it is judged, since a step is judged only once the steps it waits for are done, so it is judged by its value as written.
+**Deciding by the state at the start of the build**: to decide whether a step runs, the modification time and size of an input are checked only once per file in a build, and that build's decisions use those values. If an input is edited during a build, that build still decides by the state at its start, and the edit is found as a change by the next build (the record holds the state at the start). A file cuno writes during the same build (an object, or a header a custom rule generates) is written before any step that reads it is judged, since a step is judged only once the steps it waits for are done, so it is judged by its value as written.
 
 - Reason: checking the modification time of every input for each step made a build with nothing changed check the same headers as many times as there are steps, and the more parallel it ran, the slower it got (#868). An edit during a build that is not picked up by that build is always picked up by the next, so the build never keeps reporting success with stale code.
 
-For the same reason, a step is not recorded when one of its inputs is dated after the moment the step finishes and is recorded (in the future). Every build runs that step until that input's time has passed.
+When a step that ran is recorded, the modification time and size of its inputs are checked again, and if any differs from what the build first saw, the step is not recorded. It runs in the next build. The outputs of the steps it waited for are not checked again (cuno finished writing them before the step started, so they do not race a user's edit).
+
+- Reason: the record holds the state at the start of the build, so when an input is edited during the build and changed back while the step runs, the step read the edited content but the record is of the original. In the next build the modification time differs but the content's hash matches the record, so the stale object was taken as up to date (#1121). Only the inputs of steps that ran are checked again, so a build with nothing changed is as fast as before.
+
+A step is also not recorded when one of its inputs is dated after the moment the step finishes and is recorded (in the future), since its time cannot tell whether it was modified while the step ran. Every build runs that step until that input's time has passed.
 
 Each build then prints the following warning once per file. `<path>` is relative to the project root; a file outside it is given as an absolute path.
 
