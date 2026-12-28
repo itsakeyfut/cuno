@@ -34,9 +34,13 @@ pub(crate) fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// What stands for a recipe's home in the arguments its key is made from.
+const KEY_HOME: &str = "<home>";
+
 /// Where `dependency`'s build is kept in cuno home for `tool` and `profile`,
-/// and the key it is kept by: every input of the build, one per line
-/// (`docs/en/specs/dependencies.md`, "Building"). The directory is named by
+/// and the key it is kept by: every input of the build, one per line, the
+/// configure's arguments among them (`docs/en/specs/dependencies.md`,
+/// "Building"). The directory is named by
 /// the key's first 16 digits; the whole key is its `.id`.
 pub(crate) fn recipe_home(
     tool: &Toolchain<'_>,
@@ -56,36 +60,28 @@ pub(crate) fn recipe_home(
         format!("kind {}", kind.unwrap_or("")),
         format!("links {}", recipe.links.join(" ")),
     ];
-    key.extend((recipe.options.iter()).map(|(k, v)| format!("option {k}={v}")));
-    // Their settings are among the options; a feature that sets nothing, or
-    // sets what is already set, still gives a different build key.
+    // Their settings are among the arguments; a feature that sets nothing,
+    // or sets what is already set, still gives a different build key.
     key.extend((recipe.features.iter()).map(|feature| format!("feature {feature}")));
     key.push(format!("version {}", package.version));
-    // The archive's SHA-256 is in the source's directory name.
-    key.push(format!("source {}", recipe.source.display()));
-    key.push(format!("compiler {}", tool.selected.kind.name()));
-    key.push(format!("program {}", tool.selected.executable.display()));
-    key.push(format!("compiler-version {}", tool.selected.version));
     key.extend((tool.identity.iter()).map(|i| format!("identity {}", i.to_string_lossy())));
-    key.push(format!(
-        "runtime {:?}",
-        recipe_runtime(tool, profile, target, dependency)
-    ));
-    // The root package's sanitizers, which the build is given. The line is
-    // added only when there are any, so a build without them keeps its key.
-    if sanitize.any() {
-        key.push(format!("sanitize {}", sanitize.names().join(",")));
-        // Linux clang's shared runtime changes how the recipe links, so a
-        // build linked before it was found, or against another one, is not
-        // reused (`build.md`, "Sanitizers").
-        let runtime = recipe_runtime(tool, profile, target, dependency);
-        if let Some(dir) = (tool.sanitizer_runtime).and_then(|r| r.dir_for(sanitize, runtime)) {
-            key.push(format!("sanitizer-runtime {}", dir.display()));
-        }
-    }
-    // Their versions are in their directories' names.
+    // CMake runs the configure; its version is in its directory's name.
     key.push(format!("cmake {}", recipe.cmake.display()));
-    key.push(format!("ninja {}", recipe.ninja.display()));
+    // Every argument the configure is given, from the function that gives
+    // it, so no argument reaches CMake without reaching the key. What CMake
+    // is given another way needs a line of its own, as the environment has
+    // (`identity`). The directory is the only part of the arguments that
+    // comes from the key, so a stand-in takes its place.
+    let ConfigureArgs { args, .. } = configure_args(
+        tool,
+        profile,
+        target,
+        dependency,
+        recipe,
+        sanitize,
+        Path::new(KEY_HOME),
+    );
+    key.extend((args.iter()).map(|arg| format!("arg {}", arg.to_string_lossy())));
     let key = key.join("\n") + "\n";
     let digits = format!("{:016x}", crate::state::fnv(key.as_bytes()));
     let dir = (recipe.builds).join(format!("{}-{}-{digits}", package.name, package.version));
@@ -267,14 +263,11 @@ pub(crate) fn recipe_too_deep(name: &str, build_dir: &Path, host: HostOs) -> Opt
     })
 }
 
-/// The file CMake includes into a recipe's project to give its targets the
-/// root package's sanitizers (`CMAKE_PROJECT_INCLUDE`), from the variables
-/// `CUNO_SANITIZE_COMPILE` (C and C++ only, so an assembler is not given
-/// them) and `CUNO_SANITIZE_LINK`. The same for every recipe: written into
-/// `builds` once, and again only if it differs, through a file of this
-/// process's own so two cunos never write one at once.
-fn sanitize_include(builds: &Path) -> Result<PathBuf, BuildError> {
-    const TEXT: &str = "# Written by cuno: the root package's sanitizers, for the recipe's own\n\
+/// The text of the file CMake includes into a recipe's project to give its
+/// targets the root package's sanitizers (`CMAKE_PROJECT_INCLUDE`), from the
+/// variables `CUNO_SANITIZE_COMPILE` (C and C++ only, so an assembler is not
+/// given them) and `CUNO_SANITIZE_LINK`.
+const SANITIZE_INCLUDE: &str = "# Written by cuno: the root package's sanitizers, for the recipe's own\n\
 # targets alone, not CMake's checks (docs/en/specs/dependencies.md).\n\
 if(CUNO_SANITIZE_COMPILE)\n  \
 add_compile_options(\"$<$<COMPILE_LANGUAGE:C,CXX>:${CUNO_SANITIZE_COMPILE}>\")\n\
@@ -282,64 +275,76 @@ endif()\n\
 if(CUNO_SANITIZE_LINK)\n  \
 add_link_options(${CUNO_SANITIZE_LINK})\n\
 endif()\n";
-    let path = builds.join("cuno-sanitize.cmake");
-    if std::fs::read_to_string(&path).is_ok_and(|text| text == TEXT) {
-        return Ok(path);
+
+/// The name, in `builds`, of the file that holds `SANITIZE_INCLUDE`. It
+/// holds the text's hash, so the argument that names it puts the text in the
+/// build's key, and two cuno versions with different texts never share one
+/// file.
+fn sanitize_include_name() -> String {
+    format!(
+        "cuno-sanitize-{:016x}.cmake",
+        crate::state::fnv(SANITIZE_INCLUDE.as_bytes())
+    )
+}
+
+/// Writes `SANITIZE_INCLUDE` to `path`. The same for every recipe: written
+/// once, and again only if it differs, through a file of this process's own
+/// so two cunos never write one at once.
+fn write_sanitize_include(path: &Path) -> Result<(), BuildError> {
+    if std::fs::read_to_string(path).is_ok_and(|text| text == SANITIZE_INCLUDE) {
+        return Ok(());
     }
     let unwritable = |path: &Path, e: std::io::Error| {
         BuildError::HomeUnwritable(cuno_core::held::HomeUnwritable::new(path, e))
     };
+    let builds = path.parent().expect("under the builds directory");
     std::fs::create_dir_all(builds).map_err(|e| unwritable(builds, e))?;
-    let own = builds.join(format!("cuno-sanitize.cmake.{}", std::process::id()));
-    std::fs::write(&own, TEXT).map_err(|e| unwritable(&own, e))?;
-    if let Err(e) = std::fs::rename(&own, &path) {
+    let mut own = path.as_os_str().to_owned();
+    own.push(format!(".{}", std::process::id()));
+    let own = PathBuf::from(own);
+    std::fs::write(&own, SANITIZE_INCLUDE).map_err(|e| unwritable(&own, e))?;
+    if let Err(e) = std::fs::rename(&own, path) {
         let _ = std::fs::remove_file(&own);
         // Another cuno wrote it first, with the same content.
-        if !std::fs::read_to_string(&path).is_ok_and(|text| text == TEXT) {
-            return Err(unwritable(&path, e));
+        if !std::fs::read_to_string(path).is_ok_and(|text| text == SANITIZE_INCLUDE) {
+            return Err(unwritable(path, e));
         }
     }
-    Ok(path)
+    Ok(())
 }
 
-/// Plans `dependency`, a library from a recipe, as CMake's configure and its
-/// build and install, with the package's compiler and runtime, optimized
-/// with debug information whatever the profile; what it installs is linked
-/// like a library cuno built (`docs/en/specs/dependencies.md`, "Building").
-/// The configure starts afresh whenever it runs, so a cache another
-/// compiler left is never reused.
-// The host and the target are separate parameters (`cuno_toolchain::Target`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn plan_recipe(
+/// What the configure step of a recipe is given.
+pub(crate) struct ConfigureArgs {
+    pub(crate) args: Vec<OsString>,
+    /// Where `SANITIZE_INCLUDE` is to be written, when the arguments name it.
+    pub(crate) include: Option<PathBuf>,
+}
+
+/// Builds the arguments of `dependency`'s configure step, with its build
+/// under `home`. It writes nothing: `plan_recipe` writes the file the
+/// arguments name.
+///
+/// The build's key is made from these arguments (`recipe_home`), so an
+/// argument added here reaches the key (`docs/en/specs/dependencies.md`,
+/// "Building"). `recipe_home` passes a stand-in for `home`, so whatever
+/// depends on the build directory is made from `home`; nothing that differs
+/// by run or by project (the project's copy of the install, a process id)
+/// goes into the arguments, or every build would have a key of its own and
+/// none would be reused.
+pub(crate) fn configure_args(
     tool: &Toolchain<'_>,
     profile: Profile,
-    host: HostOs,
     target: Target,
     dependency: &ResolvedPackage,
     recipe: &RecipeBuild,
     sanitize: Sanitizers,
-    graph: &mut Graph,
-    built: &mut Vec<BuiltLibrary>,
-) -> Result<(), BuildError> {
+    home: &Path,
+) -> ConfigureArgs {
     let kind = tool.selected.kind;
-    let name = &dependency.manifest.package.name;
-    let shared = dependency
-        .manifest
-        .lib
-        .as_ref()
-        .is_some_and(|lib| lib.kind == LibKind::Shared);
     let runtime = recipe_runtime(tool, profile, target, dependency);
     let compiler = cmake_compiler(kind, &tool.selected.executable, target, runtime);
-    // Built and installed in cuno home, under the build's key, then copied
-    // into the project (`dependencies.md`, "Building").
-    // Claimed for its key once it is held, when the build runs.
-    let (home, _) = recipe_home(tool, profile, target, dependency, recipe, sanitize);
     let build_dir = home.join("build");
-    if let Some(error) = recipe_too_deep(name, &build_dir, host) {
-        return Err(error);
-    }
     let install = home.join("install");
-    let copy = recipe.install_dir();
     let define = |key: &str, value: &dyn AsRef<std::ffi::OsStr>| {
         let mut arg = OsString::from(format!("-D{key}="));
         arg.push(value.as_ref());
@@ -405,11 +410,11 @@ pub(crate) fn plan_recipe(
         tool.sanitizer_runtime,
     )
     .cmake(runtime);
+    let mut include = None;
     if let Some(flags) = &sanitizers.compile {
-        args.push(define(
-            "CMAKE_PROJECT_INCLUDE",
-            &sanitize_include(&recipe.builds)?,
-        ));
+        let path = recipe.builds.join(sanitize_include_name());
+        args.push(define("CMAKE_PROJECT_INCLUDE", &path));
+        include = Some(path);
         args.push(define("CUNO_SANITIZE_COMPILE", flags));
         if !sanitizers.link.is_empty() {
             args.push(define("CUNO_SANITIZE_LINK", &sanitizers.link.join(";")));
@@ -426,6 +431,50 @@ pub(crate) fn plan_recipe(
     // The recipe's own options, which may not set what cuno sets above
     // (`recipe` refuses them).
     args.extend((recipe.options.iter()).map(|(key, value)| define(key, value)));
+    ConfigureArgs { args, include }
+}
+
+/// Plans `dependency`, a library from a recipe, as CMake's configure and its
+/// build and install, with the package's compiler and runtime, optimized
+/// with debug information whatever the profile; what it installs is linked
+/// like a library cuno built (`docs/en/specs/dependencies.md`, "Building").
+/// The configure starts afresh whenever it runs, so a cache another
+/// compiler left is never reused.
+// The host and the target are separate parameters (`cuno_toolchain::Target`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_recipe(
+    tool: &Toolchain<'_>,
+    profile: Profile,
+    host: HostOs,
+    target: Target,
+    dependency: &ResolvedPackage,
+    recipe: &RecipeBuild,
+    sanitize: Sanitizers,
+    graph: &mut Graph,
+    built: &mut Vec<BuiltLibrary>,
+) -> Result<(), BuildError> {
+    let kind = tool.selected.kind;
+    let name = &dependency.manifest.package.name;
+    let shared = dependency
+        .manifest
+        .lib
+        .as_ref()
+        .is_some_and(|lib| lib.kind == LibKind::Shared);
+    // Built and installed in cuno home, under the build's key, then copied
+    // into the project (`dependencies.md`, "Building").
+    // Claimed for its key once it is held, when the build runs.
+    let (home, _) = recipe_home(tool, profile, target, dependency, recipe, sanitize);
+    let build_dir = home.join("build");
+    if let Some(error) = recipe_too_deep(name, &build_dir, host) {
+        return Err(error);
+    }
+    let install = home.join("install");
+    let copy = recipe.install_dir();
+    let ConfigureArgs { args, include } =
+        configure_args(tool, profile, target, dependency, recipe, sanitize, &home);
+    if let Some(path) = &include {
+        write_sanitize_include(path)?;
+    }
     let shown = |stage| {
         Some(crate::graph::RecipeProgress {
             name: name.clone(),
@@ -1034,7 +1083,10 @@ mod tests {
         .into_iter()
         .collect::<cuno_toolchain::flags::Sanitizers>();
         let (planned, key) = recipe_home(&tool, Profile::DEV, target, &mini, &recipe, both);
-        assert!(key.contains("sanitize address,undefined\n"), "{key}");
+        assert!(
+            key.contains("arg -DCUNO_SANITIZE_COMPILE=-fsanitize=address,undefined\n"),
+            "{key}"
+        );
         let mut id = planned.into_os_string();
         id.push(".id");
         assert_eq!(std::fs::read_to_string(id).unwrap(), key);
@@ -1100,6 +1152,120 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(20))
             .expect("holding the shared recipe did not finish");
         assert_eq!(held, 1);
+    }
+
+    /// An include file with other text at its path, left by a crash or
+    /// written by hand, is replaced before CMake reads it, and nothing of
+    /// cuno's own is left beside it; a path that cannot be written is
+    /// reported as cuno home being unwritable, naming the path.
+    ///
+    /// Mutations, each failing this test:
+    /// - keep any file found at the path
+    /// - drop the write's error
+    #[test]
+    fn an_include_file_with_other_text_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("builds").join(sanitize_include_name());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "# other text\n").unwrap();
+        write_sanitize_include(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SANITIZE_INCLUDE);
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
+        // A directory where the file goes cannot be replaced by it.
+        let blocked = dir.path().join("blocked").join(sanitize_include_name());
+        std::fs::create_dir_all(&blocked).unwrap();
+        match write_sanitize_include(&blocked) {
+            Err(BuildError::HomeUnwritable(e)) => {
+                assert!(e.to_string().contains(&sanitize_include_name()), "{e}")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The configure step runs exactly the arguments the build's key holds,
+    /// in order, with the real home where the key has its stand-in, and the
+    /// file they have CMake read is named by its text's hash and holds that
+    /// text (`docs/en/specs/dependencies.md`, "Building").
+    ///
+    /// Mutations, each failing this test:
+    /// - push an argument in `plan_recipe` after `configure_args`
+    /// - leave the argument lines out of the key
+    /// - plan the configure with the key's stand-in home
+    /// - name another include file than the one written, or one whose name
+    ///   does not hold the text's hash
+    /// - write another text than `SANITIZE_INCLUDE` into it
+    #[test]
+    fn the_configure_step_runs_what_the_key_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = "[package]\nname = \"mini\"\nversion = \"1.0.0\"\n\n[lib]\nkind = \"shared\"\n";
+        let manifest =
+            cuno_manifest::parse_manifest(toml, &dir.path().join("Cuno.toml"), dir.path())
+                .unwrap()
+                .value;
+        let package = ResolvedPackage::new(dir.path(), manifest);
+        let recipe = RecipeBuild {
+            source: PathBuf::from("H/sources/url/0123/mini-1.0.0"),
+            editable: false,
+            dir: PathBuf::from("T/recipes/mini"),
+            builds: dir.path().join("builds"),
+            options: [("A".to_owned(), "1".to_owned())].into_iter().collect(),
+            links: vec!["mini".to_owned()],
+            features: Vec::new(),
+            cmake: PathBuf::from("H/tools/cmake-4.5.1/cmake"),
+            ninja: PathBuf::from("H/tools/ninja-1.13.2/ninja"),
+        };
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let runtimes = cuno_toolchain::flags::SharedSanitizerRuntime {
+            dir: PathBuf::from("/llvm/lib/clang/22/lib/linux"),
+            address: true,
+            thread: true,
+        };
+        let tool = Toolchain {
+            sanitizer_runtime: Some(&runtimes),
+            selected: clang(Version::find_in("22.1.8").unwrap()),
+            env: &env,
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
+            include: Vec::new(),
+            bundled_include: None,
+            identity: vec![OsString::from("22.1.8")],
+        };
+        let linux = Target::native(HostOs::Linux).unwrap();
+        let sanitize = Sanitizers::parse(["address", "undefined"]).unwrap();
+        let mut graph = Graph::default();
+        let mut built = Vec::new();
+        plan_recipe(
+            &tool,
+            Profile::DEV,
+            HostOs::Linux,
+            linux,
+            &package,
+            &recipe,
+            sanitize,
+            &mut graph,
+            &mut built,
+        )
+        .unwrap();
+        let (home, key) = recipe_home(&tool, Profile::DEV, linux, &package, &recipe, sanitize);
+        let configure = &graph.steps[0].args;
+        assert!(configure.contains(&home.join("build").into_os_string()));
+        let home = home.to_string_lossy().into_owned();
+        let ran: Vec<String> = graph.steps[0]
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().replace(&home, KEY_HOME))
+            .collect();
+        let held: Vec<&str> = key.lines().filter_map(|l| l.strip_prefix("arg ")).collect();
+        assert_eq!(ran, held);
+        let include = recipe.builds.join(sanitize_include_name());
+        let named = format!("-DCMAKE_PROJECT_INCLUDE={}", include.display());
+        assert!(ran.contains(&named), "{ran:?}");
+        assert_eq!(std::fs::read_to_string(&include).unwrap(), SANITIZE_INCLUDE);
+        // The file's name holds its text's hash, so the text is in the key.
+        let hash = format!("{:016x}", crate::state::fnv(SANITIZE_INCLUDE.as_bytes()));
+        assert!(include.to_string_lossy().contains(&hash));
     }
 
     /// A recipe's CMake build takes every job slot and is told how many
@@ -1174,13 +1340,17 @@ mod tests {
     }
 
     /// Every input of a recipe's build changes the directory it is kept in,
-    /// one at a time: its options, links and version, its source, the
-    /// compiler's kind, path, version and environment, the runtime, and
-    /// CMake and Ninja; the same inputs give the same directory, and the
-    /// whole key is what its `.id` checks (`dependencies.md`, "Building").
+    /// one at a time: its options, links, version and kind, its source, the
+    /// compiler's kind, path, version and environment, the runtime (on
+    /// Windows and, as link flags alone, on Linux), macOS's SDK, and CMake
+    /// and Ninja; the same inputs give the same directory, and the whole key
+    /// is what its `.id` checks (`dependencies.md`, "Building").
     ///
-    /// Mutation: leave any of these out of the key, or name the shared
-    /// sanitizer runtime for a set that does not link it; this test fails.
+    /// Mutations, each failing this test:
+    /// - leave any of these lines out of the key (`kind`, `version`
+    ///   included, which the directory's name also holds)
+    /// - leave the linker-flag or `CMAKE_OSX_` arguments out of it
+    /// - name the shared sanitizer runtime for a set that does not link it
     #[test]
     fn a_recipe_s_key_holds_every_input_of_its_build() {
         let dir = tempfile::tempdir().unwrap();
@@ -1227,8 +1397,8 @@ mod tests {
             )
         };
         let (home, text) = key(&toolchain(base, "INCLUDE=a"), manifest(""), &recipe);
-        // The root's sanitizers give another build key; without any, the key
-        // has no line for them, so a build from before keeps its own.
+        // The root's sanitizers give another build key; without any, no
+        // argument names them.
         assert!(!text.contains("sanitize"), "{text}");
         let package = ResolvedPackage::new(dir.path(), manifest(""));
         let (sanitized, sanitized_text) = recipe_home(
@@ -1243,11 +1413,11 @@ mod tests {
         );
         assert_ne!(sanitized, home);
         assert!(
-            sanitized_text.contains("sanitize address\n"),
+            sanitized_text.contains("arg -DCUNO_SANITIZE_COMPILE="),
             "{sanitized_text}"
         );
-        // The shared runtime's line names the directory a set links, and
-        // only when that set links it: here AddressSanitizer's is shared and
+        // The shared runtime's directory is in the link's arguments, and
+        // only when the set links it: here AddressSanitizer's is shared and
         // ThreadSanitizer's is not.
         let runtimes = cuno_toolchain::flags::SharedSanitizerRuntime {
             dir: PathBuf::from("/llvm/lib/clang/22/lib/linux"),
@@ -1268,7 +1438,7 @@ mod tests {
                 cuno_toolchain::flags::Sanitizers::parse([set]).unwrap(),
             )
             .1
-            .contains("sanitizer-runtime /llvm/lib/clang/22/lib/linux\n")
+            .contains("/llvm/lib/clang/22/lib/linux")
         };
         assert!(runtime_line("address"));
         assert!(!runtime_line("thread"));
@@ -1419,6 +1589,59 @@ mod tests {
         for (what, changed) in changes {
             assert_ne!(changed, home, "{what} is not in the key");
         }
+        // Compared by the key's text, where the directory's name holds the
+        // input too: the version, and the library's kind.
+        let text_of = |tool: &Toolchain<'_>, target: Target, manifest: Manifest| {
+            let package = ResolvedPackage::new(dir.path(), manifest);
+            recipe_home(
+                tool,
+                Profile::DEV,
+                target,
+                &package,
+                &recipe,
+                Sanitizers::default(),
+            )
+            .1
+        };
+        let windows = Target::native(HostOs::Windows).unwrap();
+        let tool = toolchain(base, "INCLUDE=a");
+        assert_ne!(text_of(&tool, windows, versioned("1.0.1", "")), text);
+        let static_lib = cuno_manifest::parse_manifest(
+            "[package]\nname = \"mini\"\nversion = \"1.0.0\"\n\n[lib]\nkind = \"static\"\n",
+            &dir.path().join("Cuno.toml"),
+            dir.path(),
+        )
+        .unwrap()
+        .value;
+        assert_ne!(text_of(&tool, windows, static_lib), text);
+        // On Linux the runtime reaches CMake as link flags alone.
+        let gcc = toolchain(
+            other_compiler(CompilerKind::Gcc, "/usr/bin/gcc", "15.1.0"),
+            "INCLUDE=a",
+        );
+        let linux = Target::native(HostOs::Linux).unwrap();
+        assert_ne!(
+            text_of(&gcc, linux, manifest("\n[build]\nruntime = \"static\"\n")),
+            text_of(&gcc, linux, manifest(""))
+        );
+        // On macOS, the SDK reaches CMake as `CMAKE_OSX_SYSROOT`.
+        let macos = Target::native(HostOs::Macos).unwrap();
+        let apple = other_compiler(CompilerKind::AppleClang, "/usr/bin/clang", "17.0.0");
+        let with_sdk = |sdk: &str| {
+            let env = Box::leak(Box::new(Env::from_pairs(
+                [(OsString::from("SDKROOT"), OsString::from(sdk))],
+                NameCase::Sensitive,
+            )));
+            Toolchain {
+                env,
+                rule_env: crate::toolchain::RuleEnv::new(env, None),
+                ..toolchain(apple, "INCLUDE=a")
+            }
+        };
+        assert_ne!(
+            text_of(&with_sdk("/sdk/a"), macos, manifest("")),
+            text_of(&with_sdk("/sdk/b"), macos, manifest(""))
+        );
     }
 
     /// `runtime = "static"` is refused on macOS, in the spec's words
