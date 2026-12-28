@@ -249,8 +249,8 @@ The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fP
 | Check | MSVC, clang-cl, clang on Windows (MSVC STL) | GCC, clang on Linux (libstdc++) | Apple Clang, clang on macOS (libc++) |
 |---|---|---|---|
 | The standard library's bounds checks (C++) | `_MSVC_STL_HARDENING=1` | `_GLIBCXX_ASSERTIONS` | `_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST` |
-| `_FORTIFY_SOURCE` | none | `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2` | the same |
-| Stack protection | none (`/GS` is on by default) | `-fstack-protector-strong` | the same |
+| `_FORTIFY_SOURCE` | none | `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3` | the same |
+| Stack protection | none for cl and clang-cl (`/GS` is on by default); `-fstack-protector-strong` for clang on Windows | `-fstack-protector-strong` | the same |
 
 - The standard library's column is chosen by the standard library the target uses. clang on Windows (the MSVC target) uses the MSVC STL, and MinGW's GCC uses libstdc++. C sources are not given the standard library's define.
 - The MSVC STL's hardening exists from Visual Studio 2022 17.14 (MSVC toolset 14.44, cl 19.44). With an older toolset, `hardening = "standard"` is an error (exit code 3), when writing `compile_commands.json` too.
@@ -262,6 +262,9 @@ The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fP
 
   - Reason: an older STL ignores the define silently, and a build without the checks succeeds.
 - `_FORTIFY_SOURCE` works only in an optimized build (`opt-level` other than `0`), so it has no effect in the dev profile. `-U` comes first because a distribution's GCC may define it by default, and defining it again is a warning, which fails the build under `warnings-as-errors`.
+  - The level is the highest, `3`. Ubuntu 24.04's GCC already defines `3` by default for an optimized build, so a lower level would weaken the check.
+  - When the package writes `_FORTIFY_SOURCE` in `defines`, cuno gives none, and its value stands.
+- clang on Windows (the GNU-style driver), unlike cl and clang-cl, does not protect the stack by default (seen with clang 22).
 - In a profile whose `sanitize` holds `"address"`, `_FORTIFY_SOURCE` is not given.
   - Reason: AddressSanitizer checks the same functions itself. With both, which of them reports differs by compiler.
 - MSVC's `/sdl` is not given.

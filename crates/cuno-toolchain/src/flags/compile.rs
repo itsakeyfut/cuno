@@ -223,7 +223,9 @@ pub fn compile_flags(input: &CompileInput<'_>) -> Vec<OsString> {
     if fortifies(input) {
         out.push(&["-U_FORTIFY_SOURCE"]);
     }
-    if hardened(input) && !input.kind.uses_msvc_stl(input.target) {
+    // cl and clang-cl protect the stack by default (`/GS`); the GNU-style
+    // drivers do not, clang on Windows included.
+    if hardened(input) && !msvc_style {
         out.push(&["-fstack-protector-strong"]);
     }
 
@@ -284,8 +286,10 @@ fn defines<'a>(input: &CompileInput<'a>) -> Vec<&'a str> {
             StandardLibrary::Libcxx => "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST",
         });
     }
+    // Level 3, the highest: Ubuntu's GCC already defines 3 for an
+    // optimised build, and a lower one would weaken it.
     if fortifies(input) {
-        defines.push("_FORTIFY_SOURCE=2");
+        defines.push("_FORTIFY_SOURCE=3");
     }
     defines
 }
@@ -299,12 +303,14 @@ fn hardened(input: &CompileInput<'_>) -> bool {
 }
 
 /// Whether `input` takes `_FORTIFY_SOURCE`: hardened, off the MSVC STL's C
-/// runtime, which has none, and not under AddressSanitizer, which checks
-/// the same functions itself (`docs/en/specs/build.md`, "Hardening").
+/// runtime, which has none, not under AddressSanitizer, which checks the
+/// same functions itself, and not where the package defines it itself,
+/// whose level stands (`docs/en/specs/build.md`, "Hardening").
 fn fortifies(input: &CompileInput<'_>) -> bool {
     hardened(input)
         && !input.kind.uses_msvc_stl(input.target)
         && !input.profile.sanitize.contains(super::Sanitizer::Address)
+        && !(input.build.defines.iter()).any(|d| d.split('=').next() == Some("_FORTIFY_SOURCE"))
 }
 
 /// The C++ standard library a compile for `target` uses: the MSVC STL
@@ -757,7 +763,9 @@ mod tests {
     ///
     /// Mutations, each failing this test:
     /// - give a target another library's define, or C the C++ define
-    /// - give the MSVC STL `_FORTIFY_SOURCE` or stack protection
+    /// - give the MSVC STL `_FORTIFY_SOURCE`, give cl stack protection, or
+    ///   leave it off Windows clang
+    /// - give a level below 3, or override a package's own `_FORTIFY_SOURCE`
     /// - give `_FORTIFY_SOURCE` under AddressSanitizer, or without `-U`
     /// - harden a `"none"` build
     #[test]
@@ -782,7 +790,7 @@ mod tests {
         let stl = "_MSVC_STL_HARDENING=1";
         let glibcxx = "_GLIBCXX_ASSERTIONS";
         let libcxx = "_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST";
-        let fortify = "-D_FORTIFY_SOURCE=2";
+        let fortify = "-D_FORTIFY_SOURCE=3";
         let protector = "-fstack-protector-strong";
         for kind in [
             CompilerKind::Msvc,
@@ -794,7 +802,14 @@ mod tests {
                 has(&f, stl) && !has(&f, glibcxx) && !has(&f, libcxx),
                 "{kind:?} {f:?}"
             );
-            assert!(!has(&f, fortify) && !has(&f, protector), "{kind:?} {f:?}");
+            assert!(!has(&f, fortify), "{kind:?} {f:?}");
+            // cl and clang-cl protect the stack by default; Windows clang's
+            // GNU-style driver does not.
+            assert_eq!(
+                has(&f, protector),
+                kind == CompilerKind::Clang,
+                "{kind:?} {f:?}"
+            );
             let c = flags(kind, windows(), Lang::C, Hardening::Standard, false);
             assert!(!has(&c, stl), "{kind:?} {c:?}");
         }
@@ -839,6 +854,18 @@ mod tests {
             false,
         );
         assert!(!has(&none, stl), "{none:?}");
+        // A package's own `_FORTIFY_SOURCE` stands.
+        let mut own = Case::new();
+        own.target = linux;
+        own.build.hardening = Hardening::Standard;
+        own.build.defines = vec!["_FORTIFY_SOURCE=1".to_owned()];
+        let own = own.flags(CompilerKind::Gcc);
+        assert!(
+            !has(&own, fortify)
+                && !has(&own, "-U_FORTIFY_SOURCE")
+                && has(&own, "-D_FORTIFY_SOURCE=1"),
+            "{own:?}"
+        );
     }
 
     /// GCC's coverage counts atomically under ThreadSanitizer, whose

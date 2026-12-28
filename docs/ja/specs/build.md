@@ -249,8 +249,8 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 | 検査 | MSVC・clang-cl・Windows の clang（MSVC STL） | GCC・Linux の clang（libstdc++）| Apple Clang・macOS の clang（libc++） |
 |---|---|---|---|
 | 標準ライブラリの範囲の検査（C++） | `_MSVC_STL_HARDENING=1` | `_GLIBCXX_ASSERTIONS` | `_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST` |
-| `_FORTIFY_SOURCE` | なし | `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2` | 同左 |
-| スタックの保護 | なし（`/GS` が既定で有効） | `-fstack-protector-strong` | 同左 |
+| `_FORTIFY_SOURCE` | なし | `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3` | 同左 |
+| スタックの保護 | cl と clang-cl はなし（`/GS` が既定で有効）。Windows の clang は `-fstack-protector-strong` | `-fstack-protector-strong` | 同左 |
 
 - 標準ライブラリの列は、ターゲットで使う標準ライブラリで選ぶ。Windows の clang（MSVC のターゲット）は MSVC STL、MinGW の GCC は libstdc++ を使う。C のソースには標準ライブラリの定義を渡さない。
 - MSVC STL の強化は、Visual Studio 2022 17.14（MSVC のツールセット 14.44、cl 19.44）からある。それより古いツールセットでは、`hardening = "standard"` はエラー（終了コード 3）。`compile_commands.json` を書くときも同じ。
@@ -262,6 +262,9 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 
   - 理由: 古い STL はこの定義を黙って無視し、検査のないビルドが成功する。
 - `_FORTIFY_SOURCE` は最適化したビルド（`opt-level` が `0` でない）でだけ働き、dev プロファイルでは効かない。`-U` を先に付けるのは、ディストリビューションの GCC が既定で定義していることがあり、定義し直すと警告になり、`warnings-as-errors` ではビルドが失敗するため。
+  - 水準は最も高い `3`。Ubuntu 24.04 の GCC は、最適化したビルドで既定で `3` を定義するので、それより低い水準を付けると、検査を弱めることになる。
+  - パッケージが `defines` に `_FORTIFY_SOURCE` を書いたときは、cuno は付けず、その値のままにする。
+- Windows の clang（GNU 形式のドライバー）は、cl や clang-cl と違い、既定ではスタックを保護しない（clang 22 で確認）。
 - `sanitize` が `"address"` を含むプロファイルでは、`_FORTIFY_SOURCE` を付けない。
   - 理由: AddressSanitizer が同じ関数を自分で調べる。両方を付けると、どちらの報告になるかがコンパイラごとに変わる。
 - MSVC の `/sdl` は付けない。
