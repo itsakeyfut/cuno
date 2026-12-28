@@ -488,4 +488,66 @@ mod tests {
             (CompilerKind::Msvc, "Microsoft.CodeCoverage.Console")
         );
     }
+
+    /// Each compiler kind's message and help for a missing coverage tool,
+    /// word for word (`docs/en/specs/testing.md`, "Coverage"): MSVC's tool
+    /// is part of a Visual Studio, GCC's `gcov` and the LLVM tools are
+    /// beside the compiler, named by its name.
+    ///
+    /// Mutations, each failing this test:
+    /// - give clang-cl or Apple Clang GCC's help, or GCC LLVM's
+    /// - give GCC, clang-cl or Apple Clang MSVC's message
+    /// - name every compiler `clang` in the message
+    #[test]
+    fn a_missing_tool_is_worded_for_each_compiler() {
+        let worded = |compiler: CompilerKind, tool: &str| {
+            let missing = MissingCoverageTool {
+                compiler,
+                tool: tool.to_owned(),
+                beside: PathBuf::from("/x/cc"),
+            };
+            (missing.message(), missing.help("cov"))
+        };
+        let llvm =
+            "install LLVM's tools beside the compiler, or remove `coverage` from profile `cov`";
+        let cases = [
+            (
+                CompilerKind::Msvc,
+                "Microsoft.CodeCoverage.Console",
+                "coverage with msvc needs Microsoft.CodeCoverage.Console, which this Visual Studio does not have",
+                "use clang-cl, or a Visual Studio that includes code coverage",
+            ),
+            (
+                CompilerKind::Clang,
+                "llvm-cov",
+                "coverage with clang needs llvm-cov, which is not beside /x/cc",
+                llvm,
+            ),
+            (
+                CompilerKind::ClangCl,
+                "llvm-cov",
+                "coverage with clang-cl needs llvm-cov, which is not beside /x/cc",
+                llvm,
+            ),
+            (
+                CompilerKind::AppleClang,
+                "llvm-cov",
+                "coverage with apple-clang needs llvm-cov, which is not beside /x/cc",
+                llvm,
+            ),
+            (
+                CompilerKind::Gcc,
+                "gcov",
+                "coverage with gcc needs gcov, which is not beside /x/cc",
+                "install GCC's gcov beside the compiler, or remove `coverage` from profile `cov`",
+            ),
+        ];
+        for (kind, tool, message, help) in cases {
+            assert_eq!(
+                worded(kind, tool),
+                (message.to_owned(), help.to_owned()),
+                "{kind:?}"
+            );
+        }
+    }
 }

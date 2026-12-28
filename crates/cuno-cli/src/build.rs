@@ -1262,28 +1262,23 @@ mod tests {
     /// exit with another code than 3; this test fails.
     #[test]
     fn a_missing_coverage_tool_says_what_to_do() {
-        // The compiler by its name in Cuno.toml: only cuno-toolchain names
-        // a kind (tests/architecture.rs).
-        let missing = |compiler: &str, tool: &str, beside: &str| {
-            let compiler = (cuno_toolchain::compiler::CompilerKind::ALL.into_iter())
-                .find(|k| k.name() == compiler)
-                .unwrap();
-            CommandError::CoverageToolMissing {
+        use cuno_toolchain::compiler::CompilerKind;
+        let missing =
+            |compiler: CompilerKind, tool: &str, beside: &str| CommandError::CoverageToolMissing {
                 missing: cuno_toolchain::coverage::MissingCoverageTool {
                     compiler,
                     tool: tool.to_owned(),
                     beside: PathBuf::from(beside),
                 },
                 profile: "cov".to_owned(),
-            }
-        };
+            };
         assert_eq!(
-            missing("clang", "llvm-cov", "/usr/bin/clang").exit_class(),
+            missing(CompilerKind::Clang, "llvm-cov", "/usr/bin/clang").exit_class(),
             ExitClass::Setup
         );
         let said = |e: CommandError| (e.to_string(), e.help().unwrap());
         assert_eq!(
-            said(missing("clang", "llvm-cov", "/usr/bin/clang")),
+            said(missing(CompilerKind::Clang, "llvm-cov", "/usr/bin/clang")),
             (
                 "coverage with clang needs llvm-cov, which is not beside /usr/bin/clang".to_owned(),
                 "install LLVM's tools beside the compiler, or remove `coverage` from profile `cov`"
@@ -1291,11 +1286,11 @@ mod tests {
             )
         );
         assert_eq!(
-            said(missing("gcc", "gcov-13", "/usr/bin/gcc-13")).1,
+            said(missing(CompilerKind::Gcc, "gcov-13", "/usr/bin/gcc-13")).1,
             "install GCC's gcov beside the compiler, or remove `coverage` from profile `cov`"
         );
         assert_eq!(
-            said(missing("msvc", "Microsoft.CodeCoverage.Console", "C:/VS/cl.exe")),
+            said(missing(CompilerKind::Msvc, "Microsoft.CodeCoverage.Console", "C:/VS/cl.exe")),
             (
                 "coverage with msvc needs Microsoft.CodeCoverage.Console, which this Visual Studio does not have".to_owned(),
                 "use clang-cl, or a Visual Studio that includes code coverage".to_owned()
