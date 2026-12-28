@@ -1106,12 +1106,14 @@ mod tests {
     }
 
     /// `[workspace.lint] rules` comes before a member's own, and a rule of
-    /// C++ alone that the workspace gives a C member is refused, naming the
-    /// member (`dev-tools.md`, "rules").
+    /// C++ alone that the workspace gives a C member is left out of that
+    /// member, which cannot remove it, while a rule of C and C++ stays
+    /// (`dev-tools.md`, "rules").
     ///
     /// Mutations, each failing this test:
     /// - drop the workspace's rules, or put them after the member's
-    /// - leave the inherited rules out of the C check
+    /// - keep an inherited rule of C++ alone in a C member, or refuse it
+    /// - drop an inherited rule of C and C++ too
     #[test]
     fn a_member_takes_the_workspace_s_rules() {
         let (dir, workspace) = with_root(
@@ -1126,22 +1128,19 @@ mod tests {
         let dir = tree(&[
             (
                 "Cuno.toml",
-                "[workspace]\nmembers = [\"tool\"]\n\n[workspace.lint]\nrules = [\"no-c-casts\"]\n",
+                "[workspace]\nmembers = [\"tool\"]\n\n[workspace.lint]\nrules = [\"no-c-casts\", \"no-unsafe-functions\"]\n",
             ),
             (
                 "tool/Cuno.toml",
                 "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
             ),
         ]);
-        // Read with the workspace's members.
-        let refused =
-            read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases).unwrap_err();
-        assert!(
-            refused.to_string().contains(
-                "`workspace.lint.rules` has \"no-c-casts\", which checks C++ alone, and the member"
-            ),
-            "{refused}"
-        );
+        let workspace = read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
+            .unwrap()
+            .unwrap()
+            .value;
+        let tool = engine(&dir, &workspace, NameCase::host(), "tool");
+        assert_eq!(tool.lint.rules, [crate::LintRule::NoUnsafeFunctions]);
     }
 
     /// `[workspace.build] hardening` reaches a member, and a member's own

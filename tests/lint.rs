@@ -144,21 +144,28 @@ fn a_source_that_does_not_compile_fails() {
 /// MSVC's projects included: a numeric C-style cast (`no-c-casts`), a raw
 /// subscript (`no-unsafe-buffers`, clang's warning given to clang-tidy)
 /// and a `strcpy` (`no-unsafe-functions`) each fail `cuno lint` with
-/// their check named; with `preset = "none"`
-/// and `no-unsafe-buffers` alone, clang-tidy still runs (`dev-tools.md`,
-/// "rules").
+/// their check named, in C++ and in C. With `preset = "none"` and
+/// `no-unsafe-buffers` alone, clang-tidy still runs and reports that alone,
+/// even with options for other checks written; a flag that turns warnings
+/// off does not hide it; and its finding in an excluded header is not the
+/// package's (`dev-tools.md`, "rules").
 ///
 /// Mutations, each failing this test:
 /// - leave `-Wunsafe-buffer-usage` out of clang-tidy's arguments
 /// - put a rule's checks in `warn`
-/// - leave the check that keeps clang-tidy running out
-/// - map `no-c-casts` or `no-unsafe-functions` to its first check alone
+/// - leave the check that keeps clang-tidy running out, or make it one
+///   that reports
+/// - keep `-w` or `/w` in what clang-tidy reads
+/// - count a promoted warning in another file as a compile error
 #[test]
 fn rules_fail_lint_on_every_compiler() {
     for name in compilers() {
-        let project = |lint: &str| {
+        let project = |lint: &str, flags: &str| {
             Project::new()
-                .file("Cuno.toml", &format!("{MANIFEST}[lint]\n{lint}"))
+                .file(
+                    "Cuno.toml",
+                    &format!("{MANIFEST}[lint]\n{lint}{flags}"),
+                )
                 .file(
                     "src/main.cpp",
                     "#include <cstring>\n\
@@ -169,8 +176,9 @@ fn rules_fail_lint_on_every_compiler() {
         };
         let run = project(
             "preset = \"none\"\nrules = [\"no-c-casts\", \"no-unsafe-buffers\", \"no-unsafe-functions\"]\n",
+            "",
         )
-            .cuno(&["lint", "--compiler", name]);
+        .cuno(&["lint", "--compiler", name]);
         assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
         assert!(
             run.stderr.contains("google-readability-casting")
@@ -181,19 +189,77 @@ fn rules_fail_lint_on_every_compiler() {
             "{name}: {}",
             run.stderr
         );
-        let alone = project("preset = \"none\"\nrules = [\"no-unsafe-buffers\"]\n").cuno(&[
-            "lint",
-            "--compiler",
-            name,
-        ]);
+        // Alone, with options for a check that does not run: only the rule.
+        let alone = project(
+            "preset = \"none\"\nrules = [\"no-unsafe-buffers\"]\n\n\
+             [lint.check-options.readability-identifier-naming]\nFunctionCase = \"CamelCase\"\n",
+            "",
+        )
+        .cuno(&["lint", "--compiler", name]);
         assert_eq!(alone.code, Some(1), "{name}: {}", alone.stderr);
         assert!(
             alone
                 .stderr
                 .contains("clang-diagnostic-unsafe-buffer-usage")
-                && !alone.stderr.contains("no checks enabled"),
+                && alone
+                    .stderr
+                    .ends_with("Linted 1 file: 0 warnings, 1 error\n"),
             "{name}: {}",
             alone.stderr
+        );
+        // A flag that turns every warning off stays in the build alone.
+        let off = if matches!(name, "msvc" | "clang-cl") {
+            "/w"
+        } else {
+            "-w"
+        };
+        let silenced = project(
+            "preset = \"none\"\nrules = [\"no-unsafe-buffers\"]\n",
+            &format!("\n[build.{name}]\nflags = [\"{off}\"]\n"),
+        )
+        .cuno(&["lint", "--compiler", name]);
+        assert_eq!(silenced.code, Some(1), "{name}: {}", silenced.stderr);
+        assert!(
+            silenced
+                .stderr
+                .contains("clang-diagnostic-unsafe-buffer-usage"),
+            "{name}: {}",
+            silenced.stderr
+        );
+        // A finding in an excluded header is not the package's.
+        let vendored = Project::new()
+            .file(
+                "Cuno.toml",
+                &format!(
+                    "{MANIFEST}[lint]\npreset = \"none\"\nrules = [\"no-unsafe-buffers\"]\nexclude = [\"src/vendor/**\"]\n"
+                ),
+            )
+            .file("src/vendor/v.h", "inline int at(const int *p, int n) { return p[n]; }\n")
+            .file("src/main.cpp", "#include \"vendor/v.h\"\nint main() { return 0; }\n")
+            .cuno(&["lint", "--compiler", name]);
+        assert_eq!(vendored.code, Some(0), "{name}: {}", vendored.stderr);
+        // A C package, with the rules of C and C++.
+        let c = Project::new()
+            .file(
+                "Cuno.toml",
+                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [lint]\npreset = \"none\"\nrules = [\"no-unsafe-buffers\", \"no-unsafe-functions\"]\n",
+            )
+            .file(
+                "src/main.c",
+                "#include <string.h>\n\
+                 static void copy(char *to, const char *from) { strcpy(to, from); }\n\
+                 static int pick(const int *p, int n) { return p[n]; }\n\
+                 int main(void) { char b[4]; int v[2] = {1, 2}; copy(b, \"a\"); return pick(v, 1) - 2; }\n",
+            )
+            .cuno(&["lint", "--compiler", name]);
+        assert_eq!(c.code, Some(1), "{name}: {}", c.stderr);
+        assert!(
+            c.stderr.contains("clang-diagnostic-unsafe-buffer-usage")
+                && c.stderr
+                    .contains("clang-analyzer-security.insecureAPI.strcpy"),
+            "{name}: {}",
+            c.stderr
         );
     }
 }

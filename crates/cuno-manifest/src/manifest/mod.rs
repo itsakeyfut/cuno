@@ -2386,32 +2386,21 @@ impl Check<'_> {
         let lint = self.lint_layer("lint", raw.lint.unwrap_or_default())?;
         // A rule of C++ alone checks nothing in a C package
         // (`docs/en/specs/dev-tools.md`, "rules").
-        if package.lang == Lang::C {
-            if let Some(i) = lint.rules.iter().position(|r| r.cxx_only()) {
-                return Err(self.doc.error(
-                    &format!("lint.rules.{i}"),
-                    format!(
-                        "`lint.rules` in {} has \"{}\", which checks C++ alone, and this package is C",
-                        self.doc.file.display(),
-                        lint.rules[i].as_str()
-                    ),
-                    Some("remove it, or give the package a cxx-std".to_owned()),
-                ));
-            }
-            let inherited_rules = inherited.map(|i| i.lint.rules.as_slice()).unwrap_or(&[]);
-            if let Some(rule) = inherited_rules.iter().find(|r| r.cxx_only()) {
-                return Err(self.doc.error(
-                    "package",
-                    format!(
-                        "`workspace.lint.rules` has \"{}\", which checks C++ alone, and the member {} is C",
-                        rule.as_str(),
-                        self.doc.file.display()
-                    ),
-                    Some("move the rule to the C++ members' [lint] tables".to_owned()),
-                ));
-            }
+        if package.lang == Lang::C
+            && let Some(i) = lint.rules.iter().position(|r| r.cxx_only())
+        {
+            return Err(self.doc.error(
+                &format!("lint.rules.{i}"),
+                format!(
+                    "`lint.rules` in {} has \"{}\", which checks C++ alone, and this package is C",
+                    self.doc.file.display(),
+                    lint.rules[i].as_str()
+                ),
+                Some("remove it, or give the package a cxx-std".to_owned()),
+            ));
         }
 
+        let is_c = package.lang == Lang::C;
         Ok(Manifest {
             package,
             compiler: toolchain.compiler,
@@ -2437,7 +2426,17 @@ impl Check<'_> {
             lib,
             test,
             fmt: fmt_over(inherited, fmt),
-            lint: lint_over(inherited, lint),
+            lint: {
+                let mut lint = lint_over(inherited, lint);
+                // A rule of C++ alone that a C package inherits, from its
+                // workspace or a base file shared with C++ packages, is left
+                // out rather than refused: the package cannot remove it, and
+                // it would check nothing there (`dev-tools.md`, "rules").
+                if is_c {
+                    lint.rules.retain(|rule| !rule.cxx_only());
+                }
+                lint
+            },
         })
     }
 
@@ -4300,7 +4299,9 @@ indent-width = 2
     ///
     /// Mutations, each failing this test:
     /// - accept an unknown name, or drop the list of names
-    /// - leave the C package's check out, or refuse a rule of C and C++
+    /// - leave the C package's check out, point at another rule's line,
+    ///   drop its help, or refuse a rule of C and C++
+    /// - refuse a package of both C and C++
     #[test]
     fn lint_rules_are_read_and_checked() {
         let m = read(&with(
@@ -4325,7 +4326,7 @@ indent-width = 2
                 "[package]\nname = \"tool\"\nversion = \"1.0.0\"\nc-std = \"c17\"\n\n[lint]\nrules = [{rules}]\n"
             ))
         };
-        let refused = c("\"no-unsafe-functions\", \"no-c-casts\"").unwrap_err();
+        let refused = c("\n  \"no-unsafe-functions\",\n  \"no-c-casts\",\n").unwrap_err();
         assert!(
             refused
                 .message
@@ -4334,9 +4335,20 @@ indent-width = 2
         );
         assert_eq!(
             refused.location.as_ref().map(|l| l.line),
-            Some(7),
+            Some(9),
             "{refused:?}"
         );
+        assert_eq!(
+            refused.help.as_deref(),
+            Some("remove it, or give the package a cxx-std")
+        );
+        // C++ with C sources takes every rule.
+        let both = read(
+            "[package]\nname = \"tool\"\nversion = \"1.0.0\"\ncxx-std = \"c++20\"\nc-std = \"c17\"\n\n[lint]\nrules = [\"no-c-casts\"]\n",
+        )
+        .unwrap()
+        .value;
+        assert_eq!(both.lint.rules, [LintRule::NoCCasts]);
         let taken = c("\"no-unsafe-functions\", \"no-unsafe-buffers\"")
             .unwrap()
             .value;

@@ -51,9 +51,10 @@ const STRICT: &[&str] = &[
     "-readability-identifier-length",
 ];
 
-/// A check that reports nothing with no options set, run alongside
-/// compiler diagnostics alone, which clang-tidy will not run by themselves.
-const NO_OP_CHECK: &str = "readability-identifier-naming";
+/// A check run alongside compiler diagnostics alone, which clang-tidy will
+/// not run by themselves. It looks at Objective-C categories only, so it
+/// reports nothing in C or C++, whatever options a package gives it.
+const NO_OP_CHECK: &str = "objc-dealloc-in-category";
 
 /// The clang-tidy checks that check `rule` (`docs/en/specs/dev-tools.md`,
 /// "rules"). `no-unsafe-buffers` is clang's warning, which clang-tidy
@@ -63,12 +64,9 @@ pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
         LintRule::NoOwningRawPointers => &["cppcoreguidelines-owning-memory"],
         LintRule::NoMalloc => &["cppcoreguidelines-no-malloc"],
         LintRule::SmartPointerFactories => &["modernize-make-unique", "modernize-make-shared"],
-        // `pro-type-cstyle-cast` reports only the casts that downcast or
-        // cast away const; `google-readability-casting` reports every one.
-        LintRule::NoCCasts => &[
-            "google-readability-casting",
-            "cppcoreguidelines-pro-type-cstyle-cast",
-        ],
+        // Not `cppcoreguidelines-pro-type-cstyle-cast`, which misses a
+        // numeric cast, and whose fix overlaps this one's under `--fix`.
+        LintRule::NoCCasts => &["google-readability-casting"],
         LintRule::NoCArrays => &["modernize-avoid-c-arrays"],
         LintRule::NoPointerArithmetic => &["cppcoreguidelines-pro-bounds-pointer-arithmetic"],
         LintRule::ModernSyntax => &[
@@ -103,6 +101,7 @@ pub fn extra_args(lint: &Lint) -> Vec<&'static str> {
             | LintRule::NoUnsafeFunctions => {}
         }
     }
+    // A rule may stand twice, from the workspace and from the member.
     args.dedup();
     args
 }
@@ -187,8 +186,7 @@ pub fn clang_tidy_config(lint: &Lint) -> TidyConfig {
     }
     // clang-tidy refuses to run when its only checks are compiler
     // diagnostics (`clang-diagnostic-*`), as with `preset = "none"` and
-    // `no-unsafe-buffers` alone. `readability-identifier-naming` with no
-    // options names nothing, so it keeps the run going and reports nothing.
+    // `no-unsafe-buffers` alone (`dev-tools.md`, "rules").
     let enabled: Vec<&String> = (checks.iter()).filter(|c| !c.starts_with('-')).collect();
     if !enabled.is_empty() && enabled.iter().all(|c| c.starts_with("clang-diagnostic-")) {
         checks.push(NO_OP_CHECK.to_owned());
@@ -301,8 +299,12 @@ pub struct ClangTidy<'a> {
     pub program: &'a Path,
     /// The `.clang-tidy` to analyse with, whatever is at the root.
     pub config: &'a Path,
-    /// The directory holding compile_commands.json; clang-tidy runs there.
+    /// The directory clang-tidy runs in, where compile_commands.json is.
     pub root: &'a Path,
+    /// The directory of the compile_commands.json clang-tidy reads: `root`'s,
+    /// or a copy without the flags that turn warnings off when a rule needs
+    /// a warning (`docs/en/specs/dev-tools.md`, "rules").
+    pub database: &'a Path,
     /// The compiler's environment.
     pub env: &'a Env,
     /// How many sources at once (one under `fix`).
@@ -394,7 +396,12 @@ pub fn lint(
             // A compile error is shown wherever it is, since the source
             // could not be analysed. Other findings in another file are not
             // the package's, though they may explain why clang-tidy failed.
-            let compile_error = finding.error && finding.check.contains("clang-diagnostic-");
+            // A warning promoted by `WarningsAsErrors` (a rule's or a
+            // `deny`'s `clang-diagnostic-*`) was analysed, and is the
+            // package's only where the package is.
+            let compile_error = finding.error
+                && finding.check.contains("clang-diagnostic-")
+                && !finding.check.contains("-warnings-as-errors");
             if !compile_error && !ours(&path) {
                 explained |= finding.error;
                 continue;
@@ -524,7 +531,7 @@ fn run_one(
     runner: &dyn Runner,
 ) -> std::io::Result<cuno_toolchain::Output> {
     let config = format!("--config-file={}", tool.config.display());
-    let database = format!("-p={}", tool.root.display());
+    let database = format!("-p={}", tool.database.display());
     // When fixing, no finding in a header is shown: headers are not fixed.
     let headers = match mode {
         Mode::Show => "--header-filter=.*",
@@ -665,6 +672,7 @@ mod tests {
             program: Path::new("clang-tidy"),
             config: Path::new("c"),
             root,
+            database: root,
             env: &env,
             jobs: 2,
             fix: false,
@@ -957,7 +965,8 @@ Diagnostics:
     /// clang-tidy running (`dev-tools.md`, "rules").
     ///
     /// Mutations, each failing this test:
-    /// - map a rule to no check or to another one
+    /// - map a rule to no check or to another one, rename it, or call it
+    ///   C++ alone or not otherwise than the spec's table
     /// - put a rule's checks in `warn`, or let `allow` win over them
     /// - leave `ExtraArgs` out, or give it without `no-unsafe-buffers`
     /// - leave the no-op check out, or add it when a real check runs
@@ -973,24 +982,63 @@ Diagnostics:
                 assert_eq!(judge(&c, check), (true, true), "{rule:?} {check}");
             }
         }
-        assert_eq!(
-            rule_checks(LintRule::NoCCasts),
-            [
-                "google-readability-casting",
-                "cppcoreguidelines-pro-type-cstyle-cast"
-            ]
-        );
-        assert_eq!(
-            rule_checks(LintRule::NoUnsafeBuffers),
-            ["clang-diagnostic-unsafe-buffer-usage"]
-        );
+        // The spec's table, row by row: the name a user writes, whether it
+        // is C++ alone, and the checks.
+        let table: [(&str, bool, &[&str]); 9] = [
+            (
+                "no-owning-raw-pointers",
+                true,
+                &["cppcoreguidelines-owning-memory"],
+            ),
+            ("no-malloc", true, &["cppcoreguidelines-no-malloc"]),
+            (
+                "smart-pointer-factories",
+                true,
+                &["modernize-make-unique", "modernize-make-shared"],
+            ),
+            ("no-c-casts", true, &["google-readability-casting"]),
+            ("no-c-arrays", true, &["modernize-avoid-c-arrays"]),
+            (
+                "no-pointer-arithmetic",
+                true,
+                &["cppcoreguidelines-pro-bounds-pointer-arithmetic"],
+            ),
+            (
+                "modern-syntax",
+                true,
+                &[
+                    "modernize-use-nullptr",
+                    "modernize-use-override",
+                    "modernize-use-using",
+                ],
+            ),
+            (
+                "no-unsafe-functions",
+                false,
+                &[
+                    "bugprone-unsafe-functions",
+                    "clang-analyzer-security.insecureAPI.strcpy",
+                ],
+            ),
+            (
+                "no-unsafe-buffers",
+                false,
+                &["clang-diagnostic-unsafe-buffer-usage"],
+            ),
+        ];
+        assert_eq!(LintRule::ALL.len(), table.len());
+        for (name, cxx_only, checks) in table {
+            let rule = LintRule::parse(name).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(
+                (rule.cxx_only(), rule_checks(rule)),
+                (cxx_only, checks),
+                "{name}"
+            );
+        }
         let c = clang_tidy_config(&lint(
-            "[lint]\nrules = [\"no-c-casts\"]\nallow = [\"cppcoreguidelines-pro-type-cstyle-cast\"]\nwarn = [\"cppcoreguidelines-*\"]\n",
+            "[lint]\nrules = [\"no-c-casts\"]\nallow = [\"google-readability-casting\"]\nwarn = [\"google-*\"]\n",
         ));
-        assert_eq!(
-            judge(&c, "cppcoreguidelines-pro-type-cstyle-cast"),
-            (true, true)
-        );
+        assert_eq!(judge(&c, "google-readability-casting"), (true, true));
 
         let buffers = lint("[lint]\npreset = \"none\"\nrules = [\"no-unsafe-buffers\"]\n");
         let file = clang_tidy_file(&buffers);
@@ -1180,6 +1228,7 @@ warn = [\"bugprone-easily-swappable-parameters\"]
             program: Path::new("clang-tidy"),
             config: Path::new("c"),
             root: root.path(),
+            database: root.path(),
             env: &env,
             jobs: 1,
             fix: true,

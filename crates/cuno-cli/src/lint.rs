@@ -273,6 +273,27 @@ fn analyse(
     let scratch = cuno_core::scratch::in_temp(temp, host, "lint", "analyse").map_err(boxed)?;
     let config = scratch.path().join(tidy::FILE);
     let written = std::fs::write(&config, tidy::clang_tidy_file(&manifest.lint));
+    // A rule that is a compiler warning cannot be seen under a flag that
+    // turns warnings off, so clang-tidy reads a copy of compile_commands.json
+    // without those flags (`docs/en/specs/dev-tools.md`, "rules").
+    let needs_warnings = manifest
+        .lint
+        .rules
+        .contains(&cuno_manifest::LintRule::NoUnsafeBuffers);
+    let written = written.and_then(|()| match needs_warnings {
+        false => Ok(None),
+        true => {
+            let text = std::fs::read_to_string(run.database.join("compile_commands.json"))?;
+            let copy = scratch.path().join("compile_commands.json");
+            std::fs::write(&copy, without_silenced_warnings(&text))?;
+            Ok(Some(()))
+        }
+    });
+    let database = match &written {
+        Ok(Some(())) => scratch.path().to_owned(),
+        _ => run.database.to_owned(),
+    };
+    let written = written.map(|_| ());
     let linted = written.map_err(|e| boxed(ScratchError(config.clone(), e.to_string())));
     let linted = linted.map(|()| {
         let jobs = settings.jobs.get() as usize;
@@ -280,6 +301,7 @@ fn analyse(
             program: run.clang_tidy,
             config: &config,
             root: run.database,
+            database: &database,
             env: run.env,
             jobs,
             fix,
@@ -325,6 +347,21 @@ fn analyse(
     })
 }
 
+/// `text`, a compile_commands.json, with the flags that turn every warning
+/// off taken out of each command (`-w`, `/w`, `/W0`), which no later
+/// `-W` turns back on; the build keeps them.
+fn without_silenced_warnings(text: &str) -> String {
+    let Ok(mut entries) = serde_json::from_str::<serde_json::Value>(text) else {
+        return text.to_owned();
+    };
+    for entry in entries.as_array_mut().into_iter().flatten() {
+        if let Some(args) = entry.get_mut("arguments").and_then(|a| a.as_array_mut()) {
+            args.retain(|a| !matches!(a.as_str(), Some("-w" | "/w" | "/W0" | "-W0")));
+        }
+    }
+    serde_json::to_string_pretty(&entries).unwrap_or_else(|_| text.to_owned())
+}
+
 /// The scratch copy of the configuration could not be written: an
 /// environment problem.
 #[derive(Debug)]
@@ -360,5 +397,50 @@ impl std::error::Error for CompdbError {}
 impl CunoError for CompdbError {
     fn exit_class(&self) -> ExitClass {
         ExitClass::Setup
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The copy clang-tidy reads for `no-unsafe-buffers` loses the flags that
+    /// turn every warning off, from every command, and keeps every other
+    /// argument and field; text that is not a compile database is kept as
+    /// it is (`docs/en/specs/dev-tools.md`, "rules").
+    ///
+    /// Mutations, each failing this test:
+    /// - keep one of `-w`, `/w`, `/W0`
+    /// - drop another argument, or another field
+    #[test]
+    fn the_lint_copy_has_no_flag_that_silences_warnings() {
+        let text = r#"[
+  {"directory": "/p", "file": "a.cpp", "arguments": ["cl", "/w", "/W4", "a.cpp"], "output": "a.obj"},
+  {"directory": "/p", "file": "b.cpp", "arguments": ["clang", "-w", "-Wall", "-W0", "b.cpp"]},
+  {"directory": "/p", "file": "c.cpp", "arguments": ["cl", "/W0", "/D_W0", "c.cpp"]}
+]"#;
+        let copy: serde_json::Value =
+            serde_json::from_str(&without_silenced_warnings(text)).unwrap();
+        let args: Vec<Vec<&str>> = copy
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (e["arguments"].as_array().unwrap().iter())
+                    .map(|a| a.as_str().unwrap())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            args,
+            [
+                vec!["cl", "/W4", "a.cpp"],
+                vec!["clang", "-Wall", "b.cpp"],
+                vec!["cl", "/D_W0", "c.cpp"],
+            ]
+        );
+        assert_eq!(copy[0]["output"], "a.obj");
+        assert_eq!(copy[1]["directory"], "/p");
+        assert_eq!(without_silenced_warnings("not json"), "not json");
     }
 }
