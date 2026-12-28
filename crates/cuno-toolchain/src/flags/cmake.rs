@@ -178,6 +178,12 @@ pub(crate) fn cmake_sanitizers(
             link
         }
     };
+    // The compile options are one CMake list, which `add_compile_options`
+    // takes as one option each.
+    let compile = std::iter::once(compile.as_str())
+        .chain(super::sanitize::stop_on_undefined(sanitizers))
+        .collect::<Vec<_>>()
+        .join(";");
     CMakeSanitizers {
         compile: Some(compile),
         link,
@@ -400,6 +406,8 @@ mod tests {
     /// - pick the wrong thunk
     /// - give clang-cl AddressSanitizer's libraries for undefined alone
     /// - give Apple clang none
+    /// - leave UndefinedBehaviorSanitizer's stop out of the compile, or give
+    ///   it to the link
     /// - give Linux clang's recipes no `-shared-libsan` or no RUNPATH, or
     ///   give them to GCC
     ///
@@ -461,7 +469,10 @@ mod tests {
         );
         assert_eq!(
             (clang_cl.compile.as_deref(), clang_cl.link),
-            (Some("-fsanitize=undefined"), Vec::<String>::new())
+            (
+                Some("-fsanitize=undefined;-fno-sanitize-recover=undefined"),
+                Vec::<String>::new()
+            )
         );
         for (kind, target) in [
             (CompilerKind::Clang, windows()),
@@ -472,7 +483,7 @@ mod tests {
             assert_eq!(
                 (told.compile.as_deref(), told.link),
                 (
-                    Some("-fsanitize=address,undefined"),
+                    Some("-fsanitize=address,undefined;-fno-sanitize-recover=undefined"),
                     vec!["-fsanitize=address,undefined".to_owned()]
                 ),
                 "{kind:?}"

@@ -534,7 +534,7 @@ Values of `opt-level` (for the flags, see [Build specification](build.md#setting
 | Value | Meaning |
 |---|---|
 | `"address"` | AddressSanitizer. Detects out-of-bounds accesses, use after free and the like at run time, and stops the program |
-| `"undefined"` | UndefinedBehaviorSanitizer. Reports undefined behavior such as signed integer overflow at run time |
+| `"undefined"` | UndefinedBehaviorSanitizer. Finds undefined behavior such as signed integer overflow at run time and stops the program |
 | `"thread"` | ThreadSanitizer. Reports data races between threads at run time. Cannot be listed together with `"address"` |
 
 - It is layered like the other profile items. `sanitize = []` in a later layer clears what earlier layers set.

@@ -255,6 +255,8 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 | GCC・Clang（Linux）、Apple Clang | `-fsanitize=address` | `-fsanitize=undefined` | `-fsanitize=thread` |
 
 - 並べたときは、1 つの引数にまとめる（`-fsanitize=address,undefined`、`-fsanitize=undefined,thread`）。
+- `"undefined"` を含むときは、コンパイルに `-fno-sanitize-recover=undefined` も付ける（リンクには付けない）。UndefinedBehaviorSanitizer は、最初に報告したところでプログラムを止める。
+  - 理由: 既定の UndefinedBehaviorSanitizer は報告してもプログラムを続けるので、未定義動作を起こしたテストが成功と報告され、通ったテストの出力は表示されないので報告も見えなかった（#1162）。AddressSanitizer と同じく止めれば、テストはほかのクラッシュと同じく失敗し、報告はその出力に出る。実行時の環境変数（`UBSAN_OPTIONS=halt_on_error=1`）にしないのは、cuno の外で動かしたときも同じに止めるため。
 - `"address"` と `"thread"` は並べられない。どのコンパイラでも、ビルドする前にエラー（終了コード 3）にする。
 
   ```text

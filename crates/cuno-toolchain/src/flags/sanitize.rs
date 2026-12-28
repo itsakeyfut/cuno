@@ -142,19 +142,32 @@ impl SanitizerSetup {
 }
 
 /// What each compile through `kind`'s driver takes for `sanitizers`: the
-/// one argument that turns them on, and cl's `/Oi /wd5072` with
-/// AddressSanitizer, as cl checks the copies of `memcpy` only as an
-/// intrinsic, which `/Od` leaves off, and warns, an error under `/WX`,
-/// that a build without debug information has AddressSanitizer on.
+/// one argument that turns them on, [`stop_on_undefined`], and cl's
+/// `/Oi /wd5072` with AddressSanitizer, as cl checks the copies of `memcpy`
+/// only as an intrinsic, which `/Od` leaves off, and warns, an error under
+/// `/WX`, that a build without debug information has AddressSanitizer on.
 pub(crate) fn sanitizer_compile_args(kind: CompilerKind, sanitizers: Sanitizers) -> Vec<String> {
     let Some(flag) = sanitize_flag(kind, sanitizers) else {
         return Vec::new();
     };
     let mut args = vec![flag];
+    args.extend(stop_on_undefined(sanitizers).map(str::to_owned));
     if kind == CompilerKind::Msvc {
         args.extend(["/Oi".to_owned(), "/wd5072".to_owned()]);
     }
     args
+}
+
+/// The compile flag that makes UndefinedBehaviorSanitizer stop the program
+/// at its first report, when `sanitizers` has it: by default it reports and
+/// goes on, and a test with undefined behaviour passed (`docs/en/specs/
+/// build.md`, "Sanitizers"). Every compiler that has the sanitizer takes
+/// it; MSVC, which has none, is refused before a build is planned. The link
+/// does not take it.
+pub(crate) fn stop_on_undefined(sanitizers: Sanitizers) -> Option<&'static str> {
+    sanitizers
+        .contains(Sanitizer::Undefined)
+        .then_some("-fno-sanitize-recover=undefined")
 }
 
 /// The one argument that turns on `sanitizers` for `kind`, compiling or
@@ -524,6 +537,49 @@ mod tests {
                 None,
                 "{host:?} {kind:?}"
             );
+        }
+    }
+
+    /// UndefinedBehaviorSanitizer stops at its first report: every compile
+    /// whose set has it gets `-fno-sanitize-recover=undefined` after the
+    /// sanitizer flag, and a set without it, and every link, does not
+    /// (`docs/en/specs/build.md`, "Sanitizers").
+    ///
+    /// Mutation: leave the flag out, give it to a set without
+    /// `"undefined"`, or name more than `undefined` in it; this test fails.
+    #[test]
+    fn undefined_behaviour_stops_the_program() {
+        let set = |names: &[&str]| Sanitizers::parse(names.iter().copied()).unwrap();
+        for kind in [
+            CompilerKind::Clang,
+            CompilerKind::ClangCl,
+            CompilerKind::Gcc,
+            CompilerKind::AppleClang,
+        ] {
+            for names in [
+                &["undefined"][..],
+                &["address", "undefined"],
+                &["undefined", "thread"],
+            ] {
+                let args = sanitizer_compile_args(kind, set(names));
+                assert_eq!(
+                    args.get(1).map(String::as_str),
+                    Some("-fno-sanitize-recover=undefined"),
+                    "{kind:?} {names:?}"
+                );
+                assert!(
+                    !sanitize_flag(kind, set(names)).unwrap().contains("recover"),
+                    "{kind:?} {names:?}"
+                );
+            }
+            for names in [&["address"][..], &["thread"]] {
+                assert!(
+                    !sanitizer_compile_args(kind, set(names))
+                        .iter()
+                        .any(|a| a.contains("recover")),
+                    "{kind:?} {names:?}"
+                );
+            }
         }
     }
 

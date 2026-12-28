@@ -4,7 +4,7 @@ This page tells you what each of the safety checks available in cuno catches and
 
 ## What cuno does
 
-cuno makes the checks that compilers, sanitizers and static analysis tools already have easy to use from `Cuno.toml`. When a check fails, the command ends with a nonzero exit code, so CI fails ([Commands specification](../specs/commands.md#exit-codes)). UndefinedBehaviorSanitizer reports, however, do not fail tests for now (see the table below). cuno promises no more safety than those tools verify ([What cuno is, "What cuno does not do"](../concept.md#what-cuno-does-not-do)).
+cuno makes the checks that compilers, sanitizers and static analysis tools already have easy to use from `Cuno.toml`. When a check fails, the command ends with a nonzero exit code, so CI fails ([Commands specification](../specs/commands.md#exit-codes)). cuno promises no more safety than those tools verify ([What cuno is, "What cuno does not do"](../concept.md#what-cuno-does-not-do)).
 
 ## What each check catches
 
@@ -12,7 +12,7 @@ cuno makes the checks that compilers, sanitizers and static analysis tools alrea
 |---|---|---|---|
 | Compiler warnings | `warnings` and `warnings-as-errors` in `[build]`, `cuno build` | Mistakes the compiler finds in the source and warns about. `warnings-as-errors = true` turns warnings into build failures | Mistakes that show only when the program runs. Which warnings are issued depends on the compiler and the value of `warnings`, and some GCC warnings appear only in optimized builds |
 | AddressSanitizer | `sanitize = ["address"]` in a profile, `cuno test --profile <name>` | Out-of-bounds accesses, use after free and so on, on the paths that run. When it finds one, it stops the program and the test fails | Paths that do not run. Data races. Not available with MinGW GCC |
-| UndefinedBehaviorSanitizer | `sanitize = ["undefined"]` | Reports undefined behavior such as signed integer overflow on the paths that run | The report does not stop the program, and the test passes. The output of passing tests is not shown, so the report is not visible either (to be fixed, #1162). Paths that do not run. Not available with MSVC or MinGW GCC |
+| UndefinedBehaviorSanitizer | `sanitize = ["undefined"]` | Undefined behavior such as signed integer overflow on the paths that run. Its first report stops the program, and the test fails | Paths that do not run. Not available with MSVC or MinGW GCC |
 | ThreadSanitizer | `sanitize = ["thread"]` | Reports data races on the paths that run. If anything is reported, the test fails when it finishes | Paths that do not run. Available only with clang and GCC on Linux and Apple Clang on macOS, and cannot be combined with `"address"` |
 | Static analysis (clang-tidy) | `preset` and `deny` in `[lint]`, `cuno lint` | Likely bugs visible from how the source is written (use after move and so on), performance, outdated idioms | Mistakes that show only when the program runs. `preset` checks are warnings; only the checks listed in `deny` change the exit code |
 | Formatting | `[fmt]`, `cuno fmt --check` | Departures from the chosen style | No safety-related mistakes. It exists to keep a team's code written the same way |
