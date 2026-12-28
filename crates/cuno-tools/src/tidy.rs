@@ -84,10 +84,14 @@ pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
     }
 }
 
-/// The compiler arguments clang-tidy is given for `lint`'s rules: the
-/// warnings a rule's `clang-diagnostic-*` check needs turned on.
+/// The compiler arguments clang-tidy is given for `lint`: `_FORTIFY_SOURCE`
+/// turned off for every package, then the warnings a rule's
+/// `clang-diagnostic-*` check needs turned on. Under the macOS SDK a C
+/// source's `strcpy` is otherwise a macro for a builtin, which the checks
+/// that report `strcpy` do not report (`docs/en/specs/dev-tools.md`,
+/// "Target files").
 pub fn extra_args(lint: &Lint) -> Vec<&'static str> {
-    let mut args = Vec::new();
+    let mut args = vec!["-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"];
     for rule in &lint.rules {
         match rule {
             LintRule::NoUnsafeBuffers => args.push("-Wunsafe-buffer-usage"),
@@ -209,11 +213,8 @@ pub fn clang_tidy_file(lint: &Lint) -> String {
     );
     // Read by `cuno lint`, which runs with this file, and by an editor's
     // clang-tidy alike.
-    let extra = extra_args(lint);
-    if !extra.is_empty() {
-        let quoted: Vec<String> = extra.iter().map(|a| format!("'{a}'")).collect();
-        text.push_str(&format!("ExtraArgs: [{}]\n", quoted.join(", ")));
-    }
+    let quoted: Vec<String> = extra_args(lint).iter().map(|a| format!("'{a}'")).collect();
+    text.push_str(&format!("ExtraArgs: [{}]\n", quoted.join(", ")));
     // Each check's options, in name order so the same `Cuno.toml` always
     // writes the same file. A value is single-quoted with its `'` doubled,
     // as YAML reads it (`docs/en/specs/dev-tools.md`, "check-options").
@@ -968,7 +969,10 @@ Diagnostics:
     /// - map a rule to no check or to another one, rename it, or call it
     ///   C++ alone or not otherwise than the spec's table
     /// - put a rule's checks in `warn`, or let `allow` win over them
-    /// - leave `ExtraArgs` out, or give it without `no-unsafe-buffers`
+    /// - leave `ExtraArgs` out, or give `-Wunsafe-buffer-usage` without
+    ///   `no-unsafe-buffers`
+    /// - leave out either `_FORTIFY_SOURCE` argument, or give them only
+    ///   with a rule
     /// - leave the no-op check out, or add it when a real check runs
     #[test]
     fn rules_turn_their_checks_on_as_errors() {
@@ -1043,12 +1047,20 @@ Diagnostics:
         let buffers = lint("[lint]\npreset = \"none\"\nrules = [\"no-unsafe-buffers\"]\n");
         let file = clang_tidy_file(&buffers);
         assert!(
-            file.contains("ExtraArgs: ['-Wunsafe-buffer-usage']\n"),
+            file.contains(
+                "ExtraArgs: ['-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0', '-Wunsafe-buffer-usage']\n"
+            ),
             "{file}"
         );
-        assert!(
-            !clang_tidy_file(&lint("[lint]\nrules = [\"no-c-casts\"]\n")).contains("ExtraArgs")
-        );
+        // Without a rule that needs a warning, only `_FORTIFY_SOURCE` is
+        // turned off, as for every package (`dev-tools.md`, "Target files").
+        for text in ["[lint]\nrules = [\"no-c-casts\"]\n", "[lint]\n"] {
+            let file = clang_tidy_file(&lint(text));
+            assert!(
+                file.contains("ExtraArgs: ['-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0']\n"),
+                "{file}"
+            );
+        }
         let c = clang_tidy_config(&buffers);
         assert_eq!(judge(&c, NO_OP_CHECK), (true, false));
         let c = clang_tidy_config(&lint(

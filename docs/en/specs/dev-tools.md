@@ -49,6 +49,11 @@ They are generated when running `build` / `run` / `check` / `test` / `lint` / `f
 
 Target extensions: `.c` / `.h` / `.cpp` / `.cc` / `.cxx` / `.hpp` / `.hh` / `.hxx` / `.inl`.
 
+`cuno lint` analyzes with `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0` given to clang-tidy (the `ExtraArgs` of the generated `.clang-tidy`). The build's flags are not changed.
+
+- Reason: when `_FORTIFY_SOURCE` is on in C (it is by default), the macOS SDK's headers replace `strcpy`, `strcat` and the like with macros for `__builtin___strcpy_chk` and the like. clang-tidy does not report those calls as `strcpy`, so the checks that report `strcpy` (`clang-analyzer-security.insecureAPI.strcpy` and others) pass while reporting nothing (#1167). This is the same whether the check is turned on by a rule or by `deny` or `preset`, so the arguments are always given.
+  - glibc's headers on Linux, and C++, make no such replacement, and giving the arguments does not change what the analysis finds.
+
 `.h` is treated as the package's language ([Configuration files specification](manifest.md#package)).
 
 - Reason: pointer placement in the cuno default style differs between C and C++.

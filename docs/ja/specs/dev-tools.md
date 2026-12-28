@@ -49,6 +49,11 @@ warning: kept the hand-written `.clang-format`; remove it to have cuno write it 
 
 対象の拡張子: `.c` / `.h` / `.cpp` / `.cc` / `.cxx` / `.hpp` / `.hh` / `.hxx` / `.inl`。
 
+`cuno lint` は、clang-tidy に `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0` を渡して解析する（生成する `.clang-tidy` の `ExtraArgs`）。ビルドのフラグは変えない。
+
+- 理由: macOS の SDK のヘッダは、C で `_FORTIFY_SOURCE` が有効なとき（既定で有効）、`strcpy` や `strcat` などをマクロで `__builtin___strcpy_chk` などに置き換える。clang-tidy はその呼び出しを `strcpy` として報告しないため、`strcpy` を報告するチェック（`clang-analyzer-security.insecureAPI.strcpy` など）が、何も報告しないまま通る（#1167）。ルールで有効にしたときだけでなく、`deny` や `preset` で有効にしたときも同じなので、常に渡す。
+  - Linux の glibc のヘッダや C++ では置き換えが起きず、渡しても解析の結果は変わらない。
+
 `.h` はパッケージの言語（[設定ファイルの仕様](manifest.md#package)）として扱う。
 
 - 理由: cuno 既定スタイルのポインタ位置が C と C++ で異なるため。
