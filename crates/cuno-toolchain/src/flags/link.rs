@@ -387,6 +387,7 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
             };
             if let Some(flag) = super::sanitize::sanitize_flag(input.kind, driver) {
                 args.push(flag.into());
+                args.extend(super::sanitize::stop_on_undefined(driver).map(OsString::from));
             }
             // Linux clang's runtime is shared by every link, found through
             // RUNPATH (build.md, "Sanitizers").
@@ -797,7 +798,8 @@ mod tests {
     /// - give MSVC's link a flag
     /// - leave `/MD` or `-fsanitize` off clang-cl's
     /// - let Windows clang pick the libraries for the DLL
-    /// - leave GCC's link without `-fsanitize`, or give it the shared runtime
+    /// - leave GCC's link without `-fsanitize` or without
+    ///   `-fno-sanitize-recover=undefined`, or give it the shared runtime
     /// - leave `-shared-libsan` or the RUNPATH off Linux clang's
     ///
     /// Each makes this test fail.
@@ -871,8 +873,11 @@ mod tests {
             "{clang_static:?}"
         );
         let gcc = link(linux(), CompilerKind::Gcc, &build(), Some(dir));
+        // Under LTO, GCC emits most UndefinedBehaviorSanitizer checks at
+        // link time, from the link's setting.
         assert!(
             gcc.contains(&"-fsanitize=address,undefined".to_owned())
+                && gcc.contains(&"-fno-sanitize-recover=undefined".to_owned())
                 && !gcc
                     .iter()
                     .any(|a| a == "-shared-libsan" || a.contains("-rpath,C:/llvm")),

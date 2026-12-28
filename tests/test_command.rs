@@ -813,6 +813,63 @@ fn a_sanitizer_profile_catches_an_overflow() {
     }
 }
 
+/// Under `sanitize = ["undefined"]`, UndefinedBehaviorSanitizer stops the
+/// program at its first report: a test that overflows a signed integer
+/// fails with the report in its output, and one that expects that report
+/// as its crash passes, on every compiler here that has the sanitizer
+/// (`build.md`, "Sanitizers"), with LTO as without. Before, the report was
+/// printed and the test passed, its output not shown (#1162).
+///
+/// Mutations, each failing this test:
+/// - leave `-fno-sanitize-recover=undefined` out of the compile
+/// - leave it out of the link (GCC on Linux, with LTO)
+#[test]
+fn an_undefined_behaviour_sanitizer_stops_a_test() {
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"ub\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [lib]\nkind = \"static\"\n\n\
+             [profile.ub]\ninherits = \"dev\"\nsanitize = [\"undefined\"]\n\n\
+             [profile.ublto]\ninherits = \"release\"\nsanitize = [\"undefined\"]\nlto = true\n",
+        )
+        .file("src/add.c", "int add(int a, int b) { return a + b; }\n")
+        .file(
+            "tests/add.c",
+            "#include <cuno/test.h>\n#include <limits.h>\nint add(int a, int b);\n\
+             cuno_test(\"overflows\") { volatile int m = INT_MAX; cuno_check(add(m, 1) != 0); }\n\
+             cuno_test(\"expects it\") {\n\
+             cuno_expect_crash(\"signed integer overflow\");\n\
+             volatile int m = INT_MAX;\n\
+             cuno_check(add(m, 1) != 0);\n\
+             }\n",
+        );
+    for &(name, compiler) in COMPILERS {
+        // MSVC has no UndefinedBehaviorSanitizer, and MinGW's GCC no
+        // runtime for it; both are refused (`a_sanitizer_profile_catches_an_overflow`).
+        if !here(compiler)
+            || matches!(compiler, Compiler::Msvc)
+            || (cfg!(windows) && compiler == Compiler::Gcc)
+        {
+            continue;
+        }
+        // With LTO too, where GCC emits the check at link time.
+        for profile in ["ub", "ublto"] {
+            let run = p.cuno(&["test", "--profile", profile, "--compiler", name]);
+            assert_eq!(run.code, Some(1), "{name} {profile}:\n{}", run.stderr);
+            assert!(
+                run.stderr.contains("test overflows ... FAILED")
+                    && run.stderr.contains("test expects it ... ok")
+                    && run
+                        .stderr
+                        .contains("runtime error: signed integer overflow"),
+                "{name} {profile}:\n{}",
+                run.stderr
+            );
+        }
+    }
+}
+
 /// On Linux, a C package that links its path dependency's shared C++
 /// library is linked by the C++ driver, so AddressSanitizer reports a
 /// `new[]` freed with `delete` inside the library: `cuno run` exits with

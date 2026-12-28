@@ -1084,7 +1084,9 @@ mod tests {
         .collect::<cuno_toolchain::flags::Sanitizers>();
         let (planned, key) = recipe_home(&tool, Profile::DEV, target, &mini, &recipe, both);
         assert!(
-            key.contains("arg -DCUNO_SANITIZE_COMPILE=-fsanitize=address,undefined\n"),
+            key.contains(
+                "arg -DCUNO_SANITIZE_COMPILE=-fsanitize=address,undefined;-fno-sanitize-recover=undefined\n"
+            ),
             "{key}"
         );
         let mut id = planned.into_os_string();
