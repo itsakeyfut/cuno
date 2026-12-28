@@ -272,3 +272,28 @@ impl FromIterator<Sanitizer> for Sanitizers {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every sanitizer is in `Sanitizer::ALL`, which parsing, names and
+    /// iteration go through: one left out would be refused as unknown in
+    /// `Cuno.toml` and dropped from a set without a word. The match below
+    /// does not compile until a new sanitizer is listed here, and then
+    /// asserts it is in `ALL`.
+    ///
+    /// Mutation: leave `Undefined` out of `ALL`; this test fails.
+    #[test]
+    fn every_sanitizer_is_listed_and_parses_back() {
+        for sanitizer in [Sanitizer::Address, Sanitizer::Undefined] {
+            match sanitizer {
+                Sanitizer::Address | Sanitizer::Undefined => {}
+            }
+            assert!(Sanitizer::ALL.contains(&sanitizer), "{sanitizer:?}");
+            let one = Sanitizers::parse([sanitizer.name()]).unwrap();
+            assert_eq!(one.iter().collect::<Vec<_>>(), [sanitizer]);
+        }
+        assert_eq!(Sanitizers::parse(["thread"]), Err("thread"));
+    }
+}
