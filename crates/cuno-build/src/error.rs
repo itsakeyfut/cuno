@@ -155,8 +155,8 @@ pub enum BuildError {
     SanitizerNotSupported {
         /// The compiler.
         compiler: &'static str,
-        /// The sanitizer, as written.
-        sanitizer: &'static str,
+        /// The sanitizer.
+        sanitizer: cuno_toolchain::flags::Sanitizer,
         /// The profile.
         profile: String,
     },
@@ -375,7 +375,8 @@ impl fmt::Display for BuildError {
                 profile,
             } => write!(
                 f,
-                "{compiler} does not support `sanitize = [\"{sanitizer}\"]` in profile `{profile}`"
+                "{compiler} does not support `sanitize = [\"{}\"]` in profile `{profile}`",
+                sanitizer.name()
             ),
             BuildError::UndefinedNeedsStaticRuntime { compiler, profile } => write!(
                 f,
@@ -557,13 +558,16 @@ impl CunoError for BuildError {
             BuildError::UndefinedNeedsStaticRuntime { .. } => Some(
                 "set `runtime = \"static\"` in [build], or add \"address\" to `sanitize`".to_owned(),
             ),
+            // The compilers that have each sanitizer where cuno refuses it,
+            // on Windows (`docs/en/specs/build.md`, "Sanitizers"): a match,
+            // so a new sanitizer names its own.
             BuildError::SanitizerNotSupported { sanitizer, .. } => Some(format!(
-                "use {} for \"{sanitizer}\", or remove it from the profile",
-                if *sanitizer == "address" {
-                    "msvc, clang-cl or clang"
-                } else {
-                    "clang or clang-cl"
-                }
+                "use {} for \"{}\", or remove it from the profile",
+                match sanitizer {
+                    cuno_toolchain::flags::Sanitizer::Address => "msvc, clang-cl or clang",
+                    cuno_toolchain::flags::Sanitizer::Undefined => "clang or clang-cl",
+                },
+                sanitizer.name()
             )),
             BuildError::SeveralBins { available } | BuildError::NoSuchBin { available, .. } => {
                 Some(format!("available: {available}"))
@@ -619,7 +623,7 @@ mod tests {
     fn a_refused_sanitizer_says_where_it_is_had() {
         let undefined = BuildError::SanitizerNotSupported {
             compiler: "msvc",
-            sanitizer: "undefined",
+            sanitizer: cuno_toolchain::flags::Sanitizer::Undefined,
             profile: "asan".into(),
         };
         assert_eq!(
@@ -633,7 +637,7 @@ mod tests {
         assert_eq!(undefined.exit_class(), ExitClass::Setup);
         let address = BuildError::SanitizerNotSupported {
             compiler: "gcc",
-            sanitizer: "address",
+            sanitizer: cuno_toolchain::flags::Sanitizer::Address,
             profile: "asan".into(),
         };
         assert_eq!(

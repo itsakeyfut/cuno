@@ -432,12 +432,12 @@ pub fn build(
     // (`build.md`, "Sanitizers"). Settings the compiler refuses are not
     // looked for: planning refuses them with an error (exit code 3) before
     // anything runs, and a warning about a runtime that will not be used
-    // would come first. `unsupported_sanitizer` is the function the
+    // would come first. `sanitizer_refusal_of` is the function the
     // refusal asks, so the two cannot disagree.
     let asan_wanted = |p: &&ResolvedPackage| {
         let sanitize = p.manifest.profile_settings(profile).sanitize;
-        sanitize.address
-            && cuno_toolchain::flags::unsupported_sanitizer(selected.kind, build_target, sanitize)
+        sanitize.contains(cuno_toolchain::flags::Sanitizer::Address)
+            && cuno_build::pipeline::sanitizer_refusal_of(selected.kind, build_target, p, profile)
                 .is_none()
     };
     let asan_dir = match build_target.os() {

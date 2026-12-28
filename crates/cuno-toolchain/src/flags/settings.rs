@@ -175,31 +175,95 @@ pub struct ProfileSettings {
     pub coverage: bool,
 }
 
-/// The sanitizers a profile asks for (`sanitize`; `docs/en/specs/build.md`,
-/// "Sanitizers").
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sanitizers {
-    /// `"address"`: AddressSanitizer.
-    pub address: bool,
-    /// `"undefined"`: UndefinedBehaviorSanitizer.
-    pub undefined: bool,
+/// Writes `Sanitizer`, its `ALL` and its `name` from one list, so a sanitizer
+/// cannot be declared and left out of `ALL`, which parsing, names and
+/// iteration go through.
+macro_rules! sanitizers {
+    ($($(#[$doc:meta])* $variant:ident => $name:literal,)*) => {
+        /// One value of `sanitize` (`docs/en/specs/build.md`, "Sanitizers").
+        ///
+        /// A decision about each sanitizer is a `match` on this, so a new one
+        /// does not compile until each such decision is made. A question
+        /// about one named sanitizer (`Sanitizers::contains(Address)`, as for
+        /// cl's `/Oi`) is not flagged by the compiler: when a sanitizer is
+        /// added, read those too.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum Sanitizer {
+            $($(#[$doc])* $variant,)*
+        }
+
+        impl Sanitizer {
+            /// Every sanitizer, in the order names are written and flags
+            /// joined.
+            pub const ALL: &'static [Sanitizer] = &[$(Sanitizer::$variant,)*];
+
+            /// The name `sanitize` takes.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Sanitizer::$variant => $name,)*
+                }
+            }
+        }
+    };
 }
+
+sanitizers! {
+    /// `"address"`: AddressSanitizer.
+    Address => "address",
+    /// `"undefined"`: UndefinedBehaviorSanitizer.
+    Undefined => "undefined",
+}
+
+impl Sanitizer {
+    /// This sanitizer's bit in [`Sanitizers`].
+    fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
+/// The sanitizers a profile asks for (`sanitize`; `docs/en/specs/build.md`,
+/// "Sanitizers"). It has no field per sanitizer, so a reader cannot read one
+/// directly and miss a new one: it asks by [`Sanitizer`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sanitizers(u8);
 
 impl Sanitizers {
     /// Every value of `sanitize`, as written in the file.
-    pub const NAMES: [&'static str; 2] = ["address", "undefined"];
+    pub fn names_accepted() -> impl Iterator<Item = &'static str> {
+        Sanitizer::ALL.iter().map(|s| s.name())
+    }
+
+    /// Whether `sanitizer` is asked for.
+    pub fn contains(self, sanitizer: Sanitizer) -> bool {
+        self.0 & sanitizer.bit() != 0
+    }
+
+    /// Asks for `sanitizer` too.
+    pub fn insert(&mut self, sanitizer: Sanitizer) {
+        self.0 |= sanitizer.bit();
+    }
+
+    /// These sanitizers without `sanitizer`.
+    pub fn without(self, sanitizer: Sanitizer) -> Sanitizers {
+        Sanitizers(self.0 & !sanitizer.bit())
+    }
+
+    /// The sanitizers asked for, in the order of [`Sanitizer::ALL`].
+    pub fn iter(self) -> impl Iterator<Item = Sanitizer> {
+        Sanitizer::ALL
+            .iter()
+            .copied()
+            .filter(move |s| self.contains(*s))
+    }
 
     /// Whether any is asked for.
     pub fn any(self) -> bool {
-        self.address || self.undefined
+        self.0 != 0
     }
 
-    /// The names asked for, in the order of [`Sanitizers::NAMES`].
+    /// The names asked for, in the order of [`Sanitizer::ALL`].
     pub fn names(self) -> Vec<&'static str> {
-        [(self.address, "address"), (self.undefined, "undefined")]
-            .into_iter()
-            .filter_map(|(on, name)| on.then_some(name))
-            .collect()
+        self.iter().map(Sanitizer::name).collect()
     }
 
     /// The sanitizers `names` holds, or the first name that is not a
@@ -207,12 +271,58 @@ impl Sanitizers {
     pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Sanitizers, &'a str> {
         let mut out = Sanitizers::default();
         for name in names {
-            match name {
-                "address" => out.address = true,
-                "undefined" => out.undefined = true,
-                other => return Err(other),
-            }
+            let sanitizer = Sanitizer::ALL
+                .iter()
+                .copied()
+                .find(|s| s.name() == name)
+                .ok_or(name)?;
+            out.insert(sanitizer);
         }
         Ok(out)
+    }
+}
+
+impl FromIterator<Sanitizer> for Sanitizers {
+    fn from_iter<I: IntoIterator<Item = Sanitizer>>(sanitizers: I) -> Sanitizers {
+        let mut out = Sanitizers::default();
+        for sanitizer in sanitizers {
+            out.insert(sanitizer);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each sanitizer parses back from its name to itself alone, and a
+    /// name that is not one is refused as written (`docs/en/specs/build.md`,
+    /// "Sanitizers"). `ALL` and `name` come from one list, so a sanitizer
+    /// cannot be declared and left out of them.
+    ///
+    /// Mutation: give two sanitizers one name, or parse a name to another
+    /// sanitizer; this test fails.
+    #[test]
+    fn every_sanitizer_parses_back_from_its_name() {
+        for &sanitizer in Sanitizer::ALL {
+            let one = Sanitizers::parse([sanitizer.name()]).unwrap();
+            assert_eq!(one.iter().collect::<Vec<_>>(), [sanitizer]);
+        }
+        assert_eq!(Sanitizers::parse(["thread"]), Err("thread"));
+    }
+
+    /// A sanitizer written twice is asked for once, and taking away one
+    /// that is not asked for leaves the set as it was: `sanitize =
+    /// ["address", "address"]` still builds with AddressSanitizer.
+    ///
+    /// Mutation: toggle a sanitizer's bit in `insert` or `without` instead
+    /// of setting or clearing it; this test fails.
+    #[test]
+    fn a_sanitizer_written_twice_is_asked_for_once() {
+        let twice = Sanitizers::parse(["address", "address"]).unwrap();
+        assert_eq!(twice.iter().collect::<Vec<_>>(), [Sanitizer::Address]);
+        assert_eq!(twice.without(Sanitizer::Undefined), twice);
+        assert!(!twice.without(Sanitizer::Address).any());
     }
 }

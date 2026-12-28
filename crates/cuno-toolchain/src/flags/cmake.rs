@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::compiler::CompilerKind;
-use crate::flags::Runtime;
+use crate::flags::{Runtime, Sanitizer};
 use crate::{BinaryFormat, Target, triple};
 
 /// The compiler settings CMake is given.
@@ -139,19 +139,23 @@ pub fn cmake_sanitizers(
         // clang-cl, which would add AddressSanitizer's libraries by name and
         // its thunk for the C runtime. The objects name
         // UndefinedBehaviorSanitizer's libraries themselves.
-        (CompilerKind::ClangCl, BinaryFormat::Coff) if sanitizers.address => sanitizer_dir
-            .map_or_else(Vec::new, |dir| {
-                let thunk = match runtime {
-                    Runtime::Dynamic => "clang_rt.asan_dynamic_runtime_thunk-x86_64.lib",
-                    Runtime::Static => "clang_rt.asan_static_runtime_thunk-x86_64.lib",
-                };
-                vec![
-                    dir.join("clang_rt.asan_dynamic-x86_64.lib")
-                        .display()
-                        .to_string(),
-                    format!("/wholearchive:{}", dir.join(thunk).display()),
-                ]
-            }),
+        (CompilerKind::ClangCl, BinaryFormat::Coff) => (sanitizers.iter())
+            .flat_map(|sanitizer| match sanitizer {
+                Sanitizer::Address => sanitizer_dir.map_or_else(Vec::new, |dir| {
+                    let thunk = match runtime {
+                        Runtime::Dynamic => "clang_rt.asan_dynamic_runtime_thunk-x86_64.lib",
+                        Runtime::Static => "clang_rt.asan_static_runtime_thunk-x86_64.lib",
+                    };
+                    vec![
+                        dir.join("clang_rt.asan_dynamic-x86_64.lib")
+                            .display()
+                            .to_string(),
+                        format!("/wholearchive:{}", dir.join(thunk).display()),
+                    ]
+                }),
+                Sanitizer::Undefined => Vec::new(),
+            })
+            .collect(),
         (CompilerKind::ClangCl, _) => Vec::new(),
         // CMake links through the driver, which takes its flag; Linux
         // clang's links use the shared runtime, as cuno's own do, and the
@@ -401,18 +405,18 @@ mod tests {
     #[test]
     fn recipes_take_the_sanitizers_as_each_compiler_links_them() {
         use crate::flags::Sanitizers;
-        let address = Sanitizers {
-            address: true,
-            undefined: false,
-        };
-        let undefined = Sanitizers {
-            address: false,
-            undefined: true,
-        };
-        let both = Sanitizers {
-            address: true,
-            undefined: true,
-        };
+        let address = [crate::flags::Sanitizer::Address]
+            .into_iter()
+            .collect::<crate::flags::Sanitizers>();
+        let undefined = [crate::flags::Sanitizer::Undefined]
+            .into_iter()
+            .collect::<crate::flags::Sanitizers>();
+        let both = [
+            crate::flags::Sanitizer::Address,
+            crate::flags::Sanitizer::Undefined,
+        ]
+        .into_iter()
+        .collect::<crate::flags::Sanitizers>();
         let dir = Path::new("C:/Program Files/LLVM/lib/clang/22/lib/windows");
         let given = |kind, target, runtime, sanitizers| {
             cmake_sanitizers(kind, target, runtime, sanitizers, Some(dir))
@@ -441,6 +445,10 @@ mod tests {
         ] {
             let clang_cl = given(CompilerKind::ClangCl, windows(), runtime, address);
             assert_eq!(clang_cl.compile.as_deref(), Some("-fsanitize=address"));
+            assert_eq!(clang_cl.link, [lib.clone(), thunk(name)]);
+            // With UndefinedBehaviorSanitizer too, AddressSanitizer's
+            // libraries are named all the same.
+            let clang_cl = given(CompilerKind::ClangCl, windows(), runtime, both);
             assert_eq!(clang_cl.link, [lib.clone(), thunk(name)]);
         }
         let clang_cl = given(

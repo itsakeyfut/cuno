@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::compile::target_switch;
-use super::{BuildSettings, Linker, OptLevel, ProfileSettings, Runtime, Sanitizers, Subsystem};
+use super::{BuildSettings, Linker, OptLevel, ProfileSettings, Runtime, Sanitizer, Subsystem};
 use crate::compiler::{CompilerKind, Family};
 use crate::{BinaryFormat, Target, TargetOs, Version};
 
@@ -69,7 +69,7 @@ pub fn links_incrementally(input: &LinkInput<'_>) -> bool {
         && matches!(input.output, Linked::Executable { .. })
         && profile.opt_level == OptLevel::O0
         && !input.coverage
-        && !profile.sanitize.address
+        && !profile.sanitize.contains(Sanitizer::Address)
         && !profile.lto
         && input.build.link_flags.is_empty()
 }
@@ -375,15 +375,15 @@ pub fn link_args(input: &LinkInput<'_>, objects: &[PathBuf], exe: &Path) -> Vec<
         | CompilerKind::Gcc => {
             let by_name = match (input.kind, format, build.runtime, input.sanitizer_dir) {
                 (CompilerKind::Clang, BinaryFormat::Coff, Runtime::Dynamic, Some(dir))
-                    if profile.sanitize.address =>
+                    if profile.sanitize.contains(Sanitizer::Address) =>
                 {
                     Some(dir)
                 }
                 _ => None,
             };
-            let driver = Sanitizers {
-                address: profile.sanitize.address && by_name.is_none(),
-                ..profile.sanitize
+            let driver = match by_name {
+                Some(_) => profile.sanitize.without(Sanitizer::Address),
+                None => profile.sanitize,
             };
             if let Some(flag) = super::compile::sanitize_flag(input.kind, driver) {
                 args.push(flag.into());
@@ -804,10 +804,12 @@ mod tests {
     #[test]
     fn sanitizers_reach_each_link_as_it_needs() {
         let both = ProfileSettings {
-            sanitize: Sanitizers {
-                address: true,
-                undefined: true,
-            },
+            sanitize: [
+                crate::flags::Sanitizer::Address,
+                crate::flags::Sanitizer::Undefined,
+            ]
+            .into_iter()
+            .collect::<crate::flags::Sanitizers>(),
             ..profile()
         };
         let exe = Linked::Executable {
@@ -898,9 +900,9 @@ mod tests {
             "{linux_clang:?}"
         );
         // AddressSanitizer or UndefinedBehaviorSanitizer alone takes it too.
-        for (address, undefined) in [(true, false), (false, true)] {
+        for &sanitizer in Sanitizer::ALL {
             let profile = ProfileSettings {
-                sanitize: Sanitizers { address, undefined },
+                sanitize: [sanitizer].into_iter().collect(),
                 ..profile()
             };
             let build = build();
@@ -939,10 +941,9 @@ mod tests {
     #[test]
     fn undefined_alone_names_no_asan_library() {
         let undefined = ProfileSettings {
-            sanitize: Sanitizers {
-                address: false,
-                undefined: true,
-            },
+            sanitize: [crate::flags::Sanitizer::Undefined]
+                .into_iter()
+                .collect::<crate::flags::Sanitizers>(),
             ..profile()
         };
         let build = build();
@@ -1006,7 +1007,7 @@ mod tests {
             debug_info: false,
             debug_assertions: true,
             lto: false,
-            sanitize: Sanitizers::default(),
+            sanitize: crate::flags::Sanitizers::default(),
             coverage: false,
         }
     }
@@ -1231,10 +1232,9 @@ mod tests {
             ..profile()
         };
         let asan = ProfileSettings {
-            sanitize: Sanitizers {
-                address: true,
-                undefined: false,
-            },
+            sanitize: [crate::flags::Sanitizer::Address]
+                .into_iter()
+                .collect::<crate::flags::Sanitizers>(),
             ..profile()
         };
         for kind in [CompilerKind::Gcc, CompilerKind::Clang] {
@@ -1341,17 +1341,15 @@ mod tests {
             assert_eq!(linked(&p, executable, false), [want], "{level:?}");
         }
         let asan = ProfileSettings {
-            sanitize: Sanitizers {
-                address: true,
-                undefined: false,
-            },
+            sanitize: [crate::flags::Sanitizer::Address]
+                .into_iter()
+                .collect::<crate::flags::Sanitizers>(),
             ..dev
         };
         let ubsan = ProfileSettings {
-            sanitize: Sanitizers {
-                address: false,
-                undefined: true,
-            },
+            sanitize: [crate::flags::Sanitizer::Undefined]
+                .into_iter()
+                .collect::<crate::flags::Sanitizers>(),
             ..dev
         };
         let lto = ProfileSettings { lto: true, ..dev };

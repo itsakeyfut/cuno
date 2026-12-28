@@ -5,7 +5,8 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use super::{
-    BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Sanitizers, Standard, Warnings,
+    BuildSettings, Lang, OptLevel, ProfileSettings, Runtime, Sanitizer, Sanitizers, Standard,
+    Warnings,
 };
 use crate::compiler::{CompilerKind, Dependencies, Family, Syntax};
 use crate::{Target, TargetOs, ToolchainError, Version, triple};
@@ -573,29 +574,71 @@ pub fn coverage_flags(kind: CompilerKind) -> (&'static [&'static str], &'static 
     }
 }
 
-/// The first of `sanitizers` that `kind` cannot give a program for
-/// `target`, as written: MSVC has no UndefinedBehaviorSanitizer, and
-/// MinGW's GCC ships neither runtime (`docs/en/specs/build.md`,
-/// "Sanitizers").
-pub fn unsupported_sanitizer(
+/// Whether `kind` has `sanitizer` for programs that run on `os`: MSVC has no
+/// UndefinedBehaviorSanitizer, and MinGW's GCC ships neither runtime
+/// (`docs/en/specs/build.md`, "Sanitizers").
+fn supported(kind: CompilerKind, os: TargetOs, sanitizer: Sanitizer) -> bool {
+    match (sanitizer, kind, os) {
+        (Sanitizer::Address, CompilerKind::Gcc, TargetOs::Windows) => false,
+        (Sanitizer::Address, CompilerKind::Gcc, TargetOs::Linux | TargetOs::Macos) => true,
+        (
+            Sanitizer::Address,
+            CompilerKind::Msvc
+            | CompilerKind::ClangCl
+            | CompilerKind::Clang
+            | CompilerKind::AppleClang,
+            _,
+        ) => true,
+        (Sanitizer::Undefined, CompilerKind::Msvc, _) => false,
+        (Sanitizer::Undefined, CompilerKind::Gcc, TargetOs::Windows) => false,
+        (Sanitizer::Undefined, CompilerKind::Gcc, TargetOs::Linux | TargetOs::Macos) => true,
+        (
+            Sanitizer::Undefined,
+            CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::AppleClang,
+            _,
+        ) => true,
+    }
+}
+
+/// Why a program cannot be built with a set of sanitizers
+/// (`docs/en/specs/build.md`, "Sanitizers").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SanitizerRefusal {
+    /// The compiler has no such sanitizer for the target.
+    Unsupported(Sanitizer),
+    /// LLVM's UndefinedBehaviorSanitizer for C++ on Windows is built for
+    /// the static C runtime alone.
+    UndefinedNeedsStaticRuntime,
+}
+
+/// Why `kind` cannot build a program for `target` with `sanitizers` and
+/// the C runtime `runtime`, if it cannot; `cxx` is whether the package or
+/// one of its dependencies is C++ (`docs/en/specs/build.md`,
+/// "Sanitizers"). Every command that compiles asks this, so they refuse
+/// alike.
+pub fn sanitizer_refusal(
     kind: CompilerKind,
     target: Target,
     sanitizers: Sanitizers,
-) -> Option<&'static str> {
-    let (address, undefined) = match (kind, target.os()) {
-        (CompilerKind::Msvc, _) => (true, false),
-        (CompilerKind::Gcc, TargetOs::Windows) => (false, false),
-        (CompilerKind::Gcc, TargetOs::Linux | TargetOs::Macos)
-        | (CompilerKind::ClangCl | CompilerKind::Clang | CompilerKind::AppleClang, _) => {
-            (true, true)
-        }
-    };
-    [
-        (sanitizers.address && !address, "address"),
-        (sanitizers.undefined && !undefined, "undefined"),
-    ]
-    .into_iter()
-    .find_map(|(refused, name)| refused.then_some(name))
+    runtime: Runtime,
+    cxx: bool,
+) -> Option<SanitizerRefusal> {
+    if let Some(sanitizer) = sanitizers
+        .iter()
+        .find(|s| !supported(kind, target.os(), *s))
+    {
+        return Some(SanitizerRefusal::Unsupported(sanitizer));
+    }
+    // LLVM's UndefinedBehaviorSanitizer for C++ on Windows is built for the
+    // static C runtime alone: C++ code checked by it does not link to the C
+    // runtime's DLL, unless AddressSanitizer's DLL brings it along.
+    let undefined_alone =
+        sanitizers.contains(Sanitizer::Undefined) && !sanitizers.contains(Sanitizer::Address);
+    (ubsan_cxx_needs_static_runtime(target, kind)
+        && undefined_alone
+        && runtime == Runtime::Dynamic
+        && cxx)
+        .then_some(SanitizerRefusal::UndefinedNeedsStaticRuntime)
 }
 
 /// The AddressSanitizer runtime that a Windows program built by `kind`
@@ -1033,16 +1076,84 @@ mod tests {
         }
     }
 
+    /// Each sanitizer is given or refused for each compiler on each
+    /// system: MSVC has no UndefinedBehaviorSanitizer, MinGW's GCC has
+    /// neither, every other pair has both (`docs/en/specs/build.md`,
+    /// "Sanitizers"). LLVM's UndefinedBehaviorSanitizer for C++ on Windows
+    /// is refused with the C runtime's DLL unless AddressSanitizer comes
+    /// with it.
+    ///
+    /// Mutations, each failing this test:
+    /// - allow `Undefined` for MSVC, or `Address` for Windows GCC
+    /// - refuse `Address` for Apple Clang or Linux GCC
+    /// - drop the C runtime rule, or apply it to C or outside Windows
+    #[test]
+    fn each_sanitizer_is_given_or_refused_per_compiler_and_system() {
+        use crate::HostOs;
+        for host in [HostOs::Windows, HostOs::Linux, HostOs::Macos] {
+            let target = Target::native(host).unwrap();
+            for kind in CompilerKind::ALL {
+                for &sanitizer in Sanitizer::ALL {
+                    let given = !matches!(
+                        (kind, host, sanitizer),
+                        (CompilerKind::Gcc, HostOs::Windows, _)
+                            | (CompilerKind::Msvc, _, Sanitizer::Undefined)
+                    );
+                    let one = [sanitizer].into_iter().collect::<Sanitizers>();
+                    let refusal = sanitizer_refusal(kind, target, one, Runtime::Static, true);
+                    assert_eq!(
+                        refusal,
+                        (!given).then_some(SanitizerRefusal::Unsupported(sanitizer)),
+                        "{host:?} {kind:?} {sanitizer:?}"
+                    );
+                }
+            }
+        }
+        let windows = Target::native(HostOs::Windows).unwrap();
+        let undefined = [Sanitizer::Undefined].into_iter().collect::<Sanitizers>();
+        let both = Sanitizers::parse(["address", "undefined"]).unwrap();
+        for kind in [CompilerKind::Clang, CompilerKind::ClangCl] {
+            let refused = |set, runtime, cxx| sanitizer_refusal(kind, windows, set, runtime, cxx);
+            assert_eq!(
+                refused(undefined, Runtime::Dynamic, true),
+                Some(SanitizerRefusal::UndefinedNeedsStaticRuntime),
+                "{kind:?}"
+            );
+            assert_eq!(refused(undefined, Runtime::Static, true), None, "{kind:?}");
+            assert_eq!(
+                refused(undefined, Runtime::Dynamic, false),
+                None,
+                "{kind:?}"
+            );
+            assert_eq!(refused(both, Runtime::Dynamic, true), None, "{kind:?}");
+        }
+        // The C runtime rule is Windows' alone: elsewhere C++ checked by
+        // UndefinedBehaviorSanitizer links to the shared C library.
+        for (host, kind) in [
+            (HostOs::Linux, CompilerKind::Clang),
+            (HostOs::Linux, CompilerKind::Gcc),
+            (HostOs::Macos, CompilerKind::AppleClang),
+        ] {
+            let target = Target::native(host).unwrap();
+            assert_eq!(
+                sanitizer_refusal(kind, target, undefined, Runtime::Dynamic, true),
+                None,
+                "{host:?} {kind:?}"
+            );
+        }
+    }
+
     #[test]
     fn sanitizers_are_one_flag_or_refused() {
-        let both = Sanitizers {
-            address: true,
-            undefined: true,
-        };
-        let address = Sanitizers {
-            address: true,
-            undefined: false,
-        };
+        let both = [
+            crate::flags::Sanitizer::Address,
+            crate::flags::Sanitizer::Undefined,
+        ]
+        .into_iter()
+        .collect::<crate::flags::Sanitizers>();
+        let address = [crate::flags::Sanitizer::Address]
+            .into_iter()
+            .collect::<crate::flags::Sanitizers>();
         assert_eq!(
             sanitize_flag(CompilerKind::Clang, Sanitizers::default()),
             None
@@ -1057,22 +1168,22 @@ mod tests {
         );
         let windows = Target::native(crate::HostOs::Windows).unwrap();
         let linux = Target::native(crate::HostOs::Linux).unwrap();
+        let refused = |kind, target, sanitizers| {
+            sanitizer_refusal(kind, target, sanitizers, Runtime::Static, false)
+        };
+        assert_eq!(refused(CompilerKind::Msvc, windows, address), None);
         assert_eq!(
-            unsupported_sanitizer(CompilerKind::Msvc, windows, address),
-            None
+            refused(CompilerKind::Msvc, windows, both),
+            Some(SanitizerRefusal::Unsupported(Sanitizer::Undefined))
         );
         assert_eq!(
-            unsupported_sanitizer(CompilerKind::Msvc, windows, both),
-            Some("undefined")
-        );
-        assert_eq!(
-            unsupported_sanitizer(CompilerKind::Gcc, windows, both),
-            Some("address")
+            refused(CompilerKind::Gcc, windows, both),
+            Some(SanitizerRefusal::Unsupported(Sanitizer::Address))
         );
         for kind in [CompilerKind::ClangCl, CompilerKind::Clang] {
-            assert_eq!(unsupported_sanitizer(kind, windows, both), None, "{kind:?}");
+            assert_eq!(refused(kind, windows, both), None, "{kind:?}");
         }
-        assert_eq!(unsupported_sanitizer(CompilerKind::Gcc, linux, both), None);
+        assert_eq!(refused(CompilerKind::Gcc, linux, both), None);
     }
 
     #[test]
@@ -1781,7 +1892,7 @@ mod tests {
                 // warning on a build without debug information (build.md,
                 // "Sanitizers").
                 "sanitize address",
-                |c| c.profile.sanitize.address = true,
+                |c| c.profile.sanitize.insert(Sanitizer::Address),
                 [
                     (&[], &["/fsanitize=address", "/Oi", "/wd5072"]),
                     (&[], &["-fsanitize=address"]),
