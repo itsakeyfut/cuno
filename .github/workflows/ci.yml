@@ -29,10 +29,8 @@ defaults:
     shell: bash
 
 jobs:
-  # Whether the macOS tests run: on every push, and on a pull request that
-  # changes anything but documentation (docs/, site/, assets/, Markdown),
-  # as macOS runners are scarce and a documentation change cannot break
-  # only there. Also whether install.sh's tests run in `test`: when a pull
+  # Whether the macOS tests run: on a push or a manual run, and never on a
+  # pull request, as macOS runners are scarce. Also whether install.sh's tests run in `test`: when a pull
   # request or a push to main changes install.sh, its test or this file,
   # and on every push to a release branch and every manual run
   # (docs/en/specs/architecture.md, "Testing cuno itself"). Only the
@@ -216,18 +214,17 @@ jobs:
   # for an issue to bring it to a system is ignored there, naming the issue. Off Windows, clippy also runs here, for the code that
   # only builds there.
   #
-  # macOS runs on every pull request that changes more than documentation
-  # (docs/en/specs/architecture.md): a change that breaks only there and
-  # reaches main leaves main red, and while it is red other failures go
-  # unseen (#970). A hosted macOS runner is sometimes not given for 15
-  # minutes, and the job is then cancelled with no step run; that is not a
-  # failure, and the job is run again.
+  # macOS runs on main, release branches and manual runs, not on a pull
+  # request (docs/en/specs/architecture.md): a pull request waited longer
+  # for its runner than the change took. A hosted macOS runner is sometimes
+  # not given for 15 minutes, and the job is then cancelled with no step
+  # run; that is not a failure, and the job is run again.
   # Windows runs its tests as three jobs by what they cover, as its runner
   # is CPU-bound and a single job ran past 12 minutes; elsewhere one job
   # runs them all. macOS stays one job: split in three (#1009), two of the
   # three waited 15 minutes for a runner and were cancelled, while one job
   # waits for one runner. Its version is fixed, so a new `macos-latest`
-  # does not change the runner under a pull request.
+  # does not change the runner a build was checked on.
   test:
     needs: changes
     timeout-minutes: 45
