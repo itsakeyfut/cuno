@@ -362,7 +362,7 @@ mod tests {
                 missing.tool.as_str(),
                 missing.beside.as_path()
             ),
-            ("clang", "llvm-cov", Path::new("/usr/bin/clang"))
+            (CompilerKind::Clang, "llvm-cov", Path::new("/usr/bin/clang"))
         );
         // A link into its LLVM's directory: the tools are looked for there
         // too, and a missing one is reported against the selected compiler.
@@ -485,7 +485,7 @@ mod tests {
             coverage_tools(CompilerKind::Msvc, cl, None, &there(&[]), &no_xcrun).unwrap_err();
         assert_eq!(
             (missing.compiler, missing.tool.as_str()),
-            ("msvc", "Microsoft.CodeCoverage.Console")
+            (CompilerKind::Msvc, "Microsoft.CodeCoverage.Console")
         );
     }
 }
