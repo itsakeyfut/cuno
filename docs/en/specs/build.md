@@ -274,7 +274,7 @@ The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fP
 - In a profile whose `sanitize` holds `"address"`, `_FORTIFY_SOURCE` is not given.
   - Reason: AddressSanitizer checks the same functions itself. With both, which of them reports differs by compiler.
 - MSVC's `/sdl` is not given.
-  - Reason: `/sdl` makes the warnings on deprecated functions (`strcpy` and the like) errors, so compiling stops on MSVC alone. Only checks at run time are added, and the result of compiling is not changed. Not using unsafe functions is planned to be checked by a lint rule (#980).
+  - Reason: `/sdl` makes the warnings on deprecated functions (`strcpy` and the like) errors, so compiling stops on MSVC alone. Only checks at run time are added, and the result of compiling is not changed. Not using unsafe functions is checked by lint's `no-unsafe-functions` rule ([Development tools specification](dev-tools.md#rules)).
 - How a program a check catches stops differs by compiler. In a test, each fails like any other crash.
   - The MSVC STL's bounds checks: `__fastfail` with cl (exit code `0xC0000409`), and `__builtin_verbose_trap` with clang-cl and clang (`0xC000001D`, illegal instruction).
   - libstdc++'s bounds checks, `_FORTIFY_SOURCE` and stack protection: `abort` (`0xC0000409` with MinGW on Windows).

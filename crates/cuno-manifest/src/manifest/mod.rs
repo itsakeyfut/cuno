@@ -420,6 +420,9 @@ pub struct Lint {
     pub warn: Vec<String>,
     /// `deny`: checks to report as errors.
     pub deny: Vec<String>,
+    /// `rules`: coding rules whose checks are errors, the workspace's
+    /// first.
+    pub rules: Vec<LintRule>,
     /// `exclude`: patterns of files not to analyse.
     pub exclude: Vec<Glob>,
     /// A member's workspace's `[workspace.lint] exclude`.
@@ -436,6 +439,7 @@ impl Default for Lint {
             allow: Vec::new(),
             warn: Vec::new(),
             deny: Vec::new(),
+            rules: Vec::new(),
             exclude: Vec::new(),
             workspace_exclude: None,
             check_options: BTreeMap::new(),
@@ -550,6 +554,7 @@ impl LintLayer {
             allow: after(&base.allow, self.allow),
             warn: after(&base.warn, self.warn),
             deny: after(&base.deny, self.deny),
+            rules: base.rules.iter().copied().chain(self.rules).collect(),
             exclude: self.exclude,
             check_options,
         }
@@ -643,6 +648,7 @@ struct LintLayer {
     allow: Vec<String>,
     warn: Vec<String>,
     deny: Vec<String>,
+    rules: Vec<LintRule>,
     exclude: Vec<Glob>,
     check_options: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -857,6 +863,49 @@ choices!(
     }
 );
 choices!(
+    /// One of `[lint] rules`: a coding rule a team enforces by name
+    /// (`docs/en/specs/dev-tools.md`, "rules"). Which clang-tidy checks
+    /// check it is `cuno-tools`' to say.
+    LintRule {
+        /// No owning raw pointers.
+        NoOwningRawPointers = "no-owning-raw-pointers",
+        /// No `malloc` and `free`.
+        NoMalloc = "no-malloc",
+        /// `make_unique` and `make_shared`.
+        SmartPointerFactories = "smart-pointer-factories",
+        /// No C-style casts.
+        NoCCasts = "no-c-casts",
+        /// No C arrays.
+        NoCArrays = "no-c-arrays",
+        /// No pointer arithmetic.
+        NoPointerArithmetic = "no-pointer-arithmetic",
+        /// `nullptr`, `override` and `using`.
+        ModernSyntax = "modern-syntax",
+        /// No unsafe standard functions.
+        NoUnsafeFunctions = "no-unsafe-functions",
+        /// No subscripts or pointer arithmetic on raw buffers.
+        NoUnsafeBuffers = "no-unsafe-buffers",
+    }
+);
+
+impl LintRule {
+    /// Whether the rule's checks look at C++ alone: clang-tidy does not run
+    /// them on C files, so in a C package the rule would check nothing.
+    pub fn cxx_only(self) -> bool {
+        match self {
+            LintRule::NoOwningRawPointers
+            | LintRule::NoMalloc
+            | LintRule::SmartPointerFactories
+            | LintRule::NoCCasts
+            | LintRule::NoCArrays
+            | LintRule::NoPointerArithmetic
+            | LintRule::ModernSyntax => true,
+            LintRule::NoUnsafeFunctions | LintRule::NoUnsafeBuffers => false,
+        }
+    }
+}
+
+choices!(
     /// `[lib] kind` (`docs/en/specs/manifest.md`, "`[lib]`").
     LibKind {
         /// A static library, linked into what uses it.
@@ -954,6 +1003,7 @@ pub(crate) struct RawLint {
     allow: Option<Vec<String>>,
     warn: Option<Vec<String>>,
     deny: Option<Vec<String>>,
+    rules: Option<Vec<String>>,
     exclude: Option<Vec<String>>,
     check_options: Option<BTreeMap<String, toml::Table>>,
 }
@@ -1549,6 +1599,7 @@ fn lint_over(inherited: Option<&Inherited>, own: LintLayer) -> Lint {
         allow: layered.allow,
         warn: layered.warn,
         deny: layered.deny,
+        rules: layered.rules,
         exclude: layered.exclude,
         workspace_exclude: inherited.filter(|i| !i.lint.exclude.is_empty()).map(|i| {
             RootedExclude {
@@ -2333,6 +2384,33 @@ impl Check<'_> {
 
         let fmt = self.fmt_layer("fmt", raw.fmt.unwrap_or_default())?;
         let lint = self.lint_layer("lint", raw.lint.unwrap_or_default())?;
+        // A rule of C++ alone checks nothing in a C package
+        // (`docs/en/specs/dev-tools.md`, "rules").
+        if package.lang == Lang::C {
+            if let Some(i) = lint.rules.iter().position(|r| r.cxx_only()) {
+                return Err(self.doc.error(
+                    &format!("lint.rules.{i}"),
+                    format!(
+                        "`lint.rules` in {} has \"{}\", which checks C++ alone, and this package is C",
+                        self.doc.file.display(),
+                        lint.rules[i].as_str()
+                    ),
+                    Some("remove it, or give the package a cxx-std".to_owned()),
+                ));
+            }
+            let inherited_rules = inherited.map(|i| i.lint.rules.as_slice()).unwrap_or(&[]);
+            if let Some(rule) = inherited_rules.iter().find(|r| r.cxx_only()) {
+                return Err(self.doc.error(
+                    "package",
+                    format!(
+                        "`workspace.lint.rules` has \"{}\", which checks C++ alone, and the member {} is C",
+                        rule.as_str(),
+                        self.doc.file.display()
+                    ),
+                    Some("move the rule to the C++ members' [lint] tables".to_owned()),
+                ));
+            }
+        }
 
         Ok(Manifest {
             package,
@@ -2415,6 +2493,17 @@ impl Check<'_> {
             allow: self.check_names(&format!("{prefix}.allow"), raw.allow)?,
             warn: self.check_names(&format!("{prefix}.warn"), raw.warn)?,
             deny: self.check_names(&format!("{prefix}.deny"), raw.deny)?,
+            rules: (raw.rules.unwrap_or_default().into_iter().enumerate())
+                .map(|(i, rule)| {
+                    self.choice(
+                        &format!("{prefix}.rules.{i}"),
+                        Some(rule),
+                        LintRule::parse,
+                        LintRule::ALL,
+                    )
+                    .map(|rule| rule.expect("a value was given"))
+                })
+                .collect::<Result<_, _>>()?,
             exclude: self.globs(&format!("{prefix}.exclude"), raw.exclude)?,
             check_options: self.check_options(prefix, raw.check_options)?,
         })
@@ -4202,6 +4291,56 @@ indent-width = 2
         }
         let m = read(&with("[lint]\npreset = \"strict\"\n")).unwrap().value;
         assert_eq!(m.lint.preset, LintPreset::Strict);
+    }
+
+    /// `[lint] rules` takes the rules by name, in order; an unknown name is
+    /// refused with its line and the names there are; a rule of C++ alone
+    /// in a C package is refused with its line, and one of C and C++ is
+    /// taken (`dev-tools.md`, "rules").
+    ///
+    /// Mutations, each failing this test:
+    /// - accept an unknown name, or drop the list of names
+    /// - leave the C package's check out, or refuse a rule of C and C++
+    #[test]
+    fn lint_rules_are_read_and_checked() {
+        let m = read(&with(
+            "[lint]\nrules = [\"no-c-casts\", \"no-unsafe-buffers\"]\n",
+        ))
+        .unwrap()
+        .value;
+        assert_eq!(
+            m.lint.rules,
+            [LintRule::NoCCasts, LintRule::NoUnsafeBuffers]
+        );
+        let unknown = read(&with("[lint]\nrules = [\"no-c-casts\", \"no-goto\"]\n")).unwrap_err();
+        let text = unknown.to_string();
+        assert!(
+            text.contains("`lint.rules.1` is \"no-goto\"")
+                && text.contains("no-owning-raw-pointers, no-malloc"),
+            "{text}"
+        );
+        assert!(unknown.location.is_some(), "{unknown:?}");
+        let c = |rules: &str| {
+            read(&format!(
+                "[package]\nname = \"tool\"\nversion = \"1.0.0\"\nc-std = \"c17\"\n\n[lint]\nrules = [{rules}]\n"
+            ))
+        };
+        let refused = c("\"no-unsafe-functions\", \"no-c-casts\"").unwrap_err();
+        assert!(
+            refused
+                .message
+                .contains("has \"no-c-casts\", which checks C++ alone, and this package is C"),
+            "{refused:?}"
+        );
+        assert_eq!(
+            refused.location.as_ref().map(|l| l.line),
+            Some(7),
+            "{refused:?}"
+        );
+        let taken = c("\"no-unsafe-functions\", \"no-unsafe-buffers\"")
+            .unwrap()
+            .value;
+        assert_eq!(taken.lint.rules.len(), 2);
     }
 
     /// Mutation: reject `-` or `_` in a package name; this test fails.

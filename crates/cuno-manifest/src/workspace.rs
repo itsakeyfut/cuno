@@ -1105,6 +1105,45 @@ mod tests {
         );
     }
 
+    /// `[workspace.lint] rules` comes before a member's own, and a rule of
+    /// C++ alone that the workspace gives a C member is refused, naming the
+    /// member (`dev-tools.md`, "rules").
+    ///
+    /// Mutations, each failing this test:
+    /// - drop the workspace's rules, or put them after the member's
+    /// - leave the inherited rules out of the C check
+    #[test]
+    fn a_member_takes_the_workspace_s_rules() {
+        let (dir, workspace) = with_root(
+            "[workspace.lint]\nrules = [\"no-c-casts\"]\n",
+            "[lint]\nrules = [\"no-malloc\"]\n",
+        );
+        let member = engine(&dir, &workspace, NameCase::host(), "engine");
+        assert_eq!(
+            member.lint.rules,
+            [crate::LintRule::NoCCasts, crate::LintRule::NoMalloc]
+        );
+        let dir = tree(&[
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"tool\"]\n\n[workspace.lint]\nrules = [\"no-c-casts\"]\n",
+            ),
+            (
+                "tool/Cuno.toml",
+                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+            ),
+        ]);
+        // Read with the workspace's members.
+        let refused =
+            read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases).unwrap_err();
+        assert!(
+            refused.to_string().contains(
+                "`workspace.lint.rules` has \"no-c-casts\", which checks C++ alone, and the member"
+            ),
+            "{refused}"
+        );
+    }
+
     /// `[workspace.build] hardening` reaches a member, and a member's own
     /// `[build]` value is laid over it (`manifest.md`, "Settings layering").
     ///

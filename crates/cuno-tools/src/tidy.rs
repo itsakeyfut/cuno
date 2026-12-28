@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cuno_core::Env;
-use cuno_manifest::{Lint, LintPreset};
+use cuno_manifest::{Lint, LintPreset, LintRule};
 use cuno_toolchain::Runner;
 
 /// The file editors read, at the project root.
@@ -50,6 +50,62 @@ const STRICT: &[&str] = &[
     "-modernize-use-trailing-return-type",
     "-readability-identifier-length",
 ];
+
+/// A check that reports nothing with no options set, run alongside
+/// compiler diagnostics alone, which clang-tidy will not run by themselves.
+const NO_OP_CHECK: &str = "readability-identifier-naming";
+
+/// The clang-tidy checks that check `rule` (`docs/en/specs/dev-tools.md`,
+/// "rules"). `no-unsafe-buffers` is clang's warning, which clang-tidy
+/// reports once given `-Wunsafe-buffer-usage` ([`extra_args`]).
+pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
+    match rule {
+        LintRule::NoOwningRawPointers => &["cppcoreguidelines-owning-memory"],
+        LintRule::NoMalloc => &["cppcoreguidelines-no-malloc"],
+        LintRule::SmartPointerFactories => &["modernize-make-unique", "modernize-make-shared"],
+        // `pro-type-cstyle-cast` reports only the casts that downcast or
+        // cast away const; `google-readability-casting` reports every one.
+        LintRule::NoCCasts => &[
+            "google-readability-casting",
+            "cppcoreguidelines-pro-type-cstyle-cast",
+        ],
+        LintRule::NoCArrays => &["modernize-avoid-c-arrays"],
+        LintRule::NoPointerArithmetic => &["cppcoreguidelines-pro-bounds-pointer-arithmetic"],
+        LintRule::ModernSyntax => &[
+            "modernize-use-nullptr",
+            "modernize-use-override",
+            "modernize-use-using",
+        ],
+        // `bugprone-unsafe-functions` reports `gets` and the like but not
+        // `strcpy`, which the analyser's check reports.
+        LintRule::NoUnsafeFunctions => &[
+            "bugprone-unsafe-functions",
+            "clang-analyzer-security.insecureAPI.strcpy",
+        ],
+        LintRule::NoUnsafeBuffers => &["clang-diagnostic-unsafe-buffer-usage"],
+    }
+}
+
+/// The compiler arguments clang-tidy is given for `lint`'s rules: the
+/// warnings a rule's `clang-diagnostic-*` check needs turned on.
+pub fn extra_args(lint: &Lint) -> Vec<&'static str> {
+    let mut args = Vec::new();
+    for rule in &lint.rules {
+        match rule {
+            LintRule::NoUnsafeBuffers => args.push("-Wunsafe-buffer-usage"),
+            LintRule::NoOwningRawPointers
+            | LintRule::NoMalloc
+            | LintRule::SmartPointerFactories
+            | LintRule::NoCCasts
+            | LintRule::NoCArrays
+            | LintRule::NoPointerArithmetic
+            | LintRule::ModernSyntax
+            | LintRule::NoUnsafeFunctions => {}
+        }
+    }
+    args.dedup();
+    args
+}
 
 /// clang-tidy's `Checks` and `WarningsAsErrors` for `lint`, each a list of
 /// globs that clang-tidy applies in order: the last glob that matches a
@@ -97,6 +153,13 @@ pub fn clang_tidy_config(lint: &Lint) -> TidyConfig {
             written.push((rank, list, pattern));
         }
     }
+    // Each rule's checks count as names written in `deny`
+    // (`docs/en/specs/dev-tools.md`, "rules").
+    for rule in &lint.rules {
+        for check in rule_checks(*rule) {
+            written.push((usize::MAX, List::Deny, check));
+        }
+    }
     written.sort_by_key(|(rank, list, _)| (*rank, *list));
     let (wildcards, names): (Vec<_>, Vec<_>) = written
         .into_iter()
@@ -122,6 +185,14 @@ pub fn clang_tidy_config(lint: &Lint) -> TidyConfig {
     for n in names {
         add(&mut checks, n);
     }
+    // clang-tidy refuses to run when its only checks are compiler
+    // diagnostics (`clang-diagnostic-*`), as with `preset = "none"` and
+    // `no-unsafe-buffers` alone. `readability-identifier-naming` with no
+    // options names nothing, so it keeps the run going and reports nothing.
+    let enabled: Vec<&String> = (checks.iter()).filter(|c| !c.starts_with('-')).collect();
+    if !enabled.is_empty() && enabled.iter().all(|c| c.starts_with("clang-diagnostic-")) {
+        checks.push(NO_OP_CHECK.to_owned());
+    }
     TidyConfig {
         checks,
         warnings_as_errors: errors,
@@ -138,6 +209,13 @@ pub fn clang_tidy_file(lint: &Lint) -> String {
         config.checks.join(","),
         config.warnings_as_errors.join(","),
     );
+    // Read by `cuno lint`, which runs with this file, and by an editor's
+    // clang-tidy alike.
+    let extra = extra_args(lint);
+    if !extra.is_empty() {
+        let quoted: Vec<String> = extra.iter().map(|a| format!("'{a}'")).collect();
+        text.push_str(&format!("ExtraArgs: [{}]\n", quoted.join(", ")));
+    }
     // Each check's options, in name order so the same `Cuno.toml` always
     // writes the same file. A value is single-quoted with its `'` doubled,
     // as YAML reads it (`docs/en/specs/dev-tools.md`, "check-options").
@@ -869,6 +947,66 @@ Diagnostics:
             (false, false)
         );
         assert_eq!(judge(&c, "performance-for-range-copy"), (true, true));
+    }
+
+    /// Each rule turns its checks on as errors, as a name written in `deny`
+    /// does, so an `allow` of the same name loses to it and a wildcard
+    /// `warn` does not soften it; `no-unsafe-buffers` gives clang-tidy
+    /// `-Wunsafe-buffer-usage` in the written `.clang-tidy`, and with only
+    /// compiler diagnostics left, a check that reports nothing keeps
+    /// clang-tidy running (`dev-tools.md`, "rules").
+    ///
+    /// Mutations, each failing this test:
+    /// - map a rule to no check or to another one
+    /// - put a rule's checks in `warn`, or let `allow` win over them
+    /// - leave `ExtraArgs` out, or give it without `no-unsafe-buffers`
+    /// - leave the no-op check out, or add it when a real check runs
+    #[test]
+    fn rules_turn_their_checks_on_as_errors() {
+        for rule in LintRule::ALL.iter().map(|(r, _)| *r) {
+            let c = clang_tidy_config(&lint(&format!(
+                "[lint]\npreset = \"none\"\nrules = [\"{}\"]\n",
+                rule.as_str()
+            )));
+            assert!(!rule_checks(rule).is_empty(), "{rule:?}");
+            for check in rule_checks(rule) {
+                assert_eq!(judge(&c, check), (true, true), "{rule:?} {check}");
+            }
+        }
+        assert_eq!(
+            rule_checks(LintRule::NoCCasts),
+            [
+                "google-readability-casting",
+                "cppcoreguidelines-pro-type-cstyle-cast"
+            ]
+        );
+        assert_eq!(
+            rule_checks(LintRule::NoUnsafeBuffers),
+            ["clang-diagnostic-unsafe-buffer-usage"]
+        );
+        let c = clang_tidy_config(&lint(
+            "[lint]\nrules = [\"no-c-casts\"]\nallow = [\"cppcoreguidelines-pro-type-cstyle-cast\"]\nwarn = [\"cppcoreguidelines-*\"]\n",
+        ));
+        assert_eq!(
+            judge(&c, "cppcoreguidelines-pro-type-cstyle-cast"),
+            (true, true)
+        );
+
+        let buffers = lint("[lint]\npreset = \"none\"\nrules = [\"no-unsafe-buffers\"]\n");
+        let file = clang_tidy_file(&buffers);
+        assert!(
+            file.contains("ExtraArgs: ['-Wunsafe-buffer-usage']\n"),
+            "{file}"
+        );
+        assert!(
+            !clang_tidy_file(&lint("[lint]\nrules = [\"no-c-casts\"]\n")).contains("ExtraArgs")
+        );
+        let c = clang_tidy_config(&buffers);
+        assert_eq!(judge(&c, NO_OP_CHECK), (true, false));
+        let c = clang_tidy_config(&lint(
+            "[lint]\npreset = \"none\"\nrules = [\"no-unsafe-buffers\", \"no-c-casts\"]\n",
+        ));
+        assert_eq!(judge(&c, NO_OP_CHECK), (false, false));
     }
 
     /// Between wildcards the narrower wins, whichever list it is in. A

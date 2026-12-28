@@ -188,6 +188,7 @@ The confusion of `int* a, b;` (`b` does not become a pointer) is prevented by ha
 | Key | Default | Description |
 |---|---|---|
 | `preset` | `"recommended"` | Base set of checks |
+| `rules` | `[]` | Coding rules to enforce ("rules" below) |
 | `allow` | `[]` | Checks to disable |
 | `warn` | `[]` | Checks to report as warnings |
 | `deny` | `[]` | Checks to report as errors |
@@ -243,6 +244,33 @@ Reason: matters of taste, unrelated to strictness.
 In C projects, C++-only checks are automatically excluded. clang-tidy itself does not apply them to C files, so cuno does not drop whole groups (checks that also apply to C, such as `cppcoreguidelines-init-variables`, are enabled under `strict`).
 
 When the exclusion lists are adjusted, the change is written back into this specification.
+
+#### rules
+
+`rules` names the coding rules a team enforces. cuno turns on the clang-tidy checks that check them and makes their findings errors (as `deny` does; exit code `1`), so that rules can be chosen by intent without knowing the checks' names.
+
+| Rule | Meaning | Checks | Language |
+|---|---|---|---|
+| `no-owning-raw-pointers` | No owning raw pointers | `cppcoreguidelines-owning-memory` | C++ |
+| `no-malloc` | No `malloc` and `free` | `cppcoreguidelines-no-malloc` | C++ |
+| `smart-pointer-factories` | Create with `make_unique` and `make_shared` | `modernize-make-unique`, `modernize-make-shared` | C++ |
+| `no-c-casts` | No C-style casts | `google-readability-casting`, `cppcoreguidelines-pro-type-cstyle-cast` | C++ |
+| `no-c-arrays` | No C arrays | `modernize-avoid-c-arrays` | C++ |
+| `no-pointer-arithmetic` | No pointer arithmetic | `cppcoreguidelines-pro-bounds-pointer-arithmetic` | C++ |
+| `modern-syntax` | Use `nullptr`, `override` and `using` | `modernize-use-nullptr`, `modernize-use-override`, `modernize-use-using` | C++ |
+| `no-unsafe-functions` | No unsafe standard functions (`strcpy`, `strcat`, `gets` and the like) | `bugprone-unsafe-functions`, `clang-analyzer-security.insecureAPI.strcpy` | C and C++ |
+| `no-unsafe-buffers` | No subscripts or pointer arithmetic on raw buffers | clang's warning `-Wunsafe-buffer-usage` (`clang-diagnostic-unsafe-buffer-usage`) | C and C++ |
+
+- `no-c-casts` uses two checks because `cppcoreguidelines-pro-type-cstyle-cast` reports only casts from a base to a derived class and casts that remove const (not a numeric `(int)d`; seen with clang-tidy 22). `google-readability-casting` reports every C-style cast in C++.
+- `no-unsafe-functions` uses two checks because `bugprone-unsafe-functions` reports `gets` and the like but not `strcpy` and `strcat` (seen with clang-tidy 18 and 22).
+- Rules are checked only inside `cuno lint` (clang-tidy). Build flags are not changed. `no-unsafe-buffers` too is checked by giving clang-tidy `-Wunsafe-buffer-usage`, so it works for a package built with MSVC or GCC.
+  - Reason: if a lint setting changed the result of a build, the same `Cuno.toml` would build differently per compiler. `warnings` and `warnings-as-errors` stay settings of `[build]`.
+- An unknown name is an error (exit code 3), showing its line and the rules that can be written.
+- A C++-only rule in a C package (`c-std` and no `cxx-std`) is an error (exit code 3).
+  - Reason: clang-tidy does not run C++ checks on C files, so the rule would pass while checking nothing.
+- A rule's checks are treated as if named in `deny` ("Precedence rules" below). Naming the same check in `allow` does not turn it off: the rule wins.
+- `rules` in `[workspace.lint]` is added to each member's `rules`, as `deny` is.
+- What is checked is how code is written, not its design. For example, whether a type owns its resources through RAII cannot be checked. `no-owning-raw-pointers` reports the result of `new` put in a raw pointer that is not a `gsl::owner`.
 
 #### allow / warn / deny
 

@@ -188,6 +188,7 @@ exclude = []           # 解析しないファイル
 | 項目 | 既定値 | 説明 |
 |---|---|---|
 | `preset` | `"recommended"` | チェックの基本セット |
+| `rules` | `[]` | 守らせるコーディングルール（下の「rules」） |
 | `allow` | `[]` | 無効にするチェック |
 | `warn` | `[]` | 警告にするチェック |
 | `deny` | `[]` | エラーにするチェック |
@@ -243,6 +244,33 @@ exclude = []           # 解析しないファイル
 C のプロジェクトでは、C++ 専用のチェックは自動的に対象外になる。clang-tidy 自身が C のファイルには働かせないので、cuno はグループごと外すことはしない（`cppcoreguidelines-init-variables` のように C にも当てはまるチェックは、`strict` で有効）。
 
 除外リストを調整したときは、この仕様に書き戻す。
+
+#### rules
+
+`rules` には、チームが守らせるコーディングルールを名前で書く。cuno は、それを確かめる clang-tidy のチェックを有効にし、指摘をエラー（`deny` と同じ。終了コード `1`）にする。チェックの名前を知らなくても、意図で選べるようにするため。
+
+| ルール | 意味 | チェック | 言語 |
+|---|---|---|---|
+| `no-owning-raw-pointers` | 所有する生ポインタを使わない | `cppcoreguidelines-owning-memory` | C++ |
+| `no-malloc` | `malloc` と `free` を使わない | `cppcoreguidelines-no-malloc` | C++ |
+| `smart-pointer-factories` | `make_unique` と `make_shared` で作る | `modernize-make-unique`、`modernize-make-shared` | C++ |
+| `no-c-casts` | C の形のキャストを使わない | `google-readability-casting`、`cppcoreguidelines-pro-type-cstyle-cast` | C++ |
+| `no-c-arrays` | C の配列を使わない | `modernize-avoid-c-arrays` | C++ |
+| `no-pointer-arithmetic` | ポインタの演算を使わない | `cppcoreguidelines-pro-bounds-pointer-arithmetic` | C++ |
+| `modern-syntax` | `nullptr`・`override`・`using` を使う | `modernize-use-nullptr`、`modernize-use-override`、`modernize-use-using` | C++ |
+| `no-unsafe-functions` | 安全でない標準関数（`strcpy`・`strcat`・`gets` など）を使わない | `bugprone-unsafe-functions`、`clang-analyzer-security.insecureAPI.strcpy` | C と C++ |
+| `no-unsafe-buffers` | 生のバッファへの添字やポインタの演算を使わない | clang の警告 `-Wunsafe-buffer-usage`（`clang-diagnostic-unsafe-buffer-usage`） | C と C++ |
+
+- `no-c-casts` に 2 つのチェックを使うのは、`cppcoreguidelines-pro-type-cstyle-cast` が、基底から派生へのキャストと const を外すキャストしか報告しないため（数値の `(int)d` は報告しない。clang-tidy 22 で確認）。`google-readability-casting` は、C++ の C の形のキャストをすべて報告する。
+- `no-unsafe-functions` に 2 つのチェックを使うのは、`bugprone-unsafe-functions` が `gets` などを報告し、`strcpy` と `strcat` を報告しないため（clang-tidy 18 と 22 で確認）。
+- ルールは `cuno lint`（clang-tidy）の中だけで確かめる。ビルドのフラグは変えない。`no-unsafe-buffers` も、clang-tidy に `-Wunsafe-buffer-usage` を渡して確かめるので、MSVC や GCC でビルドするパッケージでも効く。
+  - 理由: lint の設定がビルドの結果を変えると、同じ `Cuno.toml` のビルドがコンパイラごとに違う結果になる。`warnings` と `warnings-as-errors` は `[build]` の設定のまま。
+- 知らない名前はエラー（終了コード 3）で、その行と、書けるルールの一覧を示す。
+- C のパッケージ（`cxx-std` がなく `c-std` だけ）に C++ だけのルールを書くとエラー（終了コード 3）。
+  - 理由: clang-tidy は C のファイルで C++ のチェックを動かさないので、書いても何も確かめないまま通る。
+- ルールのチェックは、`deny` に名前で書いたのと同じ優先度で扱う（下の「優先規則」）。`allow` に同じ名前を書いても、ルールのほうが勝つ。
+- `[workspace.lint]` の `rules` は、`deny` と同じくメンバーの `rules` に足される。
+- 確かめられるのは書き方で、設計ではない。たとえば、型が資源を RAII で持つかどうかは確かめられない。`no-owning-raw-pointers` は、`new` の結果を `gsl::owner` でない生ポインタに入れることを指摘する。
 
 #### allow / warn / deny
 

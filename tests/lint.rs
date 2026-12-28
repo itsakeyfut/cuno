@@ -140,6 +140,64 @@ fn a_source_that_does_not_compile_fails() {
     }
 }
 
+/// `[lint] rules` makes each rule's checks errors on every compiler here,
+/// MSVC's projects included: a numeric C-style cast (`no-c-casts`), a raw
+/// subscript (`no-unsafe-buffers`, clang's warning given to clang-tidy)
+/// and a `strcpy` (`no-unsafe-functions`) each fail `cuno lint` with
+/// their check named; with `preset = "none"`
+/// and `no-unsafe-buffers` alone, clang-tidy still runs (`dev-tools.md`,
+/// "rules").
+///
+/// Mutations, each failing this test:
+/// - leave `-Wunsafe-buffer-usage` out of clang-tidy's arguments
+/// - put a rule's checks in `warn`
+/// - leave the check that keeps clang-tidy running out
+/// - map `no-c-casts` or `no-unsafe-functions` to its first check alone
+#[test]
+fn rules_fail_lint_on_every_compiler() {
+    for name in compilers() {
+        let project = |lint: &str| {
+            Project::new()
+                .file("Cuno.toml", &format!("{MANIFEST}[lint]\n{lint}"))
+                .file(
+                    "src/main.cpp",
+                    "#include <cstring>\n\
+                     void copy(char *to, const char *from) { std::strcpy(to, from); }\n\
+                     int pick(const int *p, int n) { return p[n]; }\n\
+                     int main() { double d = 2.5; int values[2] = {1, (int)d}; return pick(values, 1) - 2; }\n",
+                )
+        };
+        let run = project(
+            "preset = \"none\"\nrules = [\"no-c-casts\", \"no-unsafe-buffers\", \"no-unsafe-functions\"]\n",
+        )
+            .cuno(&["lint", "--compiler", name]);
+        assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("google-readability-casting")
+                && run.stderr.contains("clang-diagnostic-unsafe-buffer-usage")
+                && run
+                    .stderr
+                    .contains("clang-analyzer-security.insecureAPI.strcpy"),
+            "{name}: {}",
+            run.stderr
+        );
+        let alone = project("preset = \"none\"\nrules = [\"no-unsafe-buffers\"]\n").cuno(&[
+            "lint",
+            "--compiler",
+            name,
+        ]);
+        assert_eq!(alone.code, Some(1), "{name}: {}", alone.stderr);
+        assert!(
+            alone
+                .stderr
+                .contains("clang-diagnostic-unsafe-buffer-usage")
+                && !alone.stderr.contains("no checks enabled"),
+            "{name}: {}",
+            alone.stderr
+        );
+    }
+}
+
 /// `--fix` fixes the source and does not count what it fixed.
 ///
 /// Mutation: skip `--fix`, or count a fixed finding as an error; this test
