@@ -1086,7 +1086,7 @@ mod tests {
     /// Mutations, each failing this test:
     /// - allow `Undefined` for MSVC, or `Address` for Windows GCC
     /// - refuse `Address` for Apple Clang or Linux GCC
-    /// - drop the C runtime rule, or apply it to C
+    /// - drop the C runtime rule, or apply it to C or outside Windows
     #[test]
     fn each_sanitizer_is_given_or_refused_per_compiler_and_system() {
         use crate::HostOs;
@@ -1126,6 +1126,20 @@ mod tests {
                 "{kind:?}"
             );
             assert_eq!(refused(both, Runtime::Dynamic, true), None, "{kind:?}");
+        }
+        // The C runtime rule is Windows' alone: elsewhere C++ checked by
+        // UndefinedBehaviorSanitizer links to the shared C library.
+        for (host, kind) in [
+            (HostOs::Linux, CompilerKind::Clang),
+            (HostOs::Linux, CompilerKind::Gcc),
+            (HostOs::Macos, CompilerKind::AppleClang),
+        ] {
+            let target = Target::native(host).unwrap();
+            assert_eq!(
+                sanitizer_refusal(kind, target, undefined, Runtime::Dynamic, true),
+                None,
+                "{host:?} {kind:?}"
+            );
         }
     }
 

@@ -311,4 +311,18 @@ mod tests {
         }
         assert_eq!(Sanitizers::parse(["thread"]), Err("thread"));
     }
+
+    /// A sanitizer written twice is asked for once, and taking away one
+    /// that is not asked for leaves the set as it was: `sanitize =
+    /// ["address", "address"]` still builds with AddressSanitizer.
+    ///
+    /// Mutation: toggle a sanitizer's bit in `insert` or `without` instead
+    /// of setting or clearing it; this test fails.
+    #[test]
+    fn a_sanitizer_written_twice_is_asked_for_once() {
+        let twice = Sanitizers::parse(["address", "address"]).unwrap();
+        assert_eq!(twice.iter().collect::<Vec<_>>(), [Sanitizer::Address]);
+        assert_eq!(twice.without(Sanitizer::Undefined), twice);
+        assert!(!twice.without(Sanitizer::Address).any());
+    }
 }

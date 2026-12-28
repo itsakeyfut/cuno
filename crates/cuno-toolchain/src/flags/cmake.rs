@@ -446,6 +446,10 @@ mod tests {
             let clang_cl = given(CompilerKind::ClangCl, windows(), runtime, address);
             assert_eq!(clang_cl.compile.as_deref(), Some("-fsanitize=address"));
             assert_eq!(clang_cl.link, [lib.clone(), thunk(name)]);
+            // With UndefinedBehaviorSanitizer too, AddressSanitizer's
+            // libraries are named all the same.
+            let clang_cl = given(CompilerKind::ClangCl, windows(), runtime, both);
+            assert_eq!(clang_cl.link, [lib.clone(), thunk(name)]);
         }
         let clang_cl = given(
             CompilerKind::ClangCl,
