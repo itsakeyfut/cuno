@@ -244,7 +244,7 @@ The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fP
 
 ### Hardening
 
-`hardening = "standard"` ([Configuration files specification](manifest.md#build)) gives the compiles of the package's sources the following. The link and the compiles of other packages are not changed.
+`hardening = "standard"` ([Configuration files specification](manifest.md#build)) gives the following to the compiles of the sources of the root package and of the dependencies cuno builds with it (path dependencies, workspace members). The link and the builds of recipes are not changed.
 
 | Check | MSVC, clang-cl, clang on Windows (MSVC STL) | GCC, clang on Linux (libstdc++) | Apple Clang, clang on macOS (libc++) |
 |---|---|---|---|
@@ -261,15 +261,24 @@ The sources of a `[lib] kind = "static"` package are compiled on Linux with `-fP
   ```
 
   - Reason: an older STL ignores the define silently, and a build without the checks succeeds.
-- `_FORTIFY_SOURCE` works only in an optimized build (`opt-level` other than `0`), so it has no effect in the dev profile. `-U` comes first because a distribution's GCC may define it by default, and defining it again is a warning, which fails the build under `warnings-as-errors`.
+- The root's value is used, not the dependency's `hardening`.
+  - Reason: of the standard library's inline functions, only one copy is linked into a program. If only a dependency is hardened, in a build without optimization the linker keeps the root's copy without the checks, and even an out-of-bounds access inside the dependency does not stop the program (seen with MSVC, clang-cl and clang).
+- When a package defines that standard library's macro (`_MSVC_STL_HARDENING` and the like) itself in `defines` or `flags`, cuno gives none, and its value stands.
+- `_FORTIFY_SOURCE` is given only to an optimized build (`opt-level` other than `0`).
+  - Reason: it does not work in a build without optimization, and glibc warns `_FORTIFY_SOURCE requires compiling with optimization (-O)`, which fails the build under `warnings-as-errors`.
+  - `-U` comes first because a distribution's GCC may define it by default, and defining it again is a warning, which fails the build under `warnings-as-errors`.
   - The level is the highest, `3`. Ubuntu 24.04's GCC already defines `3` by default for an optimized build, so a lower level would weaken the check.
-  - When the package writes `_FORTIFY_SOURCE` in `defines`, cuno gives none, and its value stands.
+  - When a package defines `_FORTIFY_SOURCE` itself in `defines` or `flags` (`-U` included), cuno gives none, and its value stands.
+  - MinGW's GCC before 12 does not support level `3`. MinGW's headers then warn that level `2` is used, which presumably fails the build under `warnings-as-errors` (read in the headers only, not run).
 - clang on Windows (the GNU-style driver), unlike cl and clang-cl, does not protect the stack by default (seen with clang 22).
 - In a profile whose `sanitize` holds `"address"`, `_FORTIFY_SOURCE` is not given.
   - Reason: AddressSanitizer checks the same functions itself. With both, which of them reports differs by compiler.
 - MSVC's `/sdl` is not given.
-  - Reason: `/sdl` makes the warnings on deprecated functions (`strcpy` and the like) errors, so compiling stops on MSVC alone. Only checks at run time are added, and the result of compiling is not changed. Not using unsafe functions is checked by a lint rule ([Development tools specification](dev-tools.md#lint)).
-- A program a check catches stops with `__fastfail` (exit code `0xC0000409`) under the MSVC STL, and with `abort` under libstdc++, `_FORTIFY_SOURCE` and stack protection (`0xC0000409` with MinGW on Windows). In a test, it fails like any other crash.
+  - Reason: `/sdl` makes the warnings on deprecated functions (`strcpy` and the like) errors, so compiling stops on MSVC alone. Only checks at run time are added, and the result of compiling is not changed. Not using unsafe functions is planned to be checked by a lint rule (#980).
+- How a program a check catches stops differs by compiler. In a test, each fails like any other crash.
+  - The MSVC STL's bounds checks: `__fastfail` with cl (exit code `0xC0000409`), and `__builtin_verbose_trap` with clang-cl and clang (`0xC000001D`, illegal instruction).
+  - libstdc++'s bounds checks, `_FORTIFY_SOURCE` and stack protection: `abort` (`0xC0000409` with MinGW on Windows).
+- libc++'s `_LIBCPP_HARDENING_MODE` exists from libc++ 18, and an older libc++ ignores it silently. Not verified on macOS.
 
 ### Sanitizers
 

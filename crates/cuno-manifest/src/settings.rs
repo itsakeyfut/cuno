@@ -1199,7 +1199,7 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
     let BuildTable {
         warnings,
         warnings_as_errors,
-        hardening,
+        hardening: _,
         defines,
         include_dirs,
         links,
@@ -1219,9 +1219,11 @@ fn with_root(own: BuildTable, root: Option<&BuildTable>) -> BuildTable {
     BuildTable {
         warnings,
         warnings_as_errors,
-        // The package's own: a dependency is hardened by its own
-        // `Cuno.toml` (`manifest.md`, `hardening`).
-        hardening,
+        // The root's: the standard library's inline functions are linked
+        // once into the program, so a dependency hardened apart from the
+        // root keeps whichever copy the linker picks (`manifest.md`,
+        // `hardening`).
+        hardening: root.hardening,
         defines,
         include_dirs,
         links,
@@ -1813,6 +1815,50 @@ mod tests {
         let (dep, _) = manifest("dep", "[build]\nunity = true\n")
             .as_dependency_of(&manifest("root", ""), Os::Linux);
         assert_eq!(dep.unity(Os::Linux, Profile::DEV), Some(Vec::new()));
+    }
+
+    /// A dependency is hardened as its root is, in every layer, whatever it
+    /// sets itself: the standard library's inline functions are linked once
+    /// into the program (`manifest.md`, `hardening`).
+    ///
+    /// Mutations, each failing this test:
+    /// - keep the dependency's own value
+    /// - take neither (`None`)
+    #[test]
+    fn a_dependency_is_hardened_as_its_root() {
+        use cuno_toolchain::flags::Hardening;
+        let hardening = |root: &str, dep: &str, os: Os, profile: Profile| {
+            let (dep, _) = manifest("dep", dep).as_dependency_of(&manifest("root", root), os);
+            dep.build_settings(os, CompilerName::Gcc, profile).hardening
+        };
+        let standard = "[build]\nhardening = \"standard\"\n";
+        let none = "[build]\nhardening = \"none\"\n";
+        assert_eq!(
+            hardening(standard, none, Os::Linux, Profile::DEV),
+            Hardening::Standard
+        );
+        assert_eq!(
+            hardening("", standard, Os::Linux, Profile::DEV),
+            Hardening::None
+        );
+        assert_eq!(
+            hardening(
+                "[platform.linux.build]\nhardening = \"standard\"\n",
+                "",
+                Os::Linux,
+                Profile::DEV
+            ),
+            Hardening::Standard
+        );
+        assert_eq!(
+            hardening(
+                "[profile.release.build]\nhardening = \"standard\"\n",
+                none,
+                Os::Linux,
+                Profile::RELEASE
+            ),
+            Hardening::Standard
+        );
     }
 
     /// `coverage` is read and layers as other profile keys do: through

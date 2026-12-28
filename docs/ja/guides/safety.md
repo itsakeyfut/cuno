@@ -11,7 +11,7 @@ cuno は、コンパイラ、サニタイザ、静的解析のツールがすで
 | 検査 | 設定とコマンド | 捕まえるもの | 捕まえないもの |
 |---|---|---|---|
 | コンパイラの警告 | `[build]` の `warnings`・`warnings-as-errors`、`cuno build` | コンパイラがソースから見つけて警告する誤り。`warnings-as-errors = true` で、警告をビルドの失敗にする | 実行してはじめてわかる誤り。どの警告を出すかはコンパイラと `warnings` の値で決まり、GCC の一部の警告は最適化したビルドでしか出ない |
-| 実行時の強化 | `[build]` の `hardening = "standard"`（`cuno new` が書く）、`cuno build` | 標準ライブラリの範囲外のアクセス（`std::vector` の `[]` など）、`_FORTIFY_SOURCE` が調べる関数でのバッファのあふれ、スタックの破壊。リリースのビルドでも働き、見つけたらプログラムを止める | 標準ライブラリを通らないアクセス（生のポインタや配列）。`_FORTIFY_SOURCE` は最適化したビルドでだけ働き、MSVC の C ランタイムにはない。依存ライブラリはそれぞれの `Cuno.toml` に従う |
+| 実行時の強化 | `[build]` の `hardening = "standard"`（`cuno new` が書く）、`cuno build` | 標準ライブラリの範囲外のアクセス（`std::vector` の `[]` など）、`_FORTIFY_SOURCE` が調べる関数でのバッファのあふれ、スタックの破壊。リリースのビルドでも働き、見つけたらプログラムを止める | 標準ライブラリを通らないアクセス（生のポインタや配列）。`_FORTIFY_SOURCE` は最適化したビルドでだけ働き、MSVC の C ランタイムにはない。ルートの値が依存にも効き、レシピは強化しない |
 | AddressSanitizer | プロファイルの `sanitize = ["address"]`、`cuno test --profile <名前>` | 実行した経路での、範囲外のアクセスや解放した後の使用など。見つけたらプログラムを止め、テストは失敗する | 実行しなかった経路。データ競合。MinGW の GCC では使えない |
 | UndefinedBehaviorSanitizer | `sanitize = ["undefined"]` | 実行した経路での、符号付き整数のあふれなどの未定義動作。最初の報告でプログラムを止め、テストは失敗する | 実行しなかった経路。MSVC と MinGW の GCC では使えない |
 | ThreadSanitizer | `sanitize = ["thread"]` | 実行した経路でのデータ競合を報告する。報告があれば、テストは終わったときに失敗する | 実行しなかった経路。Linux の clang と GCC、macOS の Apple Clang でだけ使え、`"address"` とは一緒に使えない |

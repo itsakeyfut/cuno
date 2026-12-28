@@ -72,8 +72,9 @@ const STL_HARDENING_CL: cuno_toolchain::Version = cuno_toolchain::Version {
 
 /// Refuses `hardening` where the standard library would ignore it: an
 /// MSVC STL older than [`STL_HARDENING_CL`], whose build would succeed
-/// without the checks. A compiler with no toolset known (as in tests) is
-/// not refused.
+/// without the checks. A compiler that borrows no MSVC toolset has no MSVC
+/// STL to refuse. The root's value is its dependencies' too, so checking
+/// the root checks every package of the program.
 fn hardening_available(
     selected: &Selected,
     target: Target,
@@ -112,9 +113,10 @@ mod tests {
     /// `"none"` are not refused (`docs/en/specs/build.md`, "Hardening").
     ///
     /// Mutations, each failing this test:
-    /// - require cl 19.45, or no version at all
+    /// - require cl 19.45 or a patch number, or no version at all
     /// - refuse a compiler that does not use the MSVC STL
-    /// - refuse `"none"`
+    /// - refuse `"none"`, or read another profile's value
+    /// - give the refusal an exit class other than 3's
     #[test]
     fn an_msvc_stl_too_old_for_hardening_is_refused() {
         let dir = tempfile::tempdir().unwrap();
@@ -160,6 +162,7 @@ mod tests {
                 other => panic!("{kind:?}: {:?}", other.err()),
             }
             assert!(check(kind, "19.44.35207", "standard").is_ok(), "{kind:?}");
+            assert!(check(kind, "19.44.0", "standard").is_ok(), "{kind:?}");
             assert!(check(kind, "19.43.34808", "none").is_ok(), "{kind:?}");
         }
         assert!(check(CompilerKind::Gcc, "19.43.34808", "standard").is_ok());
@@ -172,5 +175,23 @@ mod tests {
             cuno_core::CunoError::help(&refused).as_deref(),
             Some("use Visual Studio 2022 17.14 or later, or set hardening = \"none\"")
         );
+        assert_eq!(
+            cuno_core::CunoError::exit_class(&refused),
+            cuno_core::ExitClass::Setup
+        );
+        // The profile's own value is the one checked.
+        let toml = "[package]\nname = \"hard\"\nversion = \"0.1.0\"\n\n[profile.release.build]\nhardening = \"standard\"\n";
+        let release_only = ResolvedPackage::new(
+            dir.path(),
+            cuno_manifest::parse_manifest(toml, &dir.path().join("Cuno.toml"), dir.path())
+                .unwrap()
+                .value,
+        );
+        let old = selected(CompilerKind::Msvc, "19.43.34808");
+        assert!(preflight(&old, windows, &release_only, Profile::DEV).is_ok());
+        assert!(matches!(
+            preflight(&old, windows, &release_only, Profile::RELEASE).map(|_| ()),
+            Err(BuildError::HardeningNeedsNewerStl { .. })
+        ));
     }
 }

@@ -69,14 +69,19 @@ hello/
     └── calc.h
 ```
 
-`Cuno.toml` holds only the package's name, its version and the C++ standard ([Commands specification](../specs/commands.md#generated-files)).
+`Cuno.toml` holds only the package's name, its version, the C++ standard and hardening at run time (`hardening`) ([Commands specification](../specs/commands.md#generated-files)). `hardening = "standard"` stops the program on an out-of-bounds access or a buffer overflow ([Safety checks](safety.md)).
 
 ```toml
 [package]
 name = "hello"
 version = "0.1.0"
 cxx-std = "c++20"
+
+[build]
+hardening = "standard"
 ```
+
+Add other `[build]` items to this table. Writing a second `[build]` defines the table twice, which is an error.
 
 Writing the same thing in CMake means listing the sources one by one.
 

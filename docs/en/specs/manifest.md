@@ -298,7 +298,7 @@ Values of `hardening`:
 | `none` | No hardening. Default, so that existing projects keep their builds |
 | `standard` | Turns on the standard library's bounds checks, `_FORTIFY_SOURCE` and stack protection. An out-of-bounds access or a buffer overflow stops the program. `cuno new` and `cuno init` write it |
 
-It applies to the package's own sources alone; each dependency (a path dependency, a workspace member, a recipe) gets the value of its own `Cuno.toml` (a recipe is not hardened).
+The root's value applies to the dependencies cuno builds with the root too (path dependencies, workspace members). The value in a dependency's `Cuno.toml` is not used. A recipe is not hardened ([Build specification](build.md#hardening)).
 
 Values of `runtime`:
 

@@ -1105,6 +1105,29 @@ mod tests {
         );
     }
 
+    /// `[workspace.build] hardening` reaches a member, and a member's own
+    /// `[build]` value is laid over it (`manifest.md`, "Settings layering").
+    ///
+    /// Mutation: read `hardening` from no layer in `build_settings`, or let
+    /// the workspace's win over the member's; this test fails.
+    #[test]
+    fn a_member_takes_the_workspace_s_hardening() {
+        use crate::{CompilerName, Os, Profile};
+        use cuno_toolchain::flags::Hardening;
+        let hardening = |member: &str| {
+            let (dir, workspace) =
+                with_root("[workspace.build]\nhardening = \"standard\"\n", member);
+            engine(&dir, &workspace, NameCase::host(), "engine")
+                .build_settings(Os::Linux, CompilerName::Gcc, Profile::DEV)
+                .hardening
+        };
+        assert_eq!(hardening("[lib]\n"), Hardening::Standard);
+        assert_eq!(
+            hardening("[lib]\n\n[build]\nhardening = \"none\"\n"),
+            Hardening::None
+        );
+    }
+
     /// A dependency's build takes the root's `runtime` from the root's
     /// workspace layer whether or not the dependency is a member, and a
     /// member dependency's own workspace layer gives way to the root's

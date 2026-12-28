@@ -244,7 +244,7 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 
 ### ハードニング
 
-`hardening = "standard"`（[設定ファイルの仕様](manifest.md#build)）は、そのパッケージのソースのコンパイルに次を渡す。リンクとほかのパッケージのコンパイルは変えない。
+`hardening = "standard"`（[設定ファイルの仕様](manifest.md#build)）は、ルートのパッケージと、cuno がそれと一緒にビルドする依存（パス依存、ワークスペースのメンバー）のソースのコンパイルに次を渡す。リンクと、レシピのビルドは変えない。
 
 | 検査 | MSVC・clang-cl・Windows の clang（MSVC STL） | GCC・Linux の clang（libstdc++）| Apple Clang・macOS の clang（libc++） |
 |---|---|---|---|
@@ -261,15 +261,24 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
   ```
 
   - 理由: 古い STL はこの定義を黙って無視し、検査のないビルドが成功する。
-- `_FORTIFY_SOURCE` は最適化したビルド（`opt-level` が `0` でない）でだけ働き、dev プロファイルでは効かない。`-U` を先に付けるのは、ディストリビューションの GCC が既定で定義していることがあり、定義し直すと警告になり、`warnings-as-errors` ではビルドが失敗するため。
+- 依存の `hardening` ではなく、ルートの値を使う。
+  - 理由: 標準ライブラリのインライン関数は、プログラムの中で 1 つのコピーだけがリンクされる。依存だけを強化すると、最適化しないビルドでは、リンカーがルートの検査のないコピーを残し、依存の中の範囲外のアクセスでも止まらない（MSVC、clang-cl、clang で確認）。
+- パッケージが、その標準ライブラリのマクロ（`_MSVC_STL_HARDENING` など）を `defines` か `flags` で自分で定義したときは、cuno は付けず、その値のままにする。
+- `_FORTIFY_SOURCE` は、最適化したビルド（`opt-level` が `0` でない）にだけ付ける。
+  - 理由: 最適化しないビルドでは働かず、glibc は `_FORTIFY_SOURCE requires compiling with optimization (-O)` と警告するので、`warnings-as-errors` ではビルドが失敗する。
+  - `-U` を先に付けるのは、ディストリビューションの GCC が既定で定義していることがあり、定義し直すと警告になり、`warnings-as-errors` ではビルドが失敗するため。
   - 水準は最も高い `3`。Ubuntu 24.04 の GCC は、最適化したビルドで既定で `3` を定義するので、それより低い水準を付けると、検査を弱めることになる。
-  - パッケージが `defines` に `_FORTIFY_SOURCE` を書いたときは、cuno は付けず、その値のままにする。
+  - パッケージが `_FORTIFY_SOURCE` を `defines` か `flags` で自分で定義したとき（`-U` も含む）は、cuno は付けず、その値のままにする。
+  - MinGW の GCC 12 より前は水準 `3` に対応しない。MinGW のヘッダは「水準 `2` を使う」と警告するので、`warnings-as-errors` ではビルドが失敗すると思われる（ヘッダで読んだだけで、動かしては確かめていない）。
 - Windows の clang（GNU 形式のドライバー）は、cl や clang-cl と違い、既定ではスタックを保護しない（clang 22 で確認）。
 - `sanitize` が `"address"` を含むプロファイルでは、`_FORTIFY_SOURCE` を付けない。
   - 理由: AddressSanitizer が同じ関数を自分で調べる。両方を付けると、どちらの報告になるかがコンパイラごとに変わる。
 - MSVC の `/sdl` は付けない。
-  - 理由: `/sdl` は非推奨の関数（`strcpy` など）の警告をエラーにするので、MSVC でだけコンパイルが止まる。実行時の検査だけを足し、コンパイルの結果は変えない。安全でない関数を使わないことは、lint のルール（[開発ツールの仕様](dev-tools.md#lint)）で確かめる。
-- 検査に引っかかったプログラムは、MSVC STL では `__fastfail`（終了コード `0xC0000409`）、libstdc++ と `_FORTIFY_SOURCE` とスタックの保護では `abort` で止まる（Windows の MinGW では `0xC0000409`）。テストでは、ほかのクラッシュと同じく失敗になる。
+  - 理由: `/sdl` は非推奨の関数（`strcpy` など）の警告をエラーにするので、MSVC でだけコンパイルが止まる。実行時の検査だけを足し、コンパイルの結果は変えない。安全でない関数を使わないことは、lint のルールで確かめる予定（#980）。
+- 検査に引っかかったプログラムの止まり方は、コンパイラごとに違う。テストでは、どれもほかのクラッシュと同じく失敗になる。
+  - MSVC STL の範囲の検査: cl では `__fastfail`（終了コード `0xC0000409`）、clang-cl と clang では `__builtin_verbose_trap`（`0xC000001D`、illegal instruction）。
+  - libstdc++ の範囲の検査、`_FORTIFY_SOURCE`、スタックの保護: `abort`（Windows の MinGW では `0xC0000409`）。
+- libc++ の `_LIBCPP_HARDENING_MODE` は libc++ 18 からで、それより古い libc++ は黙って無視する。macOS では確かめていない。
 
 ### サニタイザ
 

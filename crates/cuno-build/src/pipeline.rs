@@ -3959,6 +3959,52 @@ pub(crate) mod tests {
         assert!(!header(Profile::DEV));
     }
 
+    /// compile_commands.json refuses a hardened package on an MSVC STL too
+    /// old for it, as the build does (`build.md`, "Hardening").
+    ///
+    /// Mutation: give compile_commands.json's `preflight` a compiler with no
+    /// toolset known; this test fails.
+    #[test]
+    fn the_editors_files_refuse_hardening_on_an_old_stl() {
+        let env = Env::from_pairs([], NameCase::Insensitive);
+        let cl = Version::find_in("19.43.34808").unwrap();
+        let selected: &'static Selected = Box::leak(Box::new(Selected {
+            kind: CompilerKind::Msvc,
+            executable: PathBuf::from("cl.exe"),
+            version: cl,
+            msvc: Some(cuno_toolchain::msvc::MsvcToolset {
+                dir: PathBuf::from("VC/Tools/MSVC/14.43.34808"),
+                cl_version: cl,
+            }),
+            source: cuno_toolchain::select::Source::CommandLine,
+        }));
+        let tool = Toolchain {
+            sanitizer_runtime: None,
+            selected,
+            env: &env,
+            rule_env: crate::toolchain::RuleEnv::new(&env, None),
+            include: Vec::new(),
+            bundled_include: None,
+            identity: vec![OsString::from("19.43")],
+        };
+        let (root, manifest) = package_with("[build]\nhardening = \"standard\"\n", &[]);
+        let package = ResolvedPackage::new(root.path(), manifest);
+        let target_dir = cuno_manifest::OutputDir::for_tests(root.path().join("target"));
+        let written = write_compile_commands_of(
+            &package,
+            &target_dir,
+            HostOs::Windows,
+            Target::native(HostOs::Windows).unwrap(),
+            &tool,
+            Path::new(BUNDLED),
+        );
+        assert!(
+            matches!(written, Err(BuildError::HardeningNeedsNewerStl { .. })),
+            "{written:?}"
+        );
+        assert!(!root.path().join(compdb::FILE).exists());
+    }
+
     /// When a build cannot be planned, a failure to write
     /// compile_commands.json is warned of, unless it fails for the reason
     /// the build reports: a precompiled header that is not there stops the

@@ -227,6 +227,8 @@ fn the_whole_flow_works_with_gcc() {
         let app = parent.path().join("app");
         let manifest = app.join("Cuno.toml");
         let text = std::fs::read_to_string(&manifest).unwrap();
+        // The settings join the `[build]` table `cuno new` writes.
+        assert!(text.contains("[build]\n"), "{text}");
         std::fs::write(
             &manifest,
             text.replace(

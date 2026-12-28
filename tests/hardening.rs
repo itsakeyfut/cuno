@@ -1,6 +1,7 @@
 //! `[build] hardening = "standard"` on every compiler here: a C++ read
-//! past the end of a `std::vector` and a C `strcpy` past the end of its
-//! buffer stop the release program, while `"none"` lets both run on. See
+//! past the end of a `std::vector` stops the release program, which
+//! `"none"` lets run on, and a C `strcpy` past the end of its buffer is
+//! reported by `_FORTIFY_SOURCE` where it applies. See
 //! docs/en/specs/build.md, "Hardening".
 
 mod support;
@@ -64,9 +65,10 @@ fn project(hardening: &str) -> Project {
 
 support::per_compiler! {
     /// Under `hardening = "standard"`, the release program stops when it
-    /// reads past a vector's end, on every compiler, and when C copies past
-    /// a buffer's end, where `_FORTIFY_SOURCE` applies (not the MSVC STL's
-    /// C runtime); under `"none"` both run on. The program without either
+    /// reads past a vector's end, on every compiler, which `"none"` lets
+    /// run on; and where `_FORTIFY_SOURCE` applies (not the MSVC STL's C
+    /// runtime), a C copy past a buffer's end is reported as a buffer
+    /// overflow, not only as a smashed stack. The program without either
     /// runs alike under both.
     ///
     /// Mutations, and the compilers that catch each:
@@ -96,7 +98,11 @@ support::per_compiler! {
             && !(cfg!(windows) && compiler == Compiler::Clang)
         {
             let copy = hardened.cuno(&["run", "--release", "--compiler", name, "--", "copy"]);
-            assert_ne!(copy.code, Some(0), "{name}: the copy ran on\n{}", copy.stdout);
+            assert!(
+                copy.code != Some(0) && copy.stderr.contains("buffer overflow detected"),
+                "{name}: the copy was not caught by _FORTIFY_SOURCE\n{}",
+                copy.stderr
+            );
         }
     },
     [

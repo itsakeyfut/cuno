@@ -69,14 +69,19 @@ hello/
     └── calc.h
 ```
 
-`Cuno.toml` に書かれているのは、パッケージの名前とバージョン、C++ の規格だけです（[コマンドの仕様](../specs/commands.md#生成するもの)）。
+`Cuno.toml` に書かれているのは、パッケージの名前とバージョン、C++ の規格と、実行時の強化（`hardening`）だけです（[コマンドの仕様](../specs/commands.md#生成するもの)）。`hardening = "standard"` は、範囲外のアクセスやバッファのあふれでプログラムを止めます（[安全のための検査](safety.md)）。
 
 ```toml
 [package]
 name = "hello"
 version = "0.1.0"
 cxx-std = "c++20"
+
+[build]
+hardening = "standard"
 ```
+
+ほかの `[build]` の項目は、この表に書き足します。もう 1 つ `[build]` を書くと、表が重なってエラーになります。
 
 同じことを CMake で書くと、ソースを 1 つずつ並べることになります。
 

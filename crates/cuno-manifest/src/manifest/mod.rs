@@ -4283,6 +4283,27 @@ indent-width = 2
         assert_eq!(table_over(&base, own).linker, Some(Linker::Lld));
     }
 
+    /// A layer over a `[base]` file's keeps its `hardening` unless it sets
+    /// one (`manifest.md`, "Settings layering").
+    ///
+    /// Mutation: take the upper layer's alone; this test fails.
+    #[test]
+    fn a_layer_keeps_the_hardening_below_unless_it_sets_one() {
+        let base = BuildTable {
+            hardening: Some(Hardening::Standard),
+            ..BuildTable::default()
+        };
+        assert_eq!(
+            table_over(&base, BuildTable::default()).hardening,
+            Some(Hardening::Standard)
+        );
+        let own = BuildTable {
+            hardening: Some(Hardening::None),
+            ..BuildTable::default()
+        };
+        assert_eq!(table_over(&base, own).hardening, Some(Hardening::None));
+    }
+
     /// A layer over another keeps `unity` unless it sets it, and appends
     /// its `unity-exclude` to the other's, as every list
     /// (`manifest.md`, "Settings layering").

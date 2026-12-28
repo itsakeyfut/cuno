@@ -17,7 +17,7 @@
 
 ## `Cuno.toml` の基本
 
-`cuno new` が書く `Cuno.toml` は、パッケージの名前とバージョン、規格だけです。ほかの項目は、書かなければ既定値になります（[設定ファイルの仕様](../specs/manifest.md#package)）。
+`cuno new` が書く `Cuno.toml` は、パッケージの名前とバージョン、規格と、`[build]` の `hardening = "standard"` だけです。ほかの項目は、書かなければ既定値になります（[設定ファイルの仕様](../specs/manifest.md#package)）。
 
 ```toml
 [package]
