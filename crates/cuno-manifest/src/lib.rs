@@ -26,7 +26,7 @@ pub use glob::Glob;
 pub use manifest::{
     BaseFiles, Bin, BuildTable, CompilerName, DEFAULT_TEST_TIMEOUT, Dependency, DependencyKey,
     DependencyRefusal, DependencySource, Fmt, FmtStyle, Framework, GitBase, GitReference,
-    Inherited, Isolation, Lib, LibKind, Lint, LintPreset, Loaded, Manifest,
+    Inherited, Isolation, Lib, LibKind, Lint, LintPreset, LintRule, Loaded, Manifest,
     NOT_YET_DEPENDENCY_KEYS, NoBases, Os, PUBLIC_HEADERS, Package, Profile, ProfileTable,
     RESERVED_PROFILE_NAMES, RootedExclude, Test, UnityExclude, api_macro, check_name,
     dependency_value_refusal, parse_manifest, standard_key, unreadable_by_clang_format,

@@ -274,7 +274,7 @@ Linux では、コンパイルには `runtime` の行の引数をどのコンパ
 - `sanitize` が `"address"` を含むプロファイルでは、`_FORTIFY_SOURCE` を付けない。
   - 理由: AddressSanitizer が同じ関数を自分で調べる。両方を付けると、どちらの報告になるかがコンパイラごとに変わる。
 - MSVC の `/sdl` は付けない。
-  - 理由: `/sdl` は非推奨の関数（`strcpy` など）の警告をエラーにするので、MSVC でだけコンパイルが止まる。実行時の検査だけを足し、コンパイルの結果は変えない。安全でない関数を使わないことは、lint のルールで確かめる予定（#980）。
+  - 理由: `/sdl` は非推奨の関数（`strcpy` など）の警告をエラーにするので、MSVC でだけコンパイルが止まる。実行時の検査だけを足し、コンパイルの結果は変えない。安全でない関数を使わないことは、lint の `no-unsafe-functions` ルール（[開発ツールの仕様](dev-tools.md#rules)）で確かめる。
 - 検査に引っかかったプログラムの止まり方は、コンパイラごとに違う。テストでは、どれもほかのクラッシュと同じく失敗になる。
   - MSVC STL の範囲の検査: cl では `__fastfail`（終了コード `0xC0000409`）、clang-cl と clang では `__builtin_verbose_trap`（`0xC000001D`、illegal instruction）。
   - libstdc++ の範囲の検査、`_FORTIFY_SOURCE`、スタックの保護: `abort`（Windows の MinGW では `0xC0000409`）。

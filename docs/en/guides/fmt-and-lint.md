@@ -145,6 +145,20 @@ ClassCase = "CamelCase"
 FunctionCase = "lower_case"
 ```
 
+## Enforcing coding rules
+
+A team's coding rules can be written in `[lint] rules` by the name of their intent, without knowing the names of the checks. If any code breaks a rule, `cuno lint` ends with exit code 1 ([Development tools specification](../specs/dev-tools.md#rules)).
+
+```toml
+[lint]
+rules = ["no-c-casts", "no-unsafe-buffers", "no-unsafe-functions"]
+```
+
+- The rules that can be written forbid owning raw pointers, `malloc`, C-style casts, C arrays, pointer arithmetic, subscripts on raw buffers and unsafe standard functions, or require `make_unique`, `nullptr`, `override` and `using`. Their names, and the clang-tidy checks each one uses, are in the [Development tools specification](../specs/dev-tools.md#rules).
+- Rules are checked only inside `cuno lint`, and build flags are not changed. `no-unsafe-buffers` too is checked by giving clang's warning to clang-tidy, so it works for a package built with MSVC or GCC.
+- A C++-only rule cannot be written in a C package (it is an error). One inherited from the workspace or from `[base]` is dropped in a C package.
+- What is checked is how code is written, not its design. Casts and arrays inside `extern "C"` are not reported either.
+
 ## Using them on CI
 
 On CI, run these two commands:
@@ -154,7 +168,7 @@ cuno fmt --check   # exit code 1 if anything is not formatted
 cuno lint          # exit code 1 if a deny check has a diagnostic
 ```
 
-To make a check's diagnostics fail CI, write that check in `deny`. Preset checks left as they are only warn, and CI does not stop ([Development tools specification](../specs/dev-tools.md#exit-codes)).
+To make a check's diagnostics fail CI, write that check in `deny`, or write a rule that uses it in `rules`. Preset checks left as they are only warn, and CI does not stop ([Development tools specification](../specs/dev-tools.md#exit-codes)).
 
 ## Planned
 

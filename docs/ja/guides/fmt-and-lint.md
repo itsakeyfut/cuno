@@ -145,6 +145,20 @@ ClassCase = "CamelCase"
 FunctionCase = "lower_case"
 ```
 
+## コーディングルールを守らせる
+
+チームの書き方の決まりを、チェックの名前を知らなくても、意図の名前で `[lint] rules` に書けます。ルールに反するコードがあれば、`cuno lint` は終了コード 1 で終わります（[開発ツールの仕様](../specs/dev-tools.md#rules)）。
+
+```toml
+[lint]
+rules = ["no-c-casts", "no-unsafe-buffers", "no-unsafe-functions"]
+```
+
+- 書けるルールは、所有する生ポインタ、`malloc`、C の形のキャスト、C の配列、ポインタの演算、生のバッファへの添字、安全でない標準関数を使わないことや、`make_unique`・`nullptr`・`override`・`using` を使うことです。名前と、それぞれが使う clang-tidy のチェックは [開発ツールの仕様](../specs/dev-tools.md#rules) にあります。
+- ルールは `cuno lint` の中だけで確かめ、ビルドのフラグは変えません。`no-unsafe-buffers` も clang の警告を clang-tidy に渡して確かめるので、MSVC や GCC でビルドするパッケージでも効きます。
+- C++ だけのルールは、C のパッケージには書けません（エラーになります）。ワークスペースや `[base]` から受け継いだものは、C のパッケージでは外れます。
+- 確かめられるのは書き方で、設計ではありません。`extern "C"` の中のキャストと配列も報告されません。
+
 ## CI で使う
 
 CI では、次の 2 つを実行します。
@@ -154,7 +168,7 @@ cuno fmt --check   # 整形されていなければ終了コード 1
 cuno lint          # deny のチェックに指摘があれば終了コード 1
 ```
 
-あるチェックの指摘で CI を止めるには、そのチェックを `deny` に書きます。preset のチェックのままでは警告で、CI は止まりません（[開発ツールの仕様](../specs/dev-tools.md#終了コード)）。
+あるチェックの指摘で CI を止めるには、そのチェックを `deny` に書くか、それを使うルールを `rules` に書きます。preset のチェックのままでは警告で、CI は止まりません（[開発ツールの仕様](../specs/dev-tools.md#終了コード)）。
 
 ## 予定
 

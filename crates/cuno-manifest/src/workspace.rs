@@ -1105,6 +1105,44 @@ mod tests {
         );
     }
 
+    /// `[workspace.lint] rules` comes before a member's own, and a rule of
+    /// C++ alone that the workspace gives a C member is left out of that
+    /// member, which cannot remove it, while a rule of C and C++ stays
+    /// (`dev-tools.md`, "rules").
+    ///
+    /// Mutations, each failing this test:
+    /// - drop the workspace's rules, or put them after the member's
+    /// - keep an inherited rule of C++ alone in a C member, or refuse it
+    /// - drop an inherited rule of C and C++ too
+    #[test]
+    fn a_member_takes_the_workspace_s_rules() {
+        let (dir, workspace) = with_root(
+            "[workspace.lint]\nrules = [\"no-c-casts\"]\n",
+            "[lint]\nrules = [\"no-malloc\"]\n",
+        );
+        let member = engine(&dir, &workspace, NameCase::host(), "engine");
+        assert_eq!(
+            member.lint.rules,
+            [crate::LintRule::NoCCasts, crate::LintRule::NoMalloc]
+        );
+        let dir = tree(&[
+            (
+                "Cuno.toml",
+                "[workspace]\nmembers = [\"tool\"]\n\n[workspace.lint]\nrules = [\"no-c-casts\", \"no-unsafe-functions\"]\n",
+            ),
+            (
+                "tool/Cuno.toml",
+                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+            ),
+        ]);
+        let workspace = read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
+            .unwrap()
+            .unwrap()
+            .value;
+        let tool = engine(&dir, &workspace, NameCase::host(), "tool");
+        assert_eq!(tool.lint.rules, [crate::LintRule::NoUnsafeFunctions]);
+    }
+
     /// `[workspace.build] hardening` reaches a member, and a member's own
     /// `[build]` value is laid over it (`manifest.md`, "Settings layering").
     ///
