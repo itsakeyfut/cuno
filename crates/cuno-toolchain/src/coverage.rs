@@ -32,12 +32,54 @@ pub enum CoverageTools {
 /// A tool the compiler's coverage needs that is not where it is looked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissingCoverageTool {
-    /// The compiler, as `Cuno.toml` names it.
-    pub compiler: &'static str,
+    /// The compiler whose coverage needs it.
+    pub compiler: CompilerKind,
     /// The tool's name, as the message gives it.
     pub tool: String,
     /// The compiler's executable, which it was looked for beside.
     pub beside: PathBuf,
+}
+
+/// What the message and its help say depends on where the compiler's tools
+/// come from (`docs/en/specs/testing.md`, "Coverage"); the matches are
+/// exhaustive, so a new compiler kind does not compile until its words are
+/// chosen.
+impl MissingCoverageTool {
+    /// The error's message: MSVC's tool is part of a Visual Studio, the
+    /// others' are beside the compiler.
+    pub fn message(&self) -> String {
+        match self.compiler {
+            CompilerKind::Msvc => format!(
+                "coverage with msvc needs {}, which this Visual Studio does not have",
+                self.tool
+            ),
+            CompilerKind::Clang
+            | CompilerKind::ClangCl
+            | CompilerKind::AppleClang
+            | CompilerKind::Gcc => format!(
+                "coverage with {} needs {}, which is not beside {}",
+                self.compiler.name(),
+                self.tool,
+                self.beside.display()
+            ),
+        }
+    }
+
+    /// What to do about it, for a profile named `profile`.
+    pub fn help(&self, profile: &str) -> String {
+        let tools = match self.compiler {
+            CompilerKind::Msvc => {
+                return "use clang-cl, or a Visual Studio that includes code coverage".to_owned();
+            }
+            CompilerKind::Gcc => "GCC's gcov",
+            CompilerKind::Clang | CompilerKind::ClangCl | CompilerKind::AppleClang => {
+                "LLVM's tools"
+            }
+        };
+        format!(
+            "install {tools} beside the compiler, or remove `coverage` from profile `{profile}`"
+        )
+    }
 }
 
 /// Why a profile cannot count with a compiler (`docs/en/specs/testing.md`,
@@ -114,7 +156,7 @@ fn tools_beside(
     xcrun: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Result<CoverageTools, MissingCoverageTool> {
     let missing = |tool: &str| MissingCoverageTool {
-        compiler: kind.name(),
+        compiler: kind,
         tool: tool.to_owned(),
         beside: executable.to_owned(),
     };

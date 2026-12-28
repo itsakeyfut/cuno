@@ -1167,20 +1167,9 @@ impl fmt::Display for CommandError {
             CommandError::CannotRun { exe, reason } => {
                 write!(f, "could not run {}: {reason}", exe.display())
             }
-            CommandError::CoverageToolMissing { missing, .. } if missing.compiler == "msvc" => {
-                write!(
-                    f,
-                    "coverage with msvc needs {}, which this Visual Studio does not have",
-                    missing.tool
-                )
+            CommandError::CoverageToolMissing { missing, .. } => {
+                write!(f, "{}", missing.message())
             }
-            CommandError::CoverageToolMissing { missing, .. } => write!(
-                f,
-                "coverage with {} needs {}, which is not beside {}",
-                missing.compiler,
-                missing.tool,
-                missing.beside.display()
-            ),
             CommandError::CoverageNeedsDebugInfo { profile } => write!(
                 f,
                 "coverage with msvc needs `debug-info = true` in profile `{profile}`"
@@ -1244,17 +1233,7 @@ impl CunoError for CommandError {
             CommandError::DifferentCompilers { .. } => {
                 Some("select one compiler in every member's [toolchain]".to_owned())
             }
-            CommandError::CoverageToolMissing { missing, .. } if missing.compiler == "msvc" => {
-                Some("use clang-cl, or a Visual Studio that includes code coverage".to_owned())
-            }
-            CommandError::CoverageToolMissing { missing, profile } => Some(format!(
-                "install {} beside the compiler, or remove `coverage` from profile `{profile}`",
-                if missing.compiler == "gcc" {
-                    "GCC's gcov"
-                } else {
-                    "LLVM's tools"
-                }
-            )),
+            CommandError::CoverageToolMissing { missing, profile } => Some(missing.help(profile)),
             CommandError::CoverageNeedsDebugInfo { profile } => {
                 Some(format!("set `debug-info = true` in [profile.{profile}]"))
             }
@@ -1283,15 +1262,21 @@ mod tests {
     /// exit with another code than 3; this test fails.
     #[test]
     fn a_missing_coverage_tool_says_what_to_do() {
-        let missing =
-            |compiler: &'static str, tool: &str, beside: &str| CommandError::CoverageToolMissing {
+        // The compiler by its name in Cuno.toml: only cuno-toolchain names
+        // a kind (tests/architecture.rs).
+        let missing = |compiler: &str, tool: &str, beside: &str| {
+            let compiler = (cuno_toolchain::compiler::CompilerKind::ALL.into_iter())
+                .find(|k| k.name() == compiler)
+                .unwrap();
+            CommandError::CoverageToolMissing {
                 missing: cuno_toolchain::coverage::MissingCoverageTool {
                     compiler,
                     tool: tool.to_owned(),
                     beside: PathBuf::from(beside),
                 },
                 profile: "cov".to_owned(),
-            };
+            }
+        };
         assert_eq!(
             missing("clang", "llvm-cov", "/usr/bin/clang").exit_class(),
             ExitClass::Setup
