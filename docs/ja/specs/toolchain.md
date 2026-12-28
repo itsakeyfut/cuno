@@ -293,7 +293,7 @@ GCC（MinGW-w64）を追加したときに要ったものの一覧。プルリ�
 5. **環境**（`prepare.rs`）。起動に要る環境を作る。
    - そのコンパイラが自分で読む環境変数は、コンパイラに渡さない環境変数の一覧（`cuno-core` の `Child::Compiler`）に足して取り除く。
    - コマンドの識別（変更の判定）に要るもの、つまり標準ヘッダのディレクトリ（`Prepared::include_dirs`）と、全プログラムにリンクするランタイムのファイルを、`Prepared` に持たせる。[ビルドの仕様](build.md#変更の判定) の、同じ名前のファイルの出現を見逃さないため。
-6. **フラグ**（`flags/`）。`compile.rs`、`link.rs` の各行と、`library_files`（リンカが探すライブラリのファイル名を、探す順に）、色の指定、ヘッダ依存のファイル、規格を受け付けるバージョン（`check_edition`）。
+6. **フラグ**（`flags/`）。`compile.rs`、`link.rs`、`sanitize.rs`（サニタイザ）の各行と、`library_files`（リンカが探すライブラリのファイル名を、探す順に）、色の指定、ヘッダ依存のファイル、規格を受け付けるバージョン（`check_edition`）。
    - clang 系のツールに渡すコマンド（`clang_tools.rs`）には、ターゲットと、ビルドが見るバージョンのマクロ（GCC は `-fgnuc-version`。どのバージョンをどのマクロで伝えるかは、`ToolContext::of` の、系統ごとの `match` で決める）を書く。
    - MSVC の標準ライブラリを使わないコンパイラでは、clang-tidy の標準ライブラリの確認（`toolchain::tidy_compile`）を行わない。
 7. **テストのランタイム**（`cuno-build` の `headers/cuno/`）。テストの登録がそのコンパイラで動くか（`constructor` 属性か、MSVC の `.CRT$XCU` か）、通常ビルドがランタイムなしでリンクできるか、`long double` などの表示、そのコンパイラが知らない `#pragma` を確かめる。

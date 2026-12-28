@@ -12,7 +12,7 @@ use cuno_core::Shell;
 use cuno_manifest::{LibKind, Profile, RecipeBuild, ResolvedPackage};
 use cuno_toolchain::flags::Runtime;
 use cuno_toolchain::flags::{
-    Sanitizers, cmake_compiler, cmake_sanitizers, library_files, shared_library_files,
+    SanitizerSetup, Sanitizers, cmake_compiler, library_files, shared_library_files,
     static_library_file,
 };
 use cuno_toolchain::{HostOs, Target, TargetOs};
@@ -301,21 +301,6 @@ endif()\n";
     Ok(path)
 }
 
-/// Where the sanitizer runtime is that a recipe's link names, when the
-/// profile asks for a sanitizer; none otherwise.
-fn sanitizer_dir(
-    kind: cuno_toolchain::select::CompilerKind,
-    executable: &Path,
-    target: Target,
-    sanitize: Sanitizers,
-    shared: Option<&Path>,
-) -> Option<PathBuf> {
-    if !sanitize.any() {
-        return None;
-    }
-    cuno_toolchain::flags::sanitizer_dir_for_cmake_link(target, kind, executable, shared)
-}
-
 /// Plans `dependency`, a library from a recipe, as CMake's configure and its
 /// build and install, with the package's compiler and runtime, optimized
 /// with debug information whatever the profile; what it installs is linked
@@ -410,20 +395,14 @@ pub(crate) fn plan_recipe(
     // through a file CMake includes into its project, so that CMake's
     // checks (`try_compile`, `try_run`) are not built with them and a
     // recipe that sets its own `CMAKE_C_FLAGS` keeps them.
-    let sanitizers = cmake_sanitizers(
+    let sanitizers = SanitizerSetup::new(
         kind,
         target,
-        runtime,
         sanitize,
-        sanitizer_dir(
-            kind,
-            &tool.selected.executable,
-            target,
-            sanitize,
-            tool.sanitizer_runtime,
-        )
-        .as_deref(),
-    );
+        &tool.selected.executable,
+        tool.sanitizer_runtime,
+    )
+    .cmake(runtime);
     if let Some(flags) = &sanitizers.compile {
         args.push(define(
             "CMAKE_PROJECT_INCLUDE",
