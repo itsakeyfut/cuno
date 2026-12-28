@@ -175,29 +175,46 @@ pub struct ProfileSettings {
     pub coverage: bool,
 }
 
-/// One value of `sanitize` (`docs/en/specs/build.md`, "Sanitizers"). Every
-/// decision about which sanitizers there are is a `match` on this, so a new
-/// one does not compile until each decides it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Sanitizer {
+/// Writes `Sanitizer`, its `ALL` and its `name` from one list, so a sanitizer
+/// cannot be declared and left out of `ALL`, which parsing, names and
+/// iteration go through.
+macro_rules! sanitizers {
+    ($($(#[$doc:meta])* $variant:ident => $name:literal,)*) => {
+        /// One value of `sanitize` (`docs/en/specs/build.md`, "Sanitizers").
+        ///
+        /// A decision about each sanitizer is a `match` on this, so a new one
+        /// does not compile until each such decision is made. A question
+        /// about one named sanitizer (`Sanitizers::contains(Address)`, as for
+        /// cl's `/Oi`) is not flagged by the compiler: when a sanitizer is
+        /// added, read those too.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum Sanitizer {
+            $($(#[$doc])* $variant,)*
+        }
+
+        impl Sanitizer {
+            /// Every sanitizer, in the order names are written and flags
+            /// joined.
+            pub const ALL: &'static [Sanitizer] = &[$(Sanitizer::$variant,)*];
+
+            /// The name `sanitize` takes.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Sanitizer::$variant => $name,)*
+                }
+            }
+        }
+    };
+}
+
+sanitizers! {
     /// `"address"`: AddressSanitizer.
-    Address,
+    Address => "address",
     /// `"undefined"`: UndefinedBehaviorSanitizer.
-    Undefined,
+    Undefined => "undefined",
 }
 
 impl Sanitizer {
-    /// Every sanitizer, in the order names are written and flags joined.
-    pub const ALL: [Sanitizer; 2] = [Sanitizer::Address, Sanitizer::Undefined];
-
-    /// The name `sanitize` takes.
-    pub fn name(self) -> &'static str {
-        match self {
-            Sanitizer::Address => "address",
-            Sanitizer::Undefined => "undefined",
-        }
-    }
-
     /// This sanitizer's bit in [`Sanitizers`].
     fn bit(self) -> u8 {
         1 << (self as u8)
@@ -205,15 +222,15 @@ impl Sanitizer {
 }
 
 /// The sanitizers a profile asks for (`sanitize`; `docs/en/specs/build.md`,
-/// "Sanitizers"). A set with no public field, so a reader asks by
-/// [`Sanitizer`].
+/// "Sanitizers"). It has no field per sanitizer, so a reader cannot read one
+/// directly and miss a new one: it asks by [`Sanitizer`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sanitizers(u8);
 
 impl Sanitizers {
     /// Every value of `sanitize`, as written in the file.
     pub fn names_accepted() -> impl Iterator<Item = &'static str> {
-        Sanitizer::ALL.into_iter().map(Sanitizer::name)
+        Sanitizer::ALL.iter().map(|s| s.name())
     }
 
     /// Whether `sanitizer` is asked for.
@@ -234,7 +251,8 @@ impl Sanitizers {
     /// The sanitizers asked for, in the order of [`Sanitizer::ALL`].
     pub fn iter(self) -> impl Iterator<Item = Sanitizer> {
         Sanitizer::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .filter(move |s| self.contains(*s))
     }
 
@@ -254,7 +272,8 @@ impl Sanitizers {
         let mut out = Sanitizers::default();
         for name in names {
             let sanitizer = Sanitizer::ALL
-                .into_iter()
+                .iter()
+                .copied()
                 .find(|s| s.name() == name)
                 .ok_or(name)?;
             out.insert(sanitizer);
@@ -277,20 +296,16 @@ impl FromIterator<Sanitizer> for Sanitizers {
 mod tests {
     use super::*;
 
-    /// Every sanitizer is in `Sanitizer::ALL`, which parsing, names and
-    /// iteration go through: one left out would be refused as unknown in
-    /// `Cuno.toml` and dropped from a set without a word. The match below
-    /// does not compile until a new sanitizer is listed here, and then
-    /// asserts it is in `ALL`.
+    /// Each sanitizer parses back from its name to itself alone, and a
+    /// name that is not one is refused as written (`docs/en/specs/build.md`,
+    /// "Sanitizers"). `ALL` and `name` come from one list, so a sanitizer
+    /// cannot be declared and left out of them.
     ///
-    /// Mutation: leave `Undefined` out of `ALL`; this test fails.
+    /// Mutation: give two sanitizers one name, or parse a name to another
+    /// sanitizer; this test fails.
     #[test]
-    fn every_sanitizer_is_listed_and_parses_back() {
-        for sanitizer in [Sanitizer::Address, Sanitizer::Undefined] {
-            match sanitizer {
-                Sanitizer::Address | Sanitizer::Undefined => {}
-            }
-            assert!(Sanitizer::ALL.contains(&sanitizer), "{sanitizer:?}");
+    fn every_sanitizer_parses_back_from_its_name() {
+        for &sanitizer in Sanitizer::ALL {
             let one = Sanitizers::parse([sanitizer.name()]).unwrap();
             assert_eq!(one.iter().collect::<Vec<_>>(), [sanitizer]);
         }

@@ -900,7 +900,7 @@ mod tests {
             "{linux_clang:?}"
         );
         // AddressSanitizer or UndefinedBehaviorSanitizer alone takes it too.
-        for sanitizer in Sanitizer::ALL {
+        for &sanitizer in Sanitizer::ALL {
             let profile = ProfileSettings {
                 sanitize: [sanitizer].into_iter().collect(),
                 ..profile()

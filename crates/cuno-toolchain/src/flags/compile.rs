@@ -574,7 +574,7 @@ pub fn coverage_flags(kind: CompilerKind) -> (&'static [&'static str], &'static 
     }
 }
 
-/// Whether `kind` can give a program for `os` `sanitizer`: MSVC has no
+/// Whether `kind` has `sanitizer` for programs that run on `os`: MSVC has no
 /// UndefinedBehaviorSanitizer, and MinGW's GCC ships neither runtime
 /// (`docs/en/specs/build.md`, "Sanitizers").
 fn supported(kind: CompilerKind, os: TargetOs, sanitizer: Sanitizer) -> bool {
@@ -1093,7 +1093,7 @@ mod tests {
         for host in [HostOs::Windows, HostOs::Linux, HostOs::Macos] {
             let target = Target::native(host).unwrap();
             for kind in CompilerKind::ALL {
-                for sanitizer in Sanitizer::ALL {
+                for &sanitizer in Sanitizer::ALL {
                     let given = !matches!(
                         (kind, host, sanitizer),
                         (CompilerKind::Gcc, HostOs::Windows, _)

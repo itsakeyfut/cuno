@@ -139,7 +139,7 @@ fn refuse_sanitizers(
         None => Ok(()),
         Some(SanitizerRefusal::Unsupported(sanitizer)) => Err(BuildError::SanitizerNotSupported {
             compiler: kind.name(),
-            sanitizer: sanitizer.name(),
+            sanitizer,
             profile: profile.as_str().to_owned(),
         }),
         Some(SanitizerRefusal::UndefinedNeedsStaticRuntime) => {
@@ -152,10 +152,11 @@ fn refuse_sanitizers(
 }
 
 /// Why `package`'s `profile` cannot be built by `kind` for `target` with
-/// its sanitizers, as `cuno_toolchain::flags::sanitizer_refusal` answers
-/// from the package's runtime and whether it or a dependency is C++ (a
-/// recipe's is C++ unless it declares otherwise). The build refuses on it,
-/// and `cuno run` asks it before looking for a runtime it would not use.
+/// its sanitizers: `cuno_toolchain::flags::sanitizer_refusal`, given the
+/// package's runtime and whether it or a dependency is C++ (a recipe's is
+/// C++ unless it declares otherwise). The build refuses on it, and `cuno
+/// run` and `cuno test` ask it before looking for a runtime they would not
+/// use.
 pub fn sanitizer_refusal_of(
     kind: cuno_toolchain::select::CompilerKind,
     target: Target,
