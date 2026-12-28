@@ -76,12 +76,10 @@ jobs:
           else
             echo "install-sh=false" >> "$GITHUB_OUTPUT"
           fi
+          # macOS is tested on main, not on a pull request: its runner is
+          # often not given, and a pull request waited for it more than the
+          # change took (docs/en/specs/architecture.md, "Testing cuno itself").
           if [ "$EVENT" != pull_request ]; then
-            echo "macos=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          others=$(git diff --name-only HEAD^1 HEAD | grep -vE '^(docs|site|assets)/|\.md$' || true)
-          if [ -n "$others" ]; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"
