@@ -390,8 +390,11 @@ fn classify_as(
     let package = &manifest.package.name;
     match holder {
         Holder::Own => {
-            if let Some((path, _)) =
-                (found.iter().chain(&found_tests)).find(|(path, _)| module_interface(path))
+            // The first in path order, whatever order the file system
+            // lists them in: the same file is named on every host.
+            if let Some((path, _)) = (found.iter().chain(&found_tests))
+                .filter(|(path, _)| module_interface(path))
+                .min_by_key(|(path, _)| case.fold(path.as_os_str()))
             {
                 return Err(BuildError::ModuleInterface {
                     package: package.clone(),
