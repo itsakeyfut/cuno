@@ -886,7 +886,8 @@ impl Values<'_> {
 /// A workspace's members read as written, with no dependency resolved, for
 /// a command that needs their settings and builds nothing; none outside a
 /// workspace. Each is read from its `Cuno.toml` alone, with no Git access
-/// shown or written, and its warnings are shown.
+/// shown or written, and its warnings are shown; the member the command
+/// runs in is taken from `settings`.
 pub(crate) fn members_as_written(
     settings: &Settings,
     env: &cuno_core::Env,
@@ -900,6 +901,14 @@ pub(crate) fn members_as_written(
     let bases = quiet_bases(&settings.home, cuno_deps::Network::Online, env, host, cwd);
     let mut members = Vec::new();
     for member in &workspace.members {
+        // The member the command runs in was read, and warned of, with the
+        // settings: it is not read twice.
+        if let Some(here) = (settings.project.as_ref())
+            .filter(|p| cuno_core::paths::same(&member.root, p.root(), host.name_case()))
+        {
+            members.push(here.clone());
+            continue;
+        }
         let loaded = cuno_manifest::load_member(member, workspace, host.name_case(), cwd, &bases)?;
         for warning in &loaded.warnings {
             shell.warning_lines(&warning.message, warning.detail());

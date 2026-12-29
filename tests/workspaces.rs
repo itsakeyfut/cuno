@@ -1499,8 +1499,9 @@ fn a_member_adds_to_a_workspace_profile_and_a_root_profile_is_refused() {
 /// root, as the build does, and warn once of a key close to none
 /// (`docs/en/specs/manifest.md`, "Unknown keys").
 ///
-/// Mutation: read the members without refusing their misspellings, or
-/// without showing their warnings; this test fails.
+/// Mutation: read the members without refusing their misspellings, without
+/// showing their warnings, or read again the member the command runs in;
+/// this test fails.
 #[test]
 fn what_reads_members_without_building_refuses_their_misspellings() {
     let with = |fmt: &str| {
@@ -1546,6 +1547,26 @@ fn what_reads_members_without_building_refuses_their_misspellings() {
         cuno_in(&p, ".", &["clean", "--profile", "dev"]).code,
         Some(0)
     );
+    // Plain `cuno clean` reads no member, so it has nothing to refuse.
+    assert_eq!(
+        cuno_in(&with("indent-widht"), ".", &["clean"]).code,
+        Some(0)
+    );
+    // Inside a member, its settings were read already: the member is not
+    // read, or warned of, a second time.
+    for args in [
+        &["fmt", "--check"][..],
+        &["clean", "--profile", "dev"],
+        &["toolchain", "list"],
+    ] {
+        let run = cuno_in(&p, "b", args);
+        assert_eq!(
+            run.stderr.matches("unknown key `fmt.zzzzzzzzzz`").count(),
+            1,
+            "inside b, {args:?}: {}",
+            run.stderr
+        );
+    }
 }
 
 /// A misspelt key is an error, naming the file it is in and the key meant,
