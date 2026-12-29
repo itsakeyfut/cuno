@@ -279,8 +279,11 @@ fn the_module_table_is_read_as_written() {
 }
 
 /// The modules a `crate::` path names in `source`: the first part of each
-/// path, and each first part inside `crate::{...}`.
-fn crate_paths(source: &str) -> Vec<String> {
+/// path, and each first part inside `crate::{...}`, a nested group read
+/// to its own closing brace. `super::` repeated `depth` times reaches the
+/// crate root, so it is read as `crate::`.
+fn crate_paths(source: &str, depth: usize) -> Vec<String> {
+    let source = source.replace(&"super::".repeat(depth), "crate::");
     let ident = |s: &str| -> String {
         s.trim_start()
             .chars()
@@ -290,11 +293,25 @@ fn crate_paths(source: &str) -> Vec<String> {
     let mut named = Vec::new();
     for (at, _) in source.match_indices("crate::") {
         let rest = &source[at + "crate::".len()..];
-        if let Some(group) = rest.strip_prefix('{') {
-            let group = &group[..group.find('}').unwrap_or(group.len())];
-            named.extend(group.split(',').map(ident));
-        } else {
+        let Some(group) = rest.strip_prefix('{') else {
             named.push(ident(rest));
+            continue;
+        };
+        // Each name at the group's own level, after its opening brace or a
+        // comma there.
+        let (mut level, mut start) = (0usize, true);
+        for (i, c) in group.char_indices() {
+            match c {
+                '{' => level += 1,
+                '}' if level == 0 => break,
+                '}' => level -= 1,
+                ',' if level == 0 => start = true,
+                c if start && !c.is_whitespace() => {
+                    named.push(ident(&group[i..]));
+                    start = false;
+                }
+                _ => {}
+            }
         }
     }
     named.retain(|n| !n.is_empty());
@@ -306,8 +323,8 @@ fn crate_paths(source: &str) -> Vec<String> {
 /// `src/` and `cuno-cli`"). `lib.rs` dispatches to each and may name them
 /// all.
 ///
-/// Mutation: add `use crate::build::CommandError;` to `fmt.rs`; this test
-/// fails.
+/// Mutation: add `use crate::build::CommandError;` or
+/// `use super::build::CommandError;` to `fmt.rs`; this test fails.
 #[test]
 fn no_command_module_uses_another() {
     let listed = first_column(&spec(), "### What goes in `src/` and `cuno-cli`");
@@ -323,7 +340,11 @@ fn no_command_module_uses_another() {
         }
         for file in files {
             let source = std::fs::read_to_string(&file).unwrap();
-            for named in crate_paths(&source) {
+            // `super` from `fmt.rs` or `ide/mod.rs` is the crate root; from
+            // `ide/vs.rs`, `super::super` is.
+            let below = file.strip_prefix(&dir).unwrap().components().count();
+            let depth = below - usize::from(file.ends_with("mod.rs"));
+            for named in crate_paths(&source, depth) {
                 if named != *module && listed.contains(&named) {
                     found.push(format!("{} names `{named}`", file.display()));
                 }
@@ -333,12 +354,19 @@ fn no_command_module_uses_another() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
-/// Mutation: read only the first name of a `crate::{...}` group, or the
-/// second part of a path; this test fails.
+/// Mutation: read only the first name of a `crate::{...}` group, stop it
+/// at the first closing brace, read a name inside a nested group, read
+/// the second part of a path, or leave `super::` unread; this test fails.
 #[test]
 fn crate_paths_are_read_as_written() {
     let source = "use crate::build::boxed;\nuse crate::{fmt, lint::run};\nlet x = crate::Fetching;";
-    assert_eq!(crate_paths(source), ["build", "fmt", "lint", "Fetching"]);
+    assert_eq!(crate_paths(source, 1), ["build", "fmt", "lint", "Fetching"]);
+    let nested = "use crate::{\n    ide::{IDE_DIR, IdeError},\n    metadata::X,\n};";
+    assert_eq!(crate_paths(nested, 1), ["ide", "metadata"]);
+    assert_eq!(crate_paths("use super::build::X;", 1), ["build"]);
+    assert_eq!(crate_paths("use super::super::build::X;", 2), ["build"]);
+    // One level up from `ide/vs.rs` is `ide`, not the crate root.
+    assert!(crate_paths("use super::IdeError;", 2).is_empty());
 }
 
 /// Every `.rs` file under `dir`.
