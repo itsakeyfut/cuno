@@ -436,6 +436,75 @@ fn no_checks_and_no_profile() {
     }
 }
 
+/// With no check enabled, nothing reads compile_commands.json, so a file
+/// that cannot be written is a warning, as for the build
+/// (`docs/en/specs/build.md`, "Output"), and lint still exits 0.
+///
+/// Mutation: let the failed write stop lint before the no-checks return;
+/// this test fails.
+#[test]
+fn no_checks_and_an_unwritable_compile_commands_warns() {
+    let project = package("preset = \"none\"\n");
+    std::fs::create_dir(project.path().join("compile_commands.json")).unwrap();
+    let run = project.cuno(&["lint"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("warning: could not write compile_commands.json: ")
+            && run.stderr.contains("nothing was analysed"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// With no check enabled, clang-tidy is not looked for, so a
+/// `[toolchain.paths] clang-tidy` that names nothing is no error; the
+/// package's rules run all the same, as the dev build runs them, since
+/// editors read what they make (`docs/en/specs/commands.md`, "`cuno
+/// lint`").
+///
+/// Mutation: look for clang-tidy with no check, or run the rules of the
+/// checked packages alone; this test fails.
+#[test]
+fn no_checks_runs_the_rules_and_needs_no_clang_tidy() {
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            &format!(
+                "{MANIFEST}[lint]\npreset = \"none\"\n\n\
+                 [[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+                 command = [\"cmake\", \"-E\", \"copy\", \"{{in}}\", \"{{out}}\"]\n\
+                 outputs = [\"{{stem}}.h\"]\n"
+            ),
+        )
+        .file("data/gen.txt", "#define GEN 1\n")
+        .file("src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            ".cuno/config.toml",
+            "[toolchain.paths]\nclang-tidy = \"nope/clang-tidy.exe\"\n",
+        );
+    let run = project.cuno(&["lint"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let mut found = Vec::new();
+    let mut dirs = vec![project.path().join("target")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.file_name().is_some_and(|n| n == "gen.h") {
+                found.push(path);
+            }
+        }
+    }
+    assert_eq!(
+        found.len(),
+        1,
+        "the rule's output: {found:?}\n{}",
+        run.stderr
+    );
+}
+
 /// lint's help lists the build commands' `--compiler`, `--target`,
 /// `--target-dir` and `-j`, and not `--release` or `--profile`
 /// (`dev-tools.md`, "Target files"); the tests below run each.

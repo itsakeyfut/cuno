@@ -590,7 +590,7 @@ clang-tidy の集計の行（`N warnings generated.` など）は出さない。
 
 `--fix` で書き換えられなかったソース（読み取り専用など）は `error: could not lint` として示す。
 
-有効なチェックが 1 つもない（`preset = "none"` で `warn` / `deny` も空）ときは、clang-tidy を動かさず、次の警告を出して終了コード 0。それでも、エディター用のファイル（`.clang-format`、`.clang-tidy`、compile_commands.json）は、チェックがあるときと同じように、選んだすべてのパッケージについて書く（[ビルドの仕様](build.md#出力)）。そのため、コンパイラーを用意できないときは、チェックがあるときと同じエラー（終了コード 3）になる。
+有効なチェックが 1 つもない（`preset = "none"` で `warn` / `deny` も空）ときは、clang-tidy を動かさず、次の警告を出して終了コード 0。それでも、エディター用のファイル（`.clang-format`、`.clang-tidy`、compile_commands.json）は、チェックがあるときと同じように、選んだすべてのパッケージについて書く（[ビルドの仕様](build.md#出力)）。カスタムルールも、チェックがあるときと同じように動かす。そのため、コンパイラーを用意できないとき、ビルドが拒む設定のとき、ルールが失敗したときは、チェックがあるときと同じエラーになる。clang-tidy は探さない。compile_commands.json を書けないときは、それを読む clang-tidy を動かさないので、ビルドと同じく警告にとどめる。
 
 ```text
 warning: no checks are enabled ([lint] preset = "none" and no warn / deny); nothing was analysed

@@ -501,6 +501,10 @@ pub enum ReadyFor {
     Check,
     /// `cuno lint`: only clang-tidy runs.
     Lint,
+    /// `cuno lint` with no check enabled: nothing runs, and only
+    /// compile_commands.json needs the compiler, so clang-tidy is not
+    /// looked for (`docs/en/specs/commands.md`, "`cuno lint`").
+    LintNothing,
     /// `cuno doctor`: every compiler is looked for, for its `Info` line.
     Doctor,
 }
@@ -511,7 +515,7 @@ impl ReadyFor {
         match self {
             ReadyFor::Build => "build",
             ReadyFor::Check => "check",
-            ReadyFor::Lint => "lint",
+            ReadyFor::Lint | ReadyFor::LintNothing => "lint",
             ReadyFor::Doctor => "doctor",
         }
     }
@@ -525,7 +529,9 @@ impl ReadyFor {
         match (self, chosen) {
             (ReadyFor::Doctor, _) => Needed::every(),
             (_, None) => Needed::compilers([]),
-            (ReadyFor::Build | ReadyFor::Check, Some(kind)) => Needed::compilers([kind]),
+            (ReadyFor::Build | ReadyFor::Check | ReadyFor::LintNothing, Some(kind)) => {
+                Needed::compilers([kind])
+            }
             (ReadyFor::Lint, Some(kind)) => Needed::compilers([kind]).with_tool(Tool::ClangTidy),
         }
     }
@@ -535,7 +541,7 @@ impl ReadyFor {
     fn needs_linker(self) -> bool {
         match self {
             ReadyFor::Build | ReadyFor::Doctor => true,
-            ReadyFor::Check | ReadyFor::Lint => false,
+            ReadyFor::Check | ReadyFor::Lint | ReadyFor::LintNothing => false,
         }
     }
 
@@ -545,7 +551,7 @@ impl ReadyFor {
     fn runs_the_compiler(self) -> bool {
         match self {
             ReadyFor::Build | ReadyFor::Check => true,
-            ReadyFor::Lint | ReadyFor::Doctor => false,
+            ReadyFor::Lint | ReadyFor::LintNothing | ReadyFor::Doctor => false,
         }
     }
 
@@ -560,7 +566,7 @@ impl ReadyFor {
         let all = package.dependencies_in_build_order();
         match self {
             ReadyFor::Build | ReadyFor::Doctor => all,
-            ReadyFor::Check | ReadyFor::Lint => {
+            ReadyFor::Check | ReadyFor::Lint | ReadyFor::LintNothing => {
                 all.into_iter().filter(|d| d.recipe().is_some()).collect()
             }
         }
@@ -2185,6 +2191,7 @@ mod tests {
     /// - look for the selected compiler alone for doctor
     /// - look for everything when the name is unknown
     /// - check the temporary directory for lint or doctor
+    /// - look for clang-tidy for a lint with nothing to analyse
     ///
     /// Each makes this test fail.
     #[test]
@@ -2194,6 +2201,7 @@ mod tests {
             ReadyFor::Build,
             ReadyFor::Check,
             ReadyFor::Lint,
+            ReadyFor::LintNothing,
             ReadyFor::Doctor,
         ]
         .into_iter()
@@ -2205,7 +2213,12 @@ mod tests {
             [
                 (ReadyFor::Build, alone.clone(), true),
                 (ReadyFor::Check, alone.clone(), true),
-                (ReadyFor::Lint, alone.with_tool(Tool::ClangTidy), false),
+                (
+                    ReadyFor::Lint,
+                    alone.clone().with_tool(Tool::ClangTidy),
+                    false
+                ),
+                (ReadyFor::LintNothing, alone.clone(), false),
                 (ReadyFor::Doctor, Needed::every(), false),
             ]
         );

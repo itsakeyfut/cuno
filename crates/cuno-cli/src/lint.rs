@@ -56,7 +56,12 @@ pub fn lint(
     } = toolchain::ready_members(
         &chosen,
         &settings,
-        toolchain::ReadyFor::Lint,
+        // With no check, clang-tidy is not run, so it is not looked for.
+        if checked.is_empty() {
+            toolchain::ReadyFor::LintNothing
+        } else {
+            toolchain::ReadyFor::Lint
+        },
         Profile::DEV,
         env,
         host,
@@ -100,17 +105,22 @@ pub fn lint(
         &bundled,
         shell,
     )
-    .map_err(boxed)?
-    .map_err(|e| boxed(CompdbError(e.to_string())))?;
-    if checked.is_empty() {
-        shell.warning(
-            "no checks are enabled ([lint] preset = \"none\" and no warn / deny); nothing was analysed",
-        );
-        return Ok(0);
-    }
-    // What the packages' rules make, before anything is analysed: a source
-    // may include it (`docs/en/specs/build.md`, "Custom rules").
-    for package in &checked {
+    .map_err(boxed)?;
+    // clang-tidy reads the file, so a lint that analyses stops when it
+    // cannot be written; with nothing to analyse, nothing reads it, and it
+    // is a warning as for the build (`docs/en/specs/build.md`, "Output").
+    let described = match described {
+        Ok(described) => described,
+        Err(e) if checked.is_empty() => {
+            shell.warning(CompdbError(e.to_string()).to_string());
+            Vec::new()
+        }
+        Err(e) => return Err(boxed(CompdbError(e.to_string()))),
+    };
+    // What the packages' rules make, for every chosen package, as the dev
+    // build makes it: a source may include it, and editors read it
+    // (`docs/en/specs/build.md`, "Custom rules" and "Output").
+    for package in &chosen {
         pipeline::run_rules(
             package,
             &settings.target_dir,
@@ -126,6 +136,12 @@ pub fn lint(
             shell,
         )
         .map_err(boxed)?;
+    }
+    if checked.is_empty() {
+        shell.warning(
+            "no checks are enabled ([lint] preset = \"none\" and no warn / deny); nothing was analysed",
+        );
+        return Ok(0);
     }
 
     // clang-tidy, and its pairing with the standard library, before any
