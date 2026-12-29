@@ -1258,6 +1258,14 @@ Writes VS Code's `.vscode/tasks.json` and `.vscode/launch.json` to the project (
   warning: .vscode/launch.json was not written: it is not one cuno generated
   ```
 
+- A symbolic link, and something that is not a file (a directory, for example), is not written through, even with the mark, and a warning is given (as for `.clang-format` and the like). `cuno ide vs` does the same.
+
+  ```text
+  warning: could not write .vscode/launch.json: it is a link, which cuno does not write through
+  ```
+
+  - Reason: a symbolic link may lead outside the project.
+
 ## Output
 
 ### Language

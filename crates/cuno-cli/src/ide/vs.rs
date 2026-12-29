@@ -503,11 +503,9 @@ pub(crate) fn vs(
     // Only a file cuno wrote is written again; one without its mark belongs
     // to the user and is kept.
     let mut write = |path: PathBuf, text: String| -> Result<(), Box<dyn CunoError>> {
-        if super::kept(&path, |held| held.lines().take(3).any(|l| l.contains(MARK))) {
-            warnings.push(format!(
-                "{} was not written: it is not one cuno generated",
-                shown(&path)
-            ));
+        let marked = |held: &str| held.lines().take(3).any(|l| l.contains(MARK));
+        if let Err(warning) = super::may_write(&path, &shown(&path), &marked) {
+            warnings.push(warning);
             return Ok(());
         }
         std::fs::write(&path, text).map_err(|e| unwritable(&path, e))

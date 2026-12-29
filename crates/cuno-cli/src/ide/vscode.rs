@@ -288,10 +288,10 @@ pub(crate) fn vscode(
         let shown = format!(".vscode/{file}");
         // Only a file cuno wrote is written again; one without its mark
         // belongs to the user (`dev-tools.md`, "Configuration").
-        if super::kept(&path, |held| held.lines().next() == Some(MARK)) {
-            warnings.push(format!(
-                "{shown} was not written: it is not one cuno generated"
-            ));
+        if let Err(warning) = super::may_write(&path, &shown, &|held: &str| {
+            held.lines().next() == Some(MARK)
+        }) {
+            warnings.push(warning);
             continue;
         }
         std::fs::write(&path, file_text(&value)).map_err(|e| {
