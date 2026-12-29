@@ -132,6 +132,19 @@ fn compile_commands(
     Ok(compdb::write(dir, &editors, context).map(|()| described(&editors)))
 }
 
+/// Whether cuno compiles the library of a package of `kind` itself, and so
+/// names its files: one from its sources or from the sources its recipe
+/// lists. A recipe's library is built by CMake and named by the recipe; a
+/// header-only or installed one is not built (`docs/en/specs/dependencies.md`,
+/// "The index and recipes").
+pub fn compiled_by_cuno(kind: &cuno_manifest::PackageKind) -> bool {
+    use cuno_manifest::PackageKind;
+    match kind {
+        PackageKind::Sources | PackageKind::Listed(_) => true,
+        PackageKind::Recipe(_) | PackageKind::HeaderOnly | PackageKind::Installed => false,
+    }
+}
+
 /// An error when `manifest`'s `profile` enables a sanitizer that `kind`
 /// cannot provide for a program built for `target` (`docs/en/specs/build.md`,
 /// "Sanitizers"): every command that compiles with the profile refuses it
@@ -247,24 +260,6 @@ pub fn editor_compile(
         .flags
         .extend(editor_only_flags(kind, target, env.get("SDKROOT")));
     settings
-}
-
-/// The C or C++ sources that the dev build's rules make for `package`,
-/// part of its body (`docs/en/specs/build.md`, "Custom rules"), as
-/// compile_commands.json counts it; planned, not run. The rules' programs
-/// are not looked for (`docs/en/specs/commands.md`, "`cuno metadata`");
-/// any other reason a rule cannot be planned is an error, as for a build.
-/// `members` are the workspace's members, by root.
-pub fn dev_generated_sources(
-    package: &ResolvedPackage,
-    target_dir: &cuno_manifest::OutputDir,
-    host: HostOs,
-    target: Target,
-    members: &[PathBuf],
-) -> Result<Vec<sources::Source>, BuildError> {
-    let programs = crate::rules::Programs::Written;
-    let rules = dev_rules(package, target_dir, host, target, programs, members)?;
-    Ok(crate::rules::generated_sources(&rules.steps))
 }
 
 /// Runs the dev rules that are not up to date, the package's and those of
@@ -2305,6 +2300,22 @@ fn bracket(settings: &[ProfileSettings]) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// cuno compiles, and names the files of, a package built from its
+    /// sources; a header-only or installed library is not built, so neither
+    /// the build nor `cuno metadata` names a file for it. (A recipe's and a
+    /// listed one's kinds need a fetched recipe to make, and are held by the
+    /// exhaustive match.)
+    ///
+    /// Mutation: count an installed or a header-only library as compiled,
+    /// or a package of sources as not; this test fails.
+    #[test]
+    fn cuno_compiles_a_package_of_sources_and_not_an_installed_one() {
+        use cuno_manifest::PackageKind;
+        assert!(compiled_by_cuno(&PackageKind::Sources));
+        assert!(!compiled_by_cuno(&PackageKind::HeaderOnly));
+        assert!(!compiled_by_cuno(&PackageKind::Installed));
+    }
 
     /// The `Finished` bracket is the packages' when they agree on it,
     /// whatever else differs, and none when they differ
