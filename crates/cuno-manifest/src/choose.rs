@@ -126,10 +126,12 @@ impl CunoError for ChoiceError {
     }
 }
 
-/// The settings of a command that needs a project: build, check, run, test
-/// and clean. Outside a project, the missing project is the error, whatever
-/// the settings contain, so every such command reports the same error there
-/// (`docs/en/specs/commands.md`, "`cuno build` / `cuno check`").
+/// The settings of a command that acts on one package: add, remove,
+/// update, fetch, vendor and tree. Outside a project, the missing project
+/// is the error, whatever the settings contain, so every such command
+/// reports the same error there (`docs/en/specs/commands.md`, "`cuno
+/// build` / `cuno check`"). A workspace's root, which holds no package, is
+/// refused.
 pub fn in_project(
     resolved: Result<Settings, ConfigError>,
     cwd: &Path,
@@ -138,8 +140,8 @@ pub fn in_project(
     match crate::find_project(cwd, case) {
         Ok(Some(_)) => {
             let settings = resolved.map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
-            // A workspace's root holds no package; building every member
-            // from it is planned for #786.
+            // A workspace's root holds no package for these commands to
+            // act on.
             if settings.project.is_none()
                 && let Some(workspace) = &settings.workspace
             {
@@ -156,9 +158,10 @@ pub fn in_project(
     }
 }
 
-/// The settings of a build command or `cuno clean`: like [`in_project`],
-/// but a workspace root, which holds no package, is accepted too; there the
-/// command acts on every member (`docs/en/specs/manifest.md`, "Locating the
+/// The settings of a command that acts on a project or on a workspace's
+/// members (build, check, run, test, bench, clean, fmt, lint, metadata and
+/// the ide commands): like [`in_project`], but a workspace root, which holds
+/// no package, is accepted too; there the command acts on every member (`docs/en/specs/manifest.md`, "Locating the
 /// workspace and choosing targets").
 pub fn in_project_or_workspace(
     resolved: Result<Settings, ConfigError>,
