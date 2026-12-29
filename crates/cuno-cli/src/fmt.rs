@@ -42,7 +42,8 @@ pub fn fmt(
     }
     // fmt resolves no dependency: a workspace's members are read as they
     // are written.
-    settings.members = crate::members_as_written(&settings, env, host, cwd)?;
+    settings.members =
+        crate::members_as_written(&settings, env, host, cwd, shell).map_err(cuno_core::boxed)?;
     let chosen = chosen_members(&settings, packages)?;
     // Paths are shown relative to the workspace root in a workspace, and
     // relative to the package root otherwise.

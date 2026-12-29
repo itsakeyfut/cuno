@@ -44,7 +44,8 @@ pub fn clean(
     // build may have created; a workspace's members are read for their
     // profiles.
     if let Some(profile) = profile {
-        let members = crate::members_as_written(&settings, env, host, cwd)?;
+        let members = crate::members_as_written(&settings, env, host, cwd, shell)
+            .map_err(cuno_core::boxed)?;
         let packages: Vec<&ResolvedPackage> = settings.project.iter().chain(&members).collect();
         if !packages.iter().any(|p| p.manifest.has_profile(profile)) {
             return Err(unknown_profile(profile, None, &packages));
