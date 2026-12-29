@@ -9,15 +9,13 @@ use std::time::Duration;
 use cuno_build::pipeline::{self, Toolchain};
 use cuno_build::{bundled, sources, toolchain};
 use cuno_core::paths::Place;
-use cuno_core::{CunoError, Env, ExitClass, Shell};
+use cuno_core::{CunoError, Env, ExitClass, Shell, boxed};
 use cuno_manifest::{ConfigError, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::llvm::Tool;
 use cuno_toolchain::select;
 use cuno_toolchain::{HostOs, SystemRunner, Target};
 use cuno_tools::targets::{self, Targets, relative};
 use cuno_tools::tidy::{self, ClangTidy};
-
-use crate::build::{boxed, ready_members};
 
 /// How long clang-tidy may analyse one source (`commands.md`, "`cuno
 /// lint`"). This is real work, not a probe, so the 30-second detection
@@ -62,7 +60,7 @@ pub fn lint(
         selected,
         prepared,
         llvm,
-    } = ready_members(
+    } = toolchain::ready_members(
         &checked,
         &settings,
         toolchain::ReadyFor::Lint,
@@ -72,6 +70,7 @@ pub fn lint(
         target,
         temp,
         &runner,
+        &cuno_toolchain::msvc::SystemRegistry,
         shell,
     )?;
     for package in &checked {

@@ -14,7 +14,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use cuno_core::scratch;
-use cuno_core::{CunoError, Env, Shell};
+use cuno_core::{CunoError, Env, Shell, boxed};
 use cuno_manifest::{Lang, LibKind, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{Mode, ToolContext, check_standard};
@@ -30,14 +30,6 @@ use cuno_toolchain::{HostOs, Runner, Target, ToolchainError};
 use crate::BuildError;
 use crate::bundled;
 use crate::input::{CompileSettings, compile_settings, editor_settings};
-
-/// The steps fail with errors of several crates, each a `CunoError`, and
-/// return them as one type. The command code above this crate has a helper
-/// of its own for the same; a crate cannot share one with the code that
-/// depends on it.
-fn boxed(e: impl CunoError + 'static) -> Box<dyn CunoError> {
-    Box::new(e)
-}
 
 /// The compiler choices `member` builds with in `settings`: the user's,
 /// with the member's own `[toolchain]` in the project's place and the
@@ -989,6 +981,62 @@ fn in_dependency(
         // What the error quotes keeps its lines (`commands.md`, "Format").
         quoted: error.detail(),
     }
+}
+
+/// Prepares the toolchain for each of `chosen`, each with its own
+/// `[toolchain]`, as it would be from inside that member. Refused when a
+/// different compiler would be selected for one of them: members built
+/// together share one compiler (`docs/en/specs/manifest.md`, "What is
+/// shared"). Returns the first member's toolchain.
+// Each argument is a separate input; bundling them in a struct would only
+// rename them.
+#[allow(clippy::too_many_arguments)]
+pub fn ready_members(
+    chosen: &[&ResolvedPackage],
+    settings: &Settings,
+    ready_for: ReadyFor,
+    profile: Profile,
+    env: &Env,
+    host: HostOs,
+    target: Target,
+    temp: &Path,
+    runner: &dyn Runner,
+    registry: &dyn Registry,
+    shell: &mut Shell,
+) -> Result<Ready, Box<dyn CunoError>> {
+    let mut readied: Vec<(String, Ready)> = Vec::new();
+    for package in chosen {
+        let mut own = settings.clone();
+        own.compiler = member_choices(settings, package);
+        own.constraints = package.manifest.constraints.clone();
+        let ready = ready(
+            ready_for, &own, package, profile, env, host, target, temp, runner, registry, shell,
+        )?;
+        readied.push((package.manifest.package.name.clone(), ready));
+    }
+    // Every member's selected compiler, including those that selection
+    // alone does not prepare: a workspace uses one compiler, whichever
+    // members a command builds (`docs/en/specs/manifest.md`, "What is
+    // shared").
+    let selections: Vec<(String, Selected)> = (readied.iter())
+        .map(|(name, ready)| (name.clone(), ready.selected.clone()))
+        .collect();
+    // The members not readied above are selected too, and their
+    // selections joined to the readied ones', so the comparison below sees
+    // every member.
+    let others: Vec<PlaceMember<'_>> = (place_members(settings).into_iter())
+        .filter(|m| !chosen.iter().any(|c| std::ptr::eq(*c, m.package)))
+        .collect();
+    // A member that selects none is refused first, then members that
+    // differ.
+    let agreed = agreement(selections, &others, settings, env, host, runner);
+    if let Some(error) = agreed.failed {
+        return Err(boxed(error));
+    }
+    if let Some(error) = agreed.differing {
+        return Err(Box::new(error));
+    }
+    Ok(readied.swap_remove(0).1)
 }
 
 /// Every step a build takes before compiling ([`steps`]), stopping at the

@@ -1439,7 +1439,7 @@ fn dispatch(
             lib,
         }) => {
             let cwd = given.cwd()?;
-            resolve_user_settings(env, given.host, &cwd, shell).map_err(build::boxed)?;
+            resolve_user_settings(env, given.host, &cwd, shell).map_err(cuno_core::boxed)?;
             // `--std` is read here, not by clap, so a refusal carries cuno's
             // message and help (`commands.md`, "`cuno new <path>`").
             let args = new::NewArgs {
@@ -1468,7 +1468,7 @@ fn dispatch(
             lib,
         }) => {
             let cwd = given.cwd()?;
-            resolve_user_settings(env, given.host, &cwd, shell).map_err(build::boxed)?;
+            resolve_user_settings(env, given.host, &cwd, shell).map_err(cuno_core::boxed)?;
             // `--std` is read here, not by clap, so a refusal carries cuno's
             // message and help (`commands.md`, "`cuno new <path>`").
             let args = new::InitArgs {
@@ -1790,9 +1790,9 @@ fn dispatch(
                 false,
                 shell,
             )
-            .map_err(build::boxed)?;
-            let settings =
-                with_members_read(settings, env, given.host, &cwd, shell).map_err(build::boxed)?;
+            .map_err(cuno_core::boxed)?;
+            let settings = with_members_read(settings, env, given.host, &cwd, shell)
+                .map_err(cuno_core::boxed)?;
             return match command {
                 ToolchainCommand::List => toolchain::list(
                     &settings,
@@ -1824,7 +1824,7 @@ fn dispatch(
                 false,
                 shell,
             )
-            .map_err(build::boxed)?;
+            .map_err(cuno_core::boxed)?;
             return match command {
                 SelfCommand::Update => {
                     self_cmd::update(given.exe, env, given.host, given.temp, shell)

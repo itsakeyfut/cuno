@@ -68,6 +68,12 @@ pub trait CunoError: std::error::Error {
     }
 }
 
+/// `error` as the one type a step returns when its errors come from
+/// several crates.
+pub fn boxed<E: CunoError + 'static>(error: E) -> Box<dyn CunoError> {
+    Box::new(error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

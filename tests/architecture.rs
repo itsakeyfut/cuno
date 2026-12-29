@@ -278,6 +278,97 @@ fn the_module_table_is_read_as_written() {
     assert_eq!(first_column(spec, "### Modules"), ["a", "d"]);
 }
 
+/// The modules a `crate::` path names in `source`: the first part of each
+/// path, and each first part inside `crate::{...}`, a nested group read
+/// to its own closing brace. `super::` repeated `depth` times reaches the
+/// crate root, so it is read as `crate::`.
+fn crate_paths(source: &str, depth: usize) -> Vec<String> {
+    let source = source.replace(&"super::".repeat(depth), "crate::");
+    let ident = |s: &str| -> String {
+        s.trim_start()
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect()
+    };
+    let mut named = Vec::new();
+    for (at, _) in source.match_indices("crate::") {
+        let rest = &source[at + "crate::".len()..];
+        let Some(group) = rest.strip_prefix('{') else {
+            named.push(ident(rest));
+            continue;
+        };
+        // Each name at the group's own level, after its opening brace or a
+        // comma there.
+        let (mut level, mut start) = (0usize, true);
+        for (i, c) in group.char_indices() {
+            match c {
+                '{' => level += 1,
+                '}' if level == 0 => break,
+                '}' => level -= 1,
+                ',' if level == 0 => start = true,
+                c if start && !c.is_whitespace() => {
+                    named.push(ident(&group[i..]));
+                    start = false;
+                }
+                _ => {}
+            }
+        }
+    }
+    named.retain(|n| !n.is_empty());
+    named
+}
+
+/// No command module of `cuno-cli` names another: what two commands share
+/// belongs to the crate that owns it (`architecture.md`, "What goes in
+/// `src/` and `cuno-cli`"). `lib.rs` dispatches to each and may name them
+/// all.
+///
+/// Mutation: add `use crate::build::CommandError;` or
+/// `use super::build::CommandError;` to `fmt.rs`; this test fails.
+#[test]
+fn no_command_module_uses_another() {
+    let listed = first_column(&spec(), "### What goes in `src/` and `cuno-cli`");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/cuno-cli/src");
+    let mut found = Vec::new();
+    for module in &listed {
+        let mut files = Vec::new();
+        let tree = dir.join(module);
+        if tree.is_dir() {
+            rust_files(&tree, &mut files);
+        } else {
+            files.push(dir.join(format!("{module}.rs")));
+        }
+        for file in files {
+            let source = std::fs::read_to_string(&file).unwrap();
+            // `super` from `fmt.rs` or `ide/mod.rs` is the crate root; from
+            // `ide/vs.rs`, `super::super` is.
+            let below = file.strip_prefix(&dir).unwrap().components().count();
+            let depth = below - usize::from(file.ends_with("mod.rs"));
+            for named in crate_paths(&source, depth) {
+                if named != *module && listed.contains(&named) {
+                    found.push(format!("{} names `{named}`", file.display()));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Mutation: read only the first name of a `crate::{...}` group, stop it
+/// at the first closing brace, read a name inside a nested group, read
+/// the second part of a path, or leave `super::` unread; this test fails.
+#[test]
+fn crate_paths_are_read_as_written() {
+    let source = "use crate::build::boxed;\nuse crate::{fmt, lint::run};\nlet x = crate::Fetching;";
+    assert_eq!(crate_paths(source, 1), ["build", "fmt", "lint", "Fetching"]);
+    let nested = "use crate::{\n    ide::{IDE_DIR, IdeError},\n    metadata::X,\n};";
+    assert_eq!(crate_paths(nested, 1), ["ide", "metadata"]);
+    assert_eq!(crate_paths("use super::build::X;", 1), ["build"]);
+    assert_eq!(crate_paths("use super::super::build::X;", 2), ["build"]);
+    // One level up from `ide/vs.rs` is `ide`, not the crate root.
+    assert!(crate_paths("use super::IdeError;", 2).is_empty());
+}
+
 /// Every `.rs` file under `dir`.
 fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {

@@ -16,7 +16,7 @@ use cuno_manifest::{
 use cuno_toolchain::{HostOs, Target};
 
 use crate::Fetching;
-use crate::build::boxed;
+use cuno_core::boxed;
 
 /// The dependency `cuno add` adds, as given by its options.
 pub(crate) struct NewDependency {

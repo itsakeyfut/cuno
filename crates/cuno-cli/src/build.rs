@@ -14,11 +14,11 @@ use std::time::Instant;
 use cuno_build::exec::SystemSpawner;
 use cuno_build::pipeline::{self, Request, Toolchain};
 use cuno_build::{bundled, toolchain};
-use cuno_core::{CunoError, Env, ExitClass, Shell};
+use cuno_core::{CunoError, Env, ExitClass, Shell, boxed};
 use cuno_manifest::{ConfigError, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::msvc::SystemRegistry;
 use cuno_toolchain::msvc::{Remembered, Remembering};
-use cuno_toolchain::{HostOs, Runner, SystemRunner, Target};
+use cuno_toolchain::{HostOs, SystemRunner, Target};
 
 /// The options of `cuno build` (`commands.md`, "Available for build commands
 /// (`build` / `run` / `check` / `test` / `bench`)").
@@ -72,71 +72,6 @@ fn runnable<'s>(
                 .collect(),
         })),
     }
-}
-
-/// Prepares the toolchain for each of `chosen`, each with its own
-/// `[toolchain]`, as it would be from inside that member. Refused when a
-/// different compiler would be selected for one of them: members built
-/// together share one compiler (`docs/en/specs/manifest.md`, "What is
-/// shared"). Returns the first member's toolchain.
-// Each argument is a separate input; bundling them in a struct would only
-// rename them.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn ready_members(
-    chosen: &[&ResolvedPackage],
-    settings: &Settings,
-    ready_for: toolchain::ReadyFor,
-    profile: Profile,
-    env: &Env,
-    host: HostOs,
-    target: Target,
-    temp: &Path,
-    runner: &dyn Runner,
-    shell: &mut Shell,
-) -> Result<toolchain::Ready, Box<dyn CunoError>> {
-    let mut readied: Vec<(String, toolchain::Ready)> = Vec::new();
-    for package in chosen {
-        let mut own = settings.clone();
-        own.compiler = toolchain::member_choices(settings, package);
-        own.constraints = package.manifest.constraints.clone();
-        let ready = toolchain::ready(
-            ready_for,
-            &own,
-            package,
-            profile,
-            env,
-            host,
-            target,
-            temp,
-            runner,
-            &SystemRegistry,
-            shell,
-        )?;
-        readied.push((package.manifest.package.name.clone(), ready));
-    }
-    // Every member's selected compiler, including those that selection
-    // alone does not prepare: a workspace uses one compiler, whichever
-    // members a command builds (`docs/en/specs/manifest.md`, "What is
-    // shared").
-    let selections: Vec<(String, cuno_toolchain::select::Selected)> = (readied.iter())
-        .map(|(name, ready)| (name.clone(), ready.selected.clone()))
-        .collect();
-    // The members not readied above are selected too, and their
-    // selections joined to the readied ones', so the comparison below sees
-    // every member.
-    let others: Vec<toolchain::PlaceMember<'_>> = (toolchain::place_members(settings).into_iter())
-        .filter(|m| !chosen.iter().any(|c| std::ptr::eq(*c, m.package)))
-        .collect();
-    // A member that selects none is refused first, then members that
-    // differ.
-    let agreed = toolchain::agreement(selections, &others, settings, env, host, runner);
-    if let Some(error) = agreed.failed {
-        return Err(boxed(error));
-    }
-    if let Some(error) = agreed.differing {
-        return Err(Box::new(error));
-    }
-    Ok(readied.swap_remove(0).1)
 }
 
 /// What a build command does once the project is built.
@@ -297,7 +232,7 @@ pub fn build(
     let runner = Remembering::new(&system, remembered);
     let toolchain::Ready {
         selected, prepared, ..
-    } = ready_members(
+    } = toolchain::ready_members(
         &chosen,
         &settings,
         pipeline_goal.ready_for(),
@@ -307,6 +242,7 @@ pub fn build(
         build_target,
         temp,
         &runner,
+        &SystemRegistry,
         shell,
     )?;
     let (selected, prepared) = (&selected, &prepared);
@@ -844,10 +780,6 @@ pub(crate) fn refuse_target(target: Option<&str>) -> Result<(), Box<dyn CunoErro
     }
 }
 
-pub(crate) fn boxed<E: CunoError + 'static>(error: E) -> Box<dyn CunoError> {
-    Box::new(error)
-}
-
 /// What stops a build command, beyond the errors of the crates it calls.
 #[derive(Debug)]
 pub enum CommandError {
@@ -857,13 +789,6 @@ pub enum CommandError {
     WhichToRun {
         /// Their names.
         members: Vec<String>,
-    },
-    /// What a command prints could not be written (`cuno metadata`).
-    Unwritable {
-        /// What it was.
-        what: &'static str,
-        /// Why.
-        reason: String,
     },
     /// A tool the compiler's coverage needs is missing (`testing.md`,
     /// "Coverage").
@@ -908,9 +833,6 @@ impl fmt::Display for CommandError {
                 "more than one member has a program to run: {}",
                 members.join(", ")
             ),
-            CommandError::Unwritable { what, reason } => {
-                write!(f, "cannot write {what}: {reason}")
-            }
             CommandError::CannotRun { exe, reason } => {
                 write!(f, "could not run {}: {reason}", exe.display())
             }
@@ -946,8 +868,7 @@ impl CunoError for CommandError {
             | CommandError::CoverageToolMissing { .. }
             | CommandError::CoverageNeedsDebugInfo { .. }
             | CommandError::CoverageWithLto { .. }
-            | CommandError::CoveragePercentInPath { .. }
-            | CommandError::Unwritable { .. } => ExitClass::Setup,
+            | CommandError::CoveragePercentInPath { .. } => ExitClass::Setup,
             CommandError::WhichToRun { .. } => ExitClass::Usage,
         }
     }
@@ -965,9 +886,7 @@ impl CunoError for CommandError {
             CommandError::CoveragePercentInPath { .. } => {
                 Some("use an output directory whose path has no `%`".to_owned())
             }
-            CommandError::TargetNotSupported
-            | CommandError::CannotRun { .. }
-            | CommandError::Unwritable { .. } => None,
+            CommandError::TargetNotSupported | CommandError::CannotRun { .. } => None,
         }
     }
 }

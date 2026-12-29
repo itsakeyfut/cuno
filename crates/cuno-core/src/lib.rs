@@ -24,7 +24,7 @@ mod shell;
 pub mod stat;
 
 pub use env::{Env, NameCase};
-pub use error::{CunoError, ExitClass};
+pub use error::{CunoError, ExitClass, boxed};
 pub use home::{HomeError, cuno_home, user_home};
 pub use host::HostOs;
 pub use shell::{
