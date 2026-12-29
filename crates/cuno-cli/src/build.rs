@@ -243,7 +243,7 @@ pub(crate) fn ready_members(
     // alone does not prepare: a workspace uses one compiler, whichever
     // members a command builds (`docs/en/specs/manifest.md`, "What is
     // shared").
-    let mut selections: Vec<(String, cuno_toolchain::select::Selected)> = (readied.iter())
+    let selections: Vec<(String, cuno_toolchain::select::Selected)> = (readied.iter())
         .map(|(name, ready)| (name.clone(), ready.selected.clone()))
         .collect();
     // The members not readied above are selected too, and their
@@ -252,15 +252,14 @@ pub(crate) fn ready_members(
     let others: Vec<toolchain::PlaceMember<'_>> = (toolchain::place_members(settings).into_iter())
         .filter(|m| !chosen.iter().any(|c| std::ptr::eq(*c, m.package)))
         .collect();
-    if !others.is_empty() {
-        let unready = toolchain::select_members(&others, settings, env, host, runner);
-        if let Some(error) = unready.failed {
-            return Err(boxed(error));
-        }
-        selections.extend(unready.selected);
+    // A member that selects none is refused first, then members that
+    // differ.
+    let agreed = toolchain::agreement(selections, &others, settings, env, host, runner);
+    if let Some(error) = agreed.failed {
+        return Err(boxed(error));
     }
-    if let Some(members) = toolchain::differing_compilers(&selections) {
-        return Err(Box::new(CommandError::DifferentCompilers { members }));
+    if let Some(error) = agreed.differing {
+        return Err(Box::new(error));
     }
     Ok(readied.swap_remove(0).1)
 }
@@ -1072,11 +1071,6 @@ pub enum CommandError {
         /// Their names.
         members: Vec<String>,
     },
-    /// Members built together for which different compilers are selected.
-    DifferentCompilers {
-        /// Two of them, each with its compiler as shown.
-        members: [(String, String); 2],
-    },
     /// What a command prints could not be written (`cuno metadata`).
     Unwritable {
         /// What it was.
@@ -1160,12 +1154,6 @@ impl fmt::Display for CommandError {
                 "more than one member has a program to run: {}",
                 members.join(", ")
             ),
-            CommandError::DifferentCompilers {
-                members: [(a, x), (b, y)],
-            } => write!(
-                f,
-                "the members `{a}` and `{b}` select different compilers ({x} and {y}), and a workspace uses one"
-            ),
             CommandError::Unwritable { what, reason } => {
                 write!(f, "cannot write {what}: {reason}")
             }
@@ -1211,7 +1199,6 @@ impl CunoError for CommandError {
             | CommandError::WorkspaceRoot { .. }
             | CommandError::NotAMember { .. }
             | CommandError::NoMembers { .. }
-            | CommandError::DifferentCompilers { .. }
             | CommandError::CoverageToolMissing { .. }
             | CommandError::CoverageNeedsDebugInfo { .. }
             | CommandError::CoverageWithLto { .. }
@@ -1240,9 +1227,6 @@ impl CunoError for CommandError {
                 Some(format!("its members are {}", members.join(", ")))
             }
             CommandError::WhichToRun { .. } => Some("choose one with -p".to_owned()),
-            CommandError::DifferentCompilers { .. } => {
-                Some("select one compiler in every member's [toolchain]".to_owned())
-            }
             CommandError::CoverageToolMissing { missing, profile } => Some(missing.help(profile)),
             CommandError::CoverageNeedsDebugInfo { profile } => {
                 Some(format!("set `debug-info = true` in [profile.{profile}]"))

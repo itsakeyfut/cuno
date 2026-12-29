@@ -200,13 +200,12 @@ pub fn list(
     // that differ, make the build fail, so nothing is marked; the failure
     // is reported first, as the build reports it.
     let refused: Option<Box<dyn CunoError>> = (members.len() > 1)
-        .then(|| ready::select_members(&members, settings, env, host, &runner))
-        .and_then(|selections| match selections.failed {
+        .then(|| ready::agreement(Vec::new(), &members, settings, env, host, &runner))
+        .and_then(|agreed| match agreed.failed {
             Some(error) => Some(Box::new(error) as Box<dyn CunoError>),
-            None => ready::differing_compilers(&selections.selected).map(|members| {
-                Box::new(crate::build::CommandError::DifferentCompilers { members })
-                    as Box<dyn CunoError>
-            }),
+            None => agreed
+                .differing
+                .map(|error| Box::new(error) as Box<dyn CunoError>),
         });
     let chosen = match (own, &refused) {
         (_, Some(_)) => None,

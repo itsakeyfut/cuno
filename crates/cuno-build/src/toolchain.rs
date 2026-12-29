@@ -27,6 +27,7 @@ use cuno_toolchain::probe::{self as stl, ProbeInputs};
 use cuno_toolchain::select::{self, Choices, LlvmChoice, Selected};
 use cuno_toolchain::{HostOs, Runner, Target, ToolchainError};
 
+use crate::BuildError;
 use crate::bundled;
 use crate::input::{CompileSettings, compile_settings, editor_settings};
 
@@ -67,6 +68,49 @@ pub fn differing_compilers(selections: &[(String, Selected)]) -> Option<[(String
         (first_name.clone(), shown(first)),
         (name.clone(), shown(other)),
     ])
+}
+
+/// What the members of a place select together: a workspace uses one
+/// compiler whichever member is built (`docs/en/specs/manifest.md`, "What
+/// is shared"). Every command that checks a place's compiler reads it from
+/// [`agreement`]: the build refuses `failed` and then `differing`, doctor
+/// reports them, metadata warns of `differing`.
+pub struct Agreement {
+    /// The members' selections, those given first, in order; the members
+    /// after the first that could not select are not.
+    pub selected: Vec<(String, Selected)>,
+    /// Why the first member that could not select a compiler could not.
+    pub failed: Option<ToolchainError>,
+    /// Two members whose compilers differ, among those that selected one.
+    pub differing: Option<BuildError>,
+}
+
+/// The [`Agreement`] of `known`, the selections a command already made
+/// (the members it made ready), with `others`, the place's other members,
+/// selected now. Members before one that cannot select are still compared.
+pub fn agreement(
+    known: Vec<(String, Selected)>,
+    others: &[PlaceMember<'_>],
+    settings: &Settings,
+    env: &Env,
+    host: HostOs,
+    runner: &dyn Runner,
+) -> Agreement {
+    let mut selected = known;
+    let mut failed = None;
+    if !others.is_empty() {
+        let rest = select_members(others, settings, env, host, runner);
+        failed = rest.failed;
+        selected.extend(rest.selected);
+    }
+    let differing = differing_compilers(&selected).map(|members| BuildError::DifferentCompilers {
+        members: Box::new(members),
+    });
+    Agreement {
+        selected,
+        failed,
+        differing,
+    }
 }
 
 /// One package of the place a command runs in, with the compiler choices

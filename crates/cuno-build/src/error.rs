@@ -95,6 +95,13 @@ pub enum BuildError {
         /// Its manifest's name, as on disk.
         manifest: String,
     },
+    /// Members built together for which different compilers are selected:
+    /// a workspace uses one (`docs/en/specs/manifest.md`, "What is shared").
+    DifferentCompilers {
+        /// Two of them, each with its compiler as shown; boxed, as the pair
+        /// would make every `BuildError` this large.
+        members: Box<[(String, String); 2]>,
+    },
     /// A C++20 module interface among the sources, which cuno does not
     /// build yet (`docs/en/specs/project-layout.md`, "Target files").
     ModuleInterface {
@@ -358,6 +365,13 @@ impl fmt::Display for BuildError {
                 f,
                 "the entry file of `{name}` is in another package: {path} ({package} has its own {manifest})"
             ),
+            BuildError::DifferentCompilers { members } => {
+                let [(a, x), (b, y)] = members.as_ref();
+                write!(
+                    f,
+                    "the members `{a}` and `{b}` select different compilers ({x} and {y}), and a workspace uses one"
+                )
+            }
             BuildError::ModuleInterface { package, path } => write!(
                 f,
                 "`{path}` in `{package}` is a C++20 module interface, which cuno does not build yet"
@@ -502,6 +516,7 @@ impl CunoError for BuildError {
             | BuildError::InAnotherPackage { .. }
             | BuildError::CodeDirIsPackage { .. }
             | BuildError::ModuleInterface { .. }
+            | BuildError::DifferentCompilers { .. }
             | BuildError::DuplicateName { .. }
             | BuildError::ReservedName { .. }
             | BuildError::DuplicateTestName { .. }
@@ -562,6 +577,9 @@ impl CunoError for BuildError {
             }
             BuildError::HeaderOnlyBody { .. } => {
                 Some("make the library \"static\", or move the file out of src/".to_owned())
+            }
+            BuildError::DifferentCompilers { .. } => {
+                Some("select one compiler in every member's [toolchain]".to_owned())
             }
             BuildError::ModuleInterface { .. } => Some(
                 "move it out of the package's sources; cuno builds .c, .cpp, .cc and .cxx files"

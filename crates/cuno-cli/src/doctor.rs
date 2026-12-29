@@ -207,7 +207,7 @@ fn other_members(
     if others.is_empty() {
         return;
     }
-    let mut selections: Vec<(String, select::Selected)> = (surveyed.ready.iter())
+    let known: Vec<(String, select::Selected)> = (surveyed.ready.iter())
         .map(|ready| {
             (
                 own.package.manifest.package.name.clone(),
@@ -215,18 +215,17 @@ fn other_members(
             )
         })
         .collect();
-    let rest = toolchain::select_members(&others, settings, env, host, runner);
+    let agreed = toolchain::agreement(known, &others, settings, env, host, runner);
     // The build reports the first member that selects no compiler. When the
     // diagnosed member is that one, the steps reported it, and a second
     // member's failure, often the same error, is not reported again.
-    if let Some(error) = &rest.failed
+    if let Some(error) = &agreed.failed
         && surveyed.ready.is_some()
     {
         problems.report(error);
     }
-    selections.extend(rest.selected);
-    if let Some(members) = toolchain::differing_compilers(&selections) {
-        problems.report(&crate::build::CommandError::DifferentCompilers { members });
+    if let Some(error) = &agreed.differing {
+        problems.report(error);
     }
 }
 
