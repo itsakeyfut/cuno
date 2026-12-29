@@ -49,7 +49,9 @@ On Windows, the build's steps (the same ones as above) that are running when cun
   - If a step that was running when cuno was killed started one, it ends too, and another build that shares it may fail.
 - The user's program that `cuno run` runs is not included, and keeps running when cuno ends. The tests `cuno test` runs already end with cuno, through a job object for each test.
 - When a step cannot be tied to cuno (a job object cannot be made, for example), this is not an error, and the step runs untied.
-- On Linux and macOS, when cuno is ended with `SIGKILL`, the steps that were running are left running.
+- On Linux and macOS, when cuno ends on Ctrl+C, `SIGTERM` or `SIGHUP`, the build's steps running then, and the programs they started, are ended. Each step runs in a process group of its own, which cuno ends before it exits (as for tests; [Testing specification](testing.md#execution)). Programs that a finished step left running are not ended, as on Windows.
+  - Reason: an IDE's stop button and `kill` send `SIGTERM`. With the steps in cuno's own process group, cuno alone ended and the compiler (GCC's `cc1plus`, for example) was left running (#1171).
+  - When cuno is ended with `SIGKILL`, it can do nothing, so the steps that were running are left running.
 
 ### Deciding what changed
 

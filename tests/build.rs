@@ -2994,3 +2994,121 @@ fn a_prebuilt_library_rebuilt_in_quick_succession_reaches_the_program_on_msvc() 
         assert_eq!(run.stdout.trim(), value.to_string(), "rebuild {value}");
     }
 }
+
+/// On Linux and macOS, a build step and what it started end when cuno is
+/// sent `SIGTERM`, as an IDE's stop button sends it; what a finished step
+/// left running is not ended (`docs/en/specs/build.md`, "Parallelism and
+/// priority"; #1171). The step is a rule whose command starts a second
+/// program, which writes its process id and sleeps.
+///
+/// Mutations, each failing this test:
+/// - leave out `EndsWithCuno::prepare` in the engine's spawn
+/// - leave the step's group unregistered in `EndsWithCuno::of`
+#[test]
+#[cfg(unix)]
+fn a_step_ends_when_cuno_is_sent_sigterm() {
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"sh\", \"-c\", \"sh -c 'echo $$ > step.pid; exec sleep 60'\"]\n\
+             outputs = [\"{stem}.out\"]\n",
+        )
+        .file("data/a.txt", "x")
+        .file("src/main.c", "int main(void) { return 0; }\n");
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    command
+        .arg("build")
+        .current_dir(project.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    support::hermetic(&mut command, std::env::vars_os().map(|(name, _)| name));
+    command.env("CUNO_HOME", project.home());
+    // A group of its own, as a test harness or an IDE runs cuno, so that
+    // nothing but cuno's own handling can end the step.
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut cuno = command.spawn().expect("cuno should start");
+    let file = project.path().join("step.pid");
+    let started = std::time::Instant::now();
+    let pid = loop {
+        if let Some(pid) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.trim().parse::<i32>().ok())
+        {
+            break pid;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the step did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let alive = |pid: i32| {
+        std::path::Path::new(&format!("/proc/{pid}")).exists()
+            || std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .status()
+                .is_ok_and(|s| s.success())
+    };
+    assert!(
+        alive(pid),
+        "the step is not running before cuno is sent SIGTERM"
+    );
+    std::process::Command::new("kill")
+        .args(["-TERM", &cuno.id().to_string()])
+        .status()
+        .unwrap();
+    let _ = cuno.wait();
+    let ended = std::time::Instant::now();
+    while alive(pid) && ended.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let left = alive(pid);
+    if left {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
+    }
+    assert!(
+        !left,
+        "the step was left running after cuno was sent SIGTERM"
+    );
+}
+
+/// On Linux and macOS too, a program a step starts and leaves running keeps
+/// running after the build ends normally: the step's group is let go, not
+/// ended (`docs/en/specs/build.md`, "Parallelism and priority").
+///
+/// Mutation: end the step's group when its guard is dropped; this test
+/// fails.
+#[test]
+#[cfg(unix)]
+fn what_a_step_leaves_running_outlives_a_build_on_unix() {
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"sh\", \"-c\", \"sleep 60 > /dev/null 2>&1 < /dev/null & echo $! > helper.pid; : > {out}\"]\n\
+             outputs = [\"{stem}.out\"]\n",
+        )
+        .file("data/a.txt", "x")
+        .file("src/main.c", "int main(void) { return 0; }\n");
+    let run = project.cuno(&["build"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let pid: i32 = std::fs::read_to_string(project.path().join("helper.pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let alive = std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .status()
+        .is_ok_and(|s| s.success());
+    let _ = std::process::Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status();
+    assert!(alive, "the helper the step left running was ended");
+}
