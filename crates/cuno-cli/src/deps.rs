@@ -126,16 +126,8 @@ pub(crate) fn resolve_members(
             members.push(package.clone());
             continue;
         }
-        let loaded = cuno_manifest::load_package(
-            &cuno_manifest::Project {
-                root: member.root.clone(),
-            },
-            Some(workspace),
-            options.case,
-            cwd,
-            options.bases,
-        )?;
-        cuno_manifest::refuse_misspelt(&loaded.warnings)?;
+        let loaded =
+            cuno_manifest::load_member(member, workspace, options.case, cwd, options.bases)?;
         warnings.extend(loaded.warnings);
         members.push(ResolvedPackage::new(member.root.clone(), loaded.value));
     }

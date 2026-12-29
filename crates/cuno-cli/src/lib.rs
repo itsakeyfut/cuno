@@ -885,33 +885,37 @@ impl Values<'_> {
 
 /// A workspace's members read as written, with no dependency resolved, for
 /// a command that needs their settings and builds nothing; none outside a
-/// workspace.
+/// workspace. Each is read from its `Cuno.toml` alone, with no Git access
+/// shown or written, and its warnings are shown; the member the command
+/// runs in is taken from `settings`.
 pub(crate) fn members_as_written(
     settings: &Settings,
     env: &cuno_core::Env,
     host: cuno_toolchain::HostOs,
     cwd: &Path,
-) -> Result<Vec<cuno_manifest::ResolvedPackage>, Box<dyn CunoError>> {
+    shell: &mut Shell,
+) -> Result<Vec<cuno_manifest::ResolvedPackage>, ConfigError> {
     let Some(workspace) = &settings.workspace else {
         return Ok(Vec::new());
     };
     let bases = quiet_bases(&settings.home, cuno_deps::Network::Online, env, host, cwd);
     let mut members = Vec::new();
     for member in &workspace.members {
-        let manifest = cuno_manifest::load_package(
-            &cuno_manifest::Project {
-                root: member.root.clone(),
-            },
-            Some(workspace),
-            host.name_case(),
-            cwd,
-            &bases,
-        )
-        .map_err(|e| Box::new(e) as Box<dyn CunoError>)?
-        .value;
+        // The member the command runs in was read, and warned of, with the
+        // settings: it is not read twice.
+        if let Some(here) = (settings.project.as_ref())
+            .filter(|p| cuno_core::paths::same(&member.root, p.root(), host.name_case()))
+        {
+            members.push(here.clone());
+            continue;
+        }
+        let loaded = cuno_manifest::load_member(member, workspace, host.name_case(), cwd, &bases)?;
+        for warning in &loaded.warnings {
+            shell.warning_lines(&warning.message, warning.detail());
+        }
         members.push(cuno_manifest::ResolvedPackage::new(
             member.root.clone(),
-            manifest,
+            loaded.value,
         ));
     }
     Ok(members)
@@ -1044,47 +1048,6 @@ fn resolve_settings(
         shell.warning_lines(&warning.message, warning.detail());
     }
     Ok(loaded.value)
-}
-
-/// Fills `settings.members` with the members of the workspace they were
-/// read in, each read from its `Cuno.toml` alone, with no Git access shown
-/// or written; settings read outside a workspace are returned as they are.
-/// The compiler a member selects depends on its own settings and not on
-/// its dependencies, so `cuno toolchain` reads no dependency and works
-/// where none is fetched yet (`docs/en/specs/commands.md`, "`cuno
-/// toolchain list`"). doctor reads the members through dependency
-/// resolution instead, as it diagnoses the dependencies too.
-fn with_members_read(
-    mut settings: Settings,
-    env: &cuno_core::Env,
-    host: cuno_toolchain::HostOs,
-    cwd: &Path,
-    shell: &mut Shell,
-) -> Result<Settings, ConfigError> {
-    let Some(workspace) = settings.workspace.clone() else {
-        return Ok(settings);
-    };
-    let bases = quiet_bases(&settings.home, cuno_deps::Network::Online, env, host, cwd);
-    for member in &workspace.members {
-        let loaded = cuno_manifest::load_package(
-            &cuno_manifest::Project {
-                root: member.root.clone(),
-            },
-            Some(&workspace),
-            host.name_case(),
-            cwd,
-            &bases,
-        )?;
-        cuno_manifest::refuse_misspelt(&loaded.warnings)?;
-        for warning in &loaded.warnings {
-            shell.warning_lines(&warning.message, warning.detail());
-        }
-        settings.members.push(cuno_manifest::ResolvedPackage::new(
-            member.root.clone(),
-            loaded.value,
-        ));
-    }
-    Ok(settings)
 }
 
 /// What resolving dependencies may do: use the network, and write
@@ -1791,7 +1754,12 @@ fn dispatch(
                 shell,
             )
             .map_err(cuno_core::boxed)?;
-            let settings = with_members_read(settings, env, given.host, &cwd, shell)
+            // The compiler a member selects depends on its own settings and
+            // not on its dependencies, so `cuno toolchain` reads no
+            // dependency and works where none is fetched yet
+            // (`docs/en/specs/commands.md`, "`cuno toolchain list`").
+            let mut settings = settings;
+            settings.members = members_as_written(&settings, env, given.host, &cwd, shell)
                 .map_err(cuno_core::boxed)?;
             return match command {
                 ToolchainCommand::List => toolchain::list(

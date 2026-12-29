@@ -307,6 +307,26 @@ pub fn load_package(
     )
 }
 
+/// Reads `member`'s `Cuno.toml` with what `workspace` gives it. A
+/// misspelling is refused, as the member is the user's to fix; the other
+/// warnings are returned for the caller to show (`docs/en/specs/manifest.md`,
+/// "Unknown keys"). Every command that reads a workspace's members reads
+/// them here, so each refuses the same file.
+pub fn load_member(
+    member: &Member,
+    workspace: &Workspace,
+    case: NameCase,
+    cwd: &Path,
+    bases: &dyn BaseFiles,
+) -> Result<Loaded<Manifest>, ConfigError> {
+    let project = Project {
+        root: member.root.clone(),
+    };
+    let loaded = load_package(&project, Some(workspace), case, cwd, bases)?;
+    crate::refuse_misspelt(&loaded.warnings)?;
+    Ok(loaded)
+}
+
 /// Reads `text` as `project`'s `Cuno.toml`, which messages call `file`, as
 /// [`load_package`] reads the file.
 pub fn parse_package(
@@ -2139,5 +2159,55 @@ mod tests {
         )
         .unwrap();
         assert_eq!(found, None);
+    }
+
+    /// A member's misspelt key is refused, and a key close to none is
+    /// returned as a warning (`docs/en/specs/manifest.md`, "Unknown keys").
+    ///
+    /// Mutation: leave out the refusal in `load_member`, or refuse every
+    /// warning; this test fails.
+    #[test]
+    fn a_member_is_read_with_its_misspellings_refused() {
+        let read = |member: &str| {
+            let dir = tree(&[
+                ("Cuno.toml", "[workspace]\nmembers = [\"a\"]\n"),
+                (
+                    "a/Cuno.toml",
+                    &format!("[package]\nname = \"a\"\nversion = \"0.1.0\"\n{member}"),
+                ),
+            ]);
+            let workspace =
+                read_workspace(dir.path(), dir.path(), NameCase::host(), &crate::NoBases)
+                    .unwrap()
+                    .unwrap()
+                    .value;
+            load_member(
+                &workspace.members[0],
+                &workspace,
+                NameCase::host(),
+                dir.path(),
+                &crate::NoBases,
+            )
+        };
+        let error = read("[fmt]\nindent-widht = 8\n").unwrap_err();
+        assert!(
+            error.message.contains("fmt.indent-widht"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.help.as_deref(), Some("did you mean `indent-width`?"));
+        let loaded = read("[fmt]\nzzzzzzzzzz = 8\n").unwrap();
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("fmt.zzzzzzzzzz")),
+            "{:?}",
+            loaded
+                .warnings
+                .iter()
+                .map(|w| &w.message)
+                .collect::<Vec<_>>()
+        );
     }
 }

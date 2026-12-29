@@ -1494,6 +1494,81 @@ fn a_member_adds_to_a_workspace_profile_and_a_root_profile_is_refused() {
     );
 }
 
+/// The commands that read a workspace's members and build nothing (`cuno
+/// fmt`, `cuno clean --profile`) refuse a member's misspelt key from the
+/// root, as the build does, and warn once of a key close to none
+/// (`docs/en/specs/manifest.md`, "Unknown keys").
+///
+/// Mutation: read the members without refusing their misspellings, without
+/// showing their warnings, or read again the member the command runs in;
+/// this test fails.
+#[test]
+fn what_reads_members_without_building_refuses_their_misspellings() {
+    let with = |fmt: &str| {
+        Project::new()
+            .file("Cuno.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n")
+            .file(
+                "a/Cuno.toml",
+                "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+            )
+            .file("a/src/main.cpp", "int main() { return 0; }\n")
+            .file(
+                "b/Cuno.toml",
+                &format!("[package]\nname = \"b\"\nversion = \"0.1.0\"\n\n[fmt]\n{fmt} = 8\n"),
+            )
+            .file("b/src/main.cpp", "int main() { return 0; }\n")
+    };
+    let p = with("indent-widht");
+    for args in [
+        &["fmt"][..],
+        &["fmt", "--check"],
+        &["clean", "--profile", "dev"],
+    ] {
+        let run = cuno_in(&p, ".", args);
+        let err = run.stderr.replace('\\', "/");
+        assert_eq!(run.code, Some(3), "{args:?}: {err}");
+        assert!(
+            err.contains("error: unknown key `fmt.indent-widht` in b/Cuno.toml")
+                && err.contains("help: did you mean `indent-width`?"),
+            "{args:?}: {err}"
+        );
+    }
+    let p = with("zzzzzzzzzz");
+    for args in [&["fmt", "--check"][..], &["clean", "--profile", "dev"]] {
+        let run = cuno_in(&p, ".", args);
+        assert_eq!(
+            run.stderr.matches("unknown key `fmt.zzzzzzzzzz`").count(),
+            1,
+            "{args:?}: {}",
+            run.stderr
+        );
+    }
+    assert_eq!(
+        cuno_in(&p, ".", &["clean", "--profile", "dev"]).code,
+        Some(0)
+    );
+    // Plain `cuno clean` reads no member, so it has nothing to refuse.
+    assert_eq!(
+        cuno_in(&with("indent-widht"), ".", &["clean"]).code,
+        Some(0)
+    );
+    // Inside a member, its settings were read already: the member is not
+    // read, or warned of, a second time.
+    for args in [
+        &["fmt", "--check"][..],
+        &["clean", "--profile", "dev"],
+        &["toolchain", "list"],
+    ] {
+        let run = cuno_in(&p, "b", args);
+        assert_eq!(
+            run.stderr.matches("unknown key `fmt.zzzzzzzzzz`").count(),
+            1,
+            "inside b, {args:?}: {}",
+            run.stderr
+        );
+    }
+}
+
 /// A misspelt key is an error, naming the file it is in and the key meant,
 /// in every file cuno reads: a member's read from the root, a path
 /// dependency's, a base file and `.cuno/config.toml`; a key close to none
