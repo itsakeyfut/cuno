@@ -443,8 +443,7 @@ pub(crate) fn dev_rules<'p>(
     programs: Programs<'_>,
     members: &[PathBuf],
 ) -> Result<DevRules<'p>, BuildError> {
-    let (root, manifest) = (package.root(), &package.manifest);
-    let dependencies = dependency_rules(
+    planned(
         package,
         target_dir,
         Profile::DEV,
@@ -452,10 +451,32 @@ pub(crate) fn dev_rules<'p>(
         target,
         programs,
         members,
+    )
+}
+
+/// `package`'s rule steps for `profile`, and where they write, with its
+/// dependencies' rules, refused when not allowed: the one place a package's
+/// rules are planned, for a build of any profile and for what editors are
+/// told (`build.md`, "Custom rules"). `members` are the workspace's
+/// members, by root.
+// The host and the target are separate parameters (`cuno_toolchain::Target`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn planned<'p>(
+    package: &'p ResolvedPackage,
+    target_dir: &cuno_manifest::OutputDir,
+    profile: Profile,
+    host: HostOs,
+    target: Target,
+    programs: Programs<'_>,
+    members: &[PathBuf],
+) -> Result<DevRules<'p>, BuildError> {
+    let (root, manifest) = (package.root(), &package.manifest);
+    let dependencies = dependency_rules(
+        package, target_dir, profile, host, target, programs, members,
     )?;
-    let rules = manifest.rules(cuno_manifest::Os::from(target.os()), Profile::DEV);
+    let rules = manifest.rules(cuno_manifest::Os::from(target.os()), profile);
     let gen_dir =
-        Layout::new(target_dir, Profile::DEV, root, host, target).gen_dir(&manifest.package.name);
+        Layout::new(target_dir, profile, root, host, target).gen_dir(&manifest.package.name);
     let steps = crate::rules::plan(
         &manifest.package.name,
         &rules,

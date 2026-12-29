@@ -748,3 +748,33 @@ fn lint_refuses_an_executable_named_as_cuno_s_directories() {
         );
     }
 }
+
+/// `cuno lint` refuses a module interface a rule makes, as the build does,
+/// before anything is analysed: both plan the package through one checked
+/// step (`docs/en/specs/project-layout.md`, "Target files"; #1082).
+///
+/// Mutation: refuse a rule's module interface in the build's planning
+/// alone, not in the step compile_commands.json shares; this test fails.
+#[test]
+fn lint_refuses_a_module_interface_a_rule_makes() {
+    for name in compilers() {
+        let run = Project::new()
+            .file(
+                "Cuno.toml",
+                "[package]\nname = \"rg\"\nversion = \"0.1.0\"\n\n\
+                 [[build.rule]]\ninputs = [\"mods/*.txt\"]\n\
+                 command = [\"cmake\", \"-E\", \"copy\", \"{in}\", \"{out}\"]\n\
+                 outputs = [\"{stem}.ixx\"]\n",
+            )
+            .file("mods/greet.txt", "export module greet;\n")
+            .file("src/main.cpp", "int main() { return 0; }\n")
+            .cuno(&["lint", "--compiler", name]);
+        assert_eq!(run.code, Some(3), "{name}: {}", run.stderr);
+        assert!(
+            run.stderr
+                .contains("greet.ixx` in `rg` is a C++20 module interface"),
+            "{name}: {}",
+            run.stderr
+        );
+    }
+}

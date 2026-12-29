@@ -24,8 +24,8 @@ use crate::graph::{
 };
 use crate::input::{compile_settings, editor_settings};
 use crate::layout::{self, Layout};
-use crate::preflight::{Preflight, preflight};
-use crate::rules::{DevRules, RanRules, dependency_rules, dev_rules, include_generated_dirs};
+use crate::preflight::Preflight;
+use crate::rules::{DevRules, RanRules, dev_rules, include_generated_dirs};
 use crate::sources::{self, Bin, Sources};
 use crate::state::Records;
 use crate::toolchain::ReadyFor;
@@ -95,16 +95,21 @@ fn compile_commands(
         };
         // Described with the dev profile (build.md, "Output"), refused
         // where a build with it would be.
-        let checked = preflight(tool.selected, target, package, Profile::DEV).map_err(named)?;
-        let generated = editor_rules(package, target_dir, host, target, members).map_err(named)?;
-        let sources = sources::accepted(
-            package.root(),
-            &package.manifest,
+        let crate::checked::Checked {
+            preflight: checked,
+            rules,
+            sources,
+        } = crate::checked::checked(
+            package,
+            crate::checked::Planning::Editors,
+            tool.selected,
             target_dir,
             host,
-            crate::rules::generated_sources(&generated.0.steps),
+            target,
+            members,
         )
         .map_err(named)?;
+        let generated = EditorRules(rules);
         // A file a member holds is read by editors before the root's
         // (`docs/en/specs/manifest.md`, "What is shared").
         let own = package.root().join(compdb::FILE);
@@ -872,7 +877,30 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     } = *request;
     let (root, manifest) = (package.root(), &package.manifest);
     let tool = &request.toolchain;
-    let checked = preflight(tool.selected, target, package, profile)?;
+    // Its settings, its rules and its dependencies', and its sources, in
+    // one step shared with what editors are told (`build.md`, "Custom
+    // rules").
+    let crate::checked::Checked {
+        preflight: checked,
+        rules:
+            crate::rules::DevRules {
+                steps: rule_steps,
+                gen_dir,
+                dependencies: dependency_rules,
+            },
+        sources,
+    } = crate::checked::checked(
+        package,
+        crate::checked::Planning::Build {
+            profile,
+            rule_env: &tool.rule_env,
+        },
+        tool.selected,
+        target_dir,
+        host,
+        target,
+        request.members,
+    )?;
     let test = match goal {
         Goal::Build | Goal::Check { .. } | Goal::Run { .. } | Goal::Bench => false,
         Goal::Test => true,
@@ -884,36 +912,6 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         Goal::Build | Goal::Run { .. } | Goal::Bench => false,
         Goal::Test => true,
     };
-    // The package's custom rules for this build, and where they write,
-    // which its compiles then search for what they generate (`build.md`,
-    // "Custom rules").
-    let rules = manifest.rules(cuno_manifest::Os::from(target.os()), profile);
-    let gen_dir =
-        Layout::new(target_dir, profile, root, host, target).gen_dir(&manifest.package.name);
-    // The dependencies' rules, refused when not allowed before anything
-    // runs, and run by every command, a check's too, which builds no
-    // dependency: what they make may be included here.
-    let dependency_rules = dependency_rules(
-        package,
-        target_dir,
-        profile,
-        host,
-        target,
-        crate::rules::Programs::Found(&tool.rule_env),
-        request.members,
-    )?;
-    // Planned before any compile's settings, whose include path has their
-    // directory when they planned steps, and before the sources are
-    // checked, as what they make is part of the body.
-    let rule_steps = crate::rules::plan(
-        &manifest.package.name,
-        &rules,
-        root,
-        &gen_dir,
-        target_dir.as_path(),
-        crate::rules::Programs::Found(&tool.rule_env),
-        host,
-    )?;
     let compile = |lang: Lang, purpose: Purpose| {
         let mut settings = compile_settings(
             Some(package),
@@ -934,20 +932,6 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         settings
     };
 
-    if let Some(path) = crate::rules::generated_module_interface(&rule_steps) {
-        return Err(BuildError::ModuleInterface {
-            package: manifest.package.name.clone(),
-            path: sources::shown(root, path),
-        });
-    }
-    // With what the rules make in the body (`build.md`, "Custom rules").
-    let sources = sources::accepted(
-        root,
-        manifest,
-        target_dir,
-        host,
-        crate::rules::generated_sources(&rule_steps),
-    )?;
     for warning in &sources.warnings {
         shell.warning(warning);
     }
@@ -3883,7 +3867,7 @@ pub(crate) mod tests {
             )
             .map(|_| ())
             .unwrap_err();
-            let build = preflight(tool.selected, target, &package, Profile::DEV)
+            let build = crate::preflight::preflight(tool.selected, target, &package, Profile::DEV)
                 .map(|_| ())
                 .unwrap_err();
             assert_eq!(editors.to_string(), build.to_string());
