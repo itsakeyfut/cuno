@@ -183,6 +183,7 @@ dependencies = [
  "cuno-engine",
  "cuno-manifest",
  "cuno-toolchain",
+ "serde",
  "serde_json",
  "tempfile",
 ]

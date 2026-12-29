@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 
 use super::IdeError;
 use crate::CunoError;
-use crate::build::boxed;
-use crate::metadata::{self, Metadata};
+use cuno_build::metadata::{self, Metadata};
+use cuno_core::boxed;
 
 /// The first line of each file cuno writes, which VS Code reads as a
 /// comment, and by which cuno recognizes the file as its own.
@@ -241,7 +241,7 @@ pub(crate) fn vscode(
     // project's tool paths, so the compiler and any error are the build's
     // (`manifest.md`, "A project's settings and trust").
     let selected = Some(
-        crate::build::ready_members(
+        cuno_build::toolchain::ready_members(
             &members,
             &settings,
             cuno_build::toolchain::ReadyFor::Build,
@@ -251,6 +251,7 @@ pub(crate) fn vscode(
             target,
             temp,
             &cuno_toolchain::SystemRunner::new(),
+            &cuno_toolchain::msvc::SystemRegistry,
             shell,
         )?
         .selected,
@@ -503,7 +504,7 @@ mod tests {
     /// output; this test fails.
     #[test]
     fn only_the_members_programs_are_described() {
-        use crate::metadata::{Package, TargetInfo};
+        use cuno_build::metadata::{Package, TargetInfo};
         let bin = |name: &str| TargetInfo {
             kind: "bin",
             name: name.to_owned(),

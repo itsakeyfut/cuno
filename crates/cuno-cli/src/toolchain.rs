@@ -20,7 +20,7 @@ use cuno_toolchain::{HostOs, SystemRunner, ToolchainError, Version};
 // name.
 use cuno_build::toolchain as ready;
 
-use crate::build::boxed;
+use cuno_core::boxed;
 
 /// One line of the list: a compiler or tool, and what selecting it would
 /// use, or why nothing can be used.

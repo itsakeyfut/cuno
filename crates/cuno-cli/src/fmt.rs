@@ -15,7 +15,7 @@ use cuno_toolchain::{HostOs, SystemRunner};
 use cuno_tools::format::{self, ClangFormat};
 use cuno_tools::targets::{self, Targets, relative};
 
-use crate::build::boxed;
+use cuno_core::boxed;
 
 /// Formats the code of the packages around `cwd`: the workspace members in
 /// `packages` (`-p`), or those selected by the directory cuno runs in, each

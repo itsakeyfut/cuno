@@ -278,6 +278,69 @@ fn the_module_table_is_read_as_written() {
     assert_eq!(first_column(spec, "### Modules"), ["a", "d"]);
 }
 
+/// The modules a `crate::` path names in `source`: the first part of each
+/// path, and each first part inside `crate::{...}`.
+fn crate_paths(source: &str) -> Vec<String> {
+    let ident = |s: &str| -> String {
+        s.trim_start()
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect()
+    };
+    let mut named = Vec::new();
+    for (at, _) in source.match_indices("crate::") {
+        let rest = &source[at + "crate::".len()..];
+        if let Some(group) = rest.strip_prefix('{') {
+            let group = &group[..group.find('}').unwrap_or(group.len())];
+            named.extend(group.split(',').map(ident));
+        } else {
+            named.push(ident(rest));
+        }
+    }
+    named.retain(|n| !n.is_empty());
+    named
+}
+
+/// No command module of `cuno-cli` names another: what two commands share
+/// belongs to the crate that owns it (`architecture.md`, "What goes in
+/// `src/` and `cuno-cli`"). `lib.rs` dispatches to each and may name them
+/// all.
+///
+/// Mutation: add `use crate::build::CommandError;` to `fmt.rs`; this test
+/// fails.
+#[test]
+fn no_command_module_uses_another() {
+    let listed = first_column(&spec(), "### What goes in `src/` and `cuno-cli`");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/cuno-cli/src");
+    let mut found = Vec::new();
+    for module in &listed {
+        let mut files = Vec::new();
+        let tree = dir.join(module);
+        if tree.is_dir() {
+            rust_files(&tree, &mut files);
+        } else {
+            files.push(dir.join(format!("{module}.rs")));
+        }
+        for file in files {
+            let source = std::fs::read_to_string(&file).unwrap();
+            for named in crate_paths(&source) {
+                if named != *module && listed.contains(&named) {
+                    found.push(format!("{} names `{named}`", file.display()));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Mutation: read only the first name of a `crate::{...}` group, or the
+/// second part of a path; this test fails.
+#[test]
+fn crate_paths_are_read_as_written() {
+    let source = "use crate::build::boxed;\nuse crate::{fmt, lint::run};\nlet x = crate::Fetching;";
+    assert_eq!(crate_paths(source), ["build", "fmt", "lint", "Fetching"]);
+}
+
 /// Every `.rs` file under `dir`.
 fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {

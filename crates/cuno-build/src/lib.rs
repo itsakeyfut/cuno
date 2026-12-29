@@ -13,6 +13,7 @@ mod error;
 mod graph;
 mod input;
 pub mod layout;
+pub mod metadata;
 pub mod pipeline;
 mod preflight;
 mod progress;
