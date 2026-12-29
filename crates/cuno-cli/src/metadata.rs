@@ -384,16 +384,16 @@ pub(crate) fn selected(
         )
         .ok();
     }
-    let selections = cuno_build::toolchain::select_members(&members, settings, env, host, &runner);
-    // Members before one that cannot select are still compared.
-    if let Some(members) = cuno_build::toolchain::differing_compilers(&selections.selected) {
-        warnings.push(crate::build::CommandError::DifferentCompilers { members }.to_string());
+    let agreed =
+        cuno_build::toolchain::agreement(Vec::new(), &members, settings, env, host, &runner);
+    if let Some(error) = agreed.differing {
+        warnings.push(error.to_string());
         return None;
     }
-    if selections.failed.is_some() {
+    if agreed.failed.is_some() {
         return None;
     }
-    selections.selected.into_iter().next().map(|(_, s)| s)
+    agreed.selected.into_iter().next().map(|(_, s)| s)
 }
 
 /// What `cuno metadata` reports when it leaves out the tools the project's
