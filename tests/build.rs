@@ -2485,6 +2485,41 @@ fn an_output_directory_holding_percent_is_refused_for_the_clangs() {
     }
 }
 
+/// A C++20 module interface in a package stops `cuno build`, `cuno check`
+/// and `cuno lint` with exit code 3 and a message naming it, before
+/// anything is compiled (`docs/en/specs/project-layout.md`, "Target
+/// files"; #1124).
+///
+/// Mutation: keep dropping module interfaces in the source walk, or give
+/// the error another exit class; this test fails.
+#[test]
+fn a_module_interface_stops_the_build_before_anything_compiles() {
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"modapp\"\nversion = \"0.1.0\"\n",
+        )
+        .file("src/main.cpp", "import greet;\nint main() { return 0; }\n")
+        .file("src/greet.ixx", "export module greet;\n");
+    for command in ["build", "check", "lint"] {
+        let run = project.cuno(&[command]);
+        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+        assert!(
+            run.stderr.contains(
+                "error: `src/greet.ixx` is a C++20 module interface, which cuno does not build yet"
+            ),
+            "{command}: {}",
+            run.stderr
+        );
+        assert!(
+            !run.stderr.contains("Compiling"),
+            "{command}: {}",
+            run.stderr
+        );
+    }
+    assert!(!project.path().join("target/debug/obj").exists());
+}
+
 /// The build's steps run below normal, but the program `cuno run` starts
 /// runs at normal priority, so a game or a benchmark is not slowed by the
 /// user's other work (`docs/en/specs/build.md`, "Parallelism and

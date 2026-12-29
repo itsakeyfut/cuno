@@ -56,6 +56,15 @@ The language is determined by file extension.
 
 - `.c`: compiled as C.
 - `.cpp` / `.cc` / `.cxx`: compiled as C++.
+- `.cppm` / `.ixx` / `.mpp` / `.c++m` (C++20 module interfaces): cuno does not build them yet. When one is in `src/` or `tests/`, the commands that collect sources (`build`, `run`, `check`, `test`, `lint` and others) stop with an error (exit code 3) before anything is compiled. The message names the file.
+
+  ```
+  error: `src/greet.ixx` is a C++20 module interface, which cuno does not build yet
+  help: move it out of the package's sources; cuno builds .c, .cpp, .cc and .cxx files
+  ```
+
+  - Reason: if it were skipped without a word, the user would see only the compiler's error at the source that `import`s the module (`C2230: module 'greet' not found` with MSVC), with nothing saying that cuno does not build modules (#1124).
+  - A source such as a `.cpp` that holds `export module` is not checked, since sources are not read. The compiler's error stops the build.
 
 Mixing C and C++ is allowed. Files in each language are compiled with the standard in `c-std` / `cxx-std` of `[package]`. A language that is not written uses its default standard (C: `c17`, C++: `c++20`).
 
