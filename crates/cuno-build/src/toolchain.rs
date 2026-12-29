@@ -56,7 +56,7 @@ pub fn member_choices(settings: &Settings, member: &ResolvedPackage) -> Choices 
 
 /// The first member and, after it in order, the first member whose
 /// compiler differs from the first's, by kind or by executable: each as its name and
-/// `<kind> <version>`, as `CommandError::DifferentCompilers` shows them.
+/// `<kind> <version>`, as `BuildError::DifferentCompilers` shows them.
 /// A workspace uses one compiler (`docs/en/specs/manifest.md`, "What is
 /// shared"). `None` when they all agree.
 pub fn differing_compilers(selections: &[(String, Selected)]) -> Option<[(String, String); 2]> {
