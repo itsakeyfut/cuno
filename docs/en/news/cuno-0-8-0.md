@@ -133,10 +133,14 @@ For what `-fuse-ld` means, see [GCC's link options](https://gcc.gnu.org/onlinedo
 
 Build steps (compiling, linking, archiving, CMake for recipes, custom rule commands, and clang-tidy in `cuno lint`) now run at a lower priority than normal. Even when a build uses up the CPU, the OS runs the app you are working in first, so your editor and browser do not freeze. When nothing else is going on, the build uses up the CPU, so it is hardly any slower (64 seconds became 65 seconds for a clean build of 1,000 sources).
 
+To go back to normal priority, write it in the project's `.cuno/config.toml` or in your user-level `~/.cuno/config.toml`. It is a per-machine setting, so writing it in `Cuno.toml` has no effect (cuno prints an `unknown key` warning).
+
 ```toml
 [build]
 priority = "normal"   # low / normal
 ```
+
+For a single build, pass it as an argument.
 
 ```sh
 cuno build --priority normal
@@ -223,7 +227,7 @@ Most projects work as they are, without rewriting anything. Keep the following i
 
 - **If an executable or a package is named `bench` or `coverage`, rename it.** 0.8.0 refuses those names. An executable's name can be changed with `name` in `[[bin]]`.
 - **The first build rebuilds everything.** When the cuno version changes, the records of the previous version are not used.
-- **Builds run at low priority.** To build at normal priority as before, write `[build] priority = "normal"` or pass `--priority normal`.
+- **Builds run at low priority.** To build at normal priority as before, write `[build] priority = "normal"` in `.cuno/config.toml` or pass `--priority normal`.
 - **An `.ilk` appears next to MSVC debug executables.** It is a file for the incremental link, and you may delete it (the next link just becomes a full link).
 
 ## What's next
