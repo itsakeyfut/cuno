@@ -56,6 +56,19 @@ The language is determined by file extension.
 
 - `.c`: compiled as C.
 - `.cpp` / `.cc` / `.cxx`: compiled as C++.
+- `.cppm` / `.ixx` / `.mpp` / `.c++m` (C++20 module interfaces): cuno does not build them yet. When one is in the `src/` or `tests/` of a package (workspace members included), or a custom rule of that package makes one, the commands that collect sources (`build`, `run`, `check`, `test`, `bench`, `lint`, `init`) stop with an error (exit code 3) before anything is compiled. The message names the file and the package.
+
+  ```
+  error: `src/greet.ixx` in `modapp` is a C++20 module interface, which cuno does not build yet
+  help: move it out of the package's sources; cuno builds .c, .cpp, .cc and .cxx files
+  ```
+
+  - Reason: if it were skipped without a word, the user would see only the compiler's error at the source that `import`s the module (`C2230: module 'greet' not found` with MSVC), with nothing saying that cuno does not build modules (#1124).
+  - `cuno metadata` and the IDE commands warn and go on without that package's targets, as for other source errors.
+  - `compile_commands.json` covers every member of a workspace, so it is not written, and `cuno lint` stops, even when the file is in a member that `-p` did not choose.
+  - In a dependency, this is not an error: a warning names the dependency and the file, and the file is skipped. A dependency's `tests/` is not looked at, since it is not built.
+    - Reason: the user may not be able to change a dependency (a Git dependency, for example). A file the dependency only keeps should not stop the build that uses it.
+  - A source such as a `.cpp` that holds `export module` is not checked, since sources are not read. The build stops when the source that `import`s the module fails to compile. MSVC also fails on the file itself.
 
 Mixing C and C++ is allowed. Files in each language are compiled with the standard in `c-std` / `cxx-std` of `[package]`. A language that is not written uses its default standard (C: `c17`, C++: `c++20`).
 

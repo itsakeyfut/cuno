@@ -934,6 +934,12 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
         settings
     };
 
+    if let Some(path) = crate::rules::generated_module_interface(&rule_steps) {
+        return Err(BuildError::ModuleInterface {
+            package: manifest.package.name.clone(),
+            path: sources::shown(root, path),
+        });
+    }
     // With what the rules make in the body (`build.md`, "Custom rules").
     let sources = sources::accepted(
         root,
@@ -1114,7 +1120,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
             &mut graph,
             &mut before,
             &mut built,
-            shell.uses_color(),
+            shell,
             &ran,
         )?;
     }
@@ -1494,9 +1500,10 @@ fn plan_dependency(
     graph: &mut Graph,
     before: &mut Vec<BeforeSteps>,
     built: &mut Vec<BuiltLibrary>,
-    color: bool,
+    shell: &mut Shell,
     ran: &RanRules<'_, '_>,
 ) -> Result<(), BuildError> {
+    let color = shell.uses_color();
     // An installed library (`system = true`) has no sources of cuno's: its
     // root is where it is installed, `/usr` on Linux, whose `src/` is not
     // its body (`dependencies.md`, "System libraries (Vulkan SDK, etc.)").
@@ -1547,13 +1554,18 @@ fn plan_dependency(
             warnings: Vec::new(),
         }
     } else {
-        sources::classify(
+        sources::classify_dependency(
             dependency.root(),
             &dependency.manifest,
             request.target_dir,
             request.host,
         )?
     };
+    for warning in &sources.warnings {
+        if matches!(warning.why, sources::NotBuilt::ModuleInterface(_)) {
+            shell.warning(warning);
+        }
+    }
     let own = ran.own(dependency);
     if let Some((rules, _)) = &own {
         sources

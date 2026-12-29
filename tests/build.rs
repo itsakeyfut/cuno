@@ -2485,6 +2485,126 @@ fn an_output_directory_holding_percent_is_refused_for_the_clangs() {
     }
 }
 
+/// A C++20 module interface in a package stops `cuno build`, `cuno check`
+/// and `cuno lint` with exit code 3 and a message naming it, before
+/// anything is compiled (`docs/en/specs/project-layout.md`, "Target
+/// files"; #1124).
+///
+/// Mutation: keep dropping module interfaces in the source walk, or give
+/// the error another exit class; this test fails.
+#[test]
+fn a_module_interface_stops_the_build_before_anything_compiles() {
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"modapp\"\nversion = \"0.1.0\"\n",
+        )
+        .file("src/main.cpp", "import greet;\nint main() { return 0; }\n")
+        .file("src/greet.ixx", "export module greet;\n");
+    for command in ["build", "check", "lint"] {
+        let run = project.cuno(&[command]);
+        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+        assert!(
+            run.stderr.contains(
+                "error: `src/greet.ixx` in `modapp` is a C++20 module interface, which cuno does not build yet"
+            ),
+            "{command}: {}",
+            run.stderr
+        );
+        assert!(
+            !run.stderr.contains("Compiling"),
+            "{command}: {}",
+            run.stderr
+        );
+    }
+    assert!(!project.path().join("target/debug/obj").exists());
+}
+
+/// In a workspace, a member holding a module interface stops `cuno run` with
+/// its error, rather than being taken for a member without a program, so
+/// that the other member's program does not run (#1124 review).
+///
+/// Mutation: drop a member whose sources cannot be classified from the
+/// ones `cuno run` chooses among; this test fails.
+#[test]
+fn cuno_run_in_a_workspace_stops_on_a_member_s_module_interface() {
+    let run = support::workspace_of(&[("a", ""), ("b", "")], "")
+        .file("b/src/m.ixx", "export module m;\n")
+        .cuno(&["run"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("`src/m.ixx` in `b` is a C++20 module interface"),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains("Running"), "{}", run.stderr);
+}
+
+/// A dependency's module interface in `src/` is warned about, naming the
+/// dependency, and not built; the dependency's `tests/` is not looked at
+/// for one, and the build goes on (`docs/en/specs/project-layout.md`,
+/// "Target files").
+///
+/// Mutations, each failing this test:
+/// - refuse a dependency's module interface as the package's own
+/// - look in a dependency's `tests/` too
+/// - leave the warning unshown, or without the dependency's name
+#[test]
+fn a_dependency_s_module_interface_is_warned_about_and_skipped() {
+    let run = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlibx = { path = \"libx\" }\n",
+        )
+        .file("src/main.cpp", "int lib();\nint main() { return lib(); }\n")
+        .file(
+            "libx/Cuno.toml",
+            "[package]\nname = \"libx\"\nversion = \"0.1.0\"\n\n[lib]\n",
+        )
+        .file("libx/src/lib.cpp", "int lib() { return 0; }\n")
+        .file("libx/src/wrap.cppm", "export module wrap;\n")
+        .file("libx/tests/t.ixx", "export module t;\n")
+        .cuno(&["run"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "warning: `src/wrap.cppm` in `libx` is not built: it is a C++20 module interface"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains("t.ixx"), "{}", run.stderr);
+}
+
+/// A module interface the package's own rule makes stops the build before
+/// anything runs, as one in `src/` does (`docs/en/specs/project-layout.md`,
+/// "Target files").
+///
+/// Mutation: leave out the check of what the rules make; this test fails
+/// (the importer's compile fails instead, with exit code 1).
+#[test]
+fn a_module_interface_a_rule_makes_stops_the_build() {
+    let run = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"rg\"\nversion = \"0.1.0\"\n\n\
+             [[build.rule]]\ninputs = [\"mods/*.txt\"]\n\
+             command = [\"cmake\", \"-E\", \"copy\", \"{in}\", \"{out}\"]\n\
+             outputs = [\"{stem}.ixx\"]\n",
+        )
+        .file("mods/greet.txt", "export module greet;\n")
+        .file("src/main.cpp", "import greet;\nint main() { return 0; }\n")
+        .cuno(&["build"]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("greet.ixx` in `rg` is a C++20 module interface"),
+        "{}",
+        run.stderr
+    );
+}
+
 /// The build's steps run below normal, but the program `cuno run` starts
 /// runs at normal priority, so a game or a benchmark is not slowed by the
 /// user's other work (`docs/en/specs/build.md`, "Parallelism and

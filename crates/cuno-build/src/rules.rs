@@ -197,6 +197,18 @@ pub fn plan(
     Ok(steps)
 }
 
+/// The first C++20 module interface `steps` make, by extension, which cuno
+/// refuses for the package's own rules and warns about for a dependency's
+/// (`project-layout.md`, "Target files").
+pub fn generated_module_interface(steps: &[Step]) -> Option<&Path> {
+    steps
+        .iter()
+        .filter(|step| matches!(step.kind, StepKind::Rule { .. }))
+        .flat_map(|step| std::iter::once(&step.output).chain(step.kind.also_required()))
+        .find(|path| crate::sources::module_interface(path))
+        .map(PathBuf::as_path)
+}
+
 /// The C/C++ sources `steps` make, by extension (`project-layout.md`,
 /// "Target files"), to be compiled with the package's body (`build.md`,
 /// "Custom rules", "What is done with the files made").

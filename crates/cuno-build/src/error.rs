@@ -95,6 +95,14 @@ pub enum BuildError {
         /// Its manifest's name, as on disk.
         manifest: String,
     },
+    /// A C++20 module interface among the sources, which cuno does not
+    /// build yet (`docs/en/specs/project-layout.md`, "Target files").
+    ModuleInterface {
+        /// The package that holds it.
+        package: String,
+        /// The file, as shown (`src/greet.ixx`).
+        path: String,
+    },
     /// `src/` or `tests/` holding its own `Cuno.toml`.
     CodeDirIsPackage {
         /// The directory, as shown (`src`).
@@ -350,6 +358,10 @@ impl fmt::Display for BuildError {
                 f,
                 "the entry file of `{name}` is in another package: {path} ({package} has its own {manifest})"
             ),
+            BuildError::ModuleInterface { package, path } => write!(
+                f,
+                "`{path}` in `{package}` is a C++20 module interface, which cuno does not build yet"
+            ),
             BuildError::CodeDirIsPackage { dir, manifest } => write!(
                 f,
                 "{dir}/ has its own {manifest}, which would make it another package"
@@ -489,6 +501,7 @@ impl CunoError for BuildError {
             | BuildError::OutsideProject { .. }
             | BuildError::InAnotherPackage { .. }
             | BuildError::CodeDirIsPackage { .. }
+            | BuildError::ModuleInterface { .. }
             | BuildError::DuplicateName { .. }
             | BuildError::ReservedName { .. }
             | BuildError::DuplicateTestName { .. }
@@ -550,6 +563,10 @@ impl CunoError for BuildError {
             BuildError::HeaderOnlyBody { .. } => {
                 Some("make the library \"static\", or move the file out of src/".to_owned())
             }
+            BuildError::ModuleInterface { .. } => Some(
+                "move it out of the package's sources; cuno builds .c, .cpp, .cc and .cxx files"
+                    .to_owned(),
+            ),
             BuildError::BinPathMissing { name, .. } | BuildError::NotASource { name, .. } => {
                 Some(format!("correct the path of [[bin]] `{name}`"))
             }

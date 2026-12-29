@@ -118,6 +118,9 @@ pub enum NotBuilt {
     /// A directory under `src/` or `tests/` with its own manifest (its
     /// name as on disk), another package, which is not read.
     AnotherPackage(String),
+    /// A C++20 module interface in a dependency (its name), which cuno does
+    /// not build yet (`project-layout.md`, "Target files").
+    ModuleInterface(String),
 }
 
 impl fmt::Display for SourceWarning {
@@ -131,6 +134,12 @@ impl fmt::Display for SourceWarning {
             NotBuilt::DirectoryLink => {
                 write!(f, "{} is not read: it is a link to a directory", self.path)
             }
+            NotBuilt::ModuleInterface(package) => write!(
+                f,
+                "`{}` in `{package}` is not built: it is a C++20 module interface, \
+                 which cuno does not build yet",
+                self.path
+            ),
             NotBuilt::AnotherPackage(manifest) => write!(
                 f,
                 "{} is not built: it has its own {manifest} (another package)",
@@ -250,6 +259,17 @@ pub fn language(path: &Path) -> Option<Lang> {
     }
 }
 
+/// Whether `path` is a C++20 module interface by its extension, which cuno
+/// refuses rather than skips (`docs/en/specs/project-layout.md`, "Target
+/// files").
+pub fn module_interface(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["cppm", "ixx", "mpp", "c++m"]
+            .iter()
+            .any(|m| e.eq_ignore_ascii_case(m))
+    })
+}
+
 /// Every source under `src/` of the package at `root`, entry files and body
 /// alike, as [`classify`] collects them, with its errors: `src/` holding its
 /// own Cuno.toml, or a directory in it that cannot be read. `cuno init`
@@ -310,6 +330,39 @@ pub fn classify(
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
 ) -> Result<Sources, BuildError> {
+    classify_as(root, manifest, target_dir, host, Holder::Own)
+}
+
+/// [`classify`] for a dependency of the package being built: a C++20 module
+/// interface in its `src/` is warned about and not built, since the user
+/// may not be able to change the dependency, and its `tests/`, which are
+/// not built, are not looked at for one (`project-layout.md`, "Target
+/// files").
+pub fn classify_dependency(
+    root: &Path,
+    manifest: &Manifest,
+    target_dir: &cuno_manifest::OutputDir,
+    host: HostOs,
+) -> Result<Sources, BuildError> {
+    classify_as(root, manifest, target_dir, host, Holder::Dependency)
+}
+
+/// Whose sources [`classify_as`] reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holder {
+    /// The package being built, or a member of its workspace.
+    Own,
+    /// A package it depends on.
+    Dependency,
+}
+
+fn classify_as(
+    root: &Path,
+    manifest: &Manifest,
+    target_dir: &cuno_manifest::OutputDir,
+    host: HostOs,
+    holder: Holder,
+) -> Result<Sources, BuildError> {
     let case = host.name_case();
     let root = paths::lexical(root);
     let src = root.join(SRC_DIR);
@@ -334,6 +387,32 @@ pub fn classify(
         .dir(&tests_dir, Place::of(&tests_dir, case))?;
     }
     found_tests.sort_by_cached_key(|(p, _)| case.fold(p.as_os_str()));
+    let package = &manifest.package.name;
+    match holder {
+        Holder::Own => {
+            // The first in path order, whatever order the file system
+            // lists them in: the same file is named on every host.
+            if let Some((path, _)) = (found.iter().chain(&found_tests))
+                .filter(|(path, _)| module_interface(path))
+                .min_by_key(|(path, _)| case.fold(path.as_os_str()))
+            {
+                return Err(BuildError::ModuleInterface {
+                    package: package.clone(),
+                    path: shown(&root, path),
+                });
+            }
+        }
+        Holder::Dependency => {
+            for (path, _) in found.iter().filter(|(path, _)| module_interface(path)) {
+                warnings.push(SourceWarning {
+                    path: shown(&root, path),
+                    why: NotBuilt::ModuleInterface(package.clone()),
+                });
+            }
+            found.retain(|(path, _)| !module_interface(path));
+            found_tests.retain(|(path, _)| !module_interface(path));
+        }
+    }
     let tests_place = Place::of(&tests_dir, case);
     let (integration_tests, test_helpers): (Vec<Source>, Vec<Source>) = {
         let mut direct = Vec::new();
@@ -798,7 +877,8 @@ impl Walk<'_> {
     /// Whether a file is one this walk collects.
     fn keeps(&self, path: &Path) -> bool {
         match self.keep {
-            Keep::Sources => language(path).is_some(),
+            // A module interface is kept so that `classify` can refuse it.
+            Keep::Sources => language(path).is_some() || module_interface(path),
             // The package's language does not decide whether a file is
             // kept, only what a `.h` is read as.
             Keep::Code => code_language(path, Lang::Cxx).is_some(),
@@ -916,7 +996,7 @@ fn code_dir_is_package(root: &Path, case: NameCase) -> Result<(), BuildError> {
 }
 
 /// `path` relative to `root` with `/` separators, as messages show it.
-fn shown(root: &Path, path: &Path) -> String {
+pub(crate) fn shown(root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
     relative
         .components()
@@ -1402,6 +1482,68 @@ path = \"tools/b.cpp\"
         )
         .unwrap();
         assert!(s.body.is_empty(), "{:?}", s.body);
+    }
+
+    /// A C++20 module interface under `src/` or `tests/`, by any of its four
+    /// extensions in any case, stops classification with an error that
+    /// names the first in path order and exits 3; a package without one, or
+    /// a `.cpp` beside a module that is not there, classifies as before
+    /// (`docs/en/specs/project-layout.md`, "Target files"; #1124).
+    ///
+    /// Mutations, each failing this test:
+    /// - drop an extension from `module_interface`, or compare its case
+    /// - keep dropping module interfaces in the walk
+    /// - look in `src/` alone
+    /// - give the error another exit class
+    #[test]
+    fn a_module_interface_is_refused_by_name() {
+        let refused = |files: &[&str]| {
+            let (_d, root, m) = project("c++", "", files);
+            classify(
+                &root,
+                &m,
+                &cuno_manifest::OutputDir::for_tests(root.join("target")),
+                HostOs::Windows,
+            )
+            .map(|s| s.body.len())
+            .map_err(|e| (e.to_string(), cuno_core::CunoError::exit_class(&e)))
+        };
+        for name in [
+            "greet.cppm",
+            "greet.ixx",
+            "greet.mpp",
+            "greet.c++m",
+            "Greet.IXX",
+        ] {
+            assert_eq!(
+                refused(&["src/main.cpp", &format!("src/{name}")]),
+                Err((
+                    format!(
+                        "`src/{name}` in `app` is a C++20 module interface, which cuno does not build yet"
+                    ),
+                    cuno_core::ExitClass::Setup
+                )),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            refused(&["src/main.cpp", "src/b.ixx", "src/a.cppm"]).map_err(|e| e.0),
+            Err(
+                "`src/a.cppm` in `app` is a C++20 module interface, which cuno does not build yet"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            refused(&["src/main.cpp", "tests/t.ixx"]).map_err(|e| e.0),
+            Err(
+                "`tests/t.ixx` in `app` is a C++20 module interface, which cuno does not build yet"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            refused(&["src/main.cpp", "src/greet.cpp", "src/greet.h"]),
+            Ok(1)
+        );
     }
 
     /// A `[lib]` with no executable builds; a static one with no source in
