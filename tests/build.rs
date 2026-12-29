@@ -3080,11 +3080,10 @@ fn a_step_ends_when_cuno_is_sent_sigterm() {
 }
 
 /// On Linux and macOS too, a program a step starts and leaves running keeps
-/// running after the build ends normally: the step's group is let go, not
-/// ended (`docs/en/specs/build.md`, "Parallelism and priority").
-///
-/// Mutation: end the step's group when its guard is dropped; this test
-/// fails.
+/// running after the build ends normally: nothing is signalled when a step
+/// ends (`docs/en/specs/build.md`, "Parallelism and priority"). It holds the
+/// behaviour rather than one line: ending only the step's own process when
+/// it ends does not reach the program, which has another id.
 #[test]
 #[cfg(unix)]
 fn what_a_step_leaves_running_outlives_a_build_on_unix() {
