@@ -1006,3 +1006,105 @@ fn the_ide_commands_fail_as_the_build_on_a_tool_the_project_names() {
         );
     }
 }
+
+/// Where the build cannot make its compiler ready, the ide commands fail
+/// with its first error and exit code and write nothing: members that
+/// select different compilers, and a version no compiler here meets
+/// (`docs/en/specs/manifest.md`, "A project's settings and trust").
+///
+/// Mutations, each failing this test:
+/// - write the settings for no compiler when the members differ
+/// - report another error than the build's when selection fails
+#[test]
+fn the_ide_commands_fail_where_the_build_cannot_choose_its_compiler() {
+    let compilers = support::selectable_compilers();
+    let Some(first) = compilers.first() else {
+        return;
+    };
+    let mut cases = vec![support::workspace_of(
+        &[(
+            "a",
+            &format!(
+                "c-std = \"c17\"\n\n[toolchain]\ncompiler = \"{first}\"\n\n[toolchain.version]\n{first} = \">=999\"\n"
+            ),
+        )],
+        "",
+    )];
+    if let Some(second) = compilers.iter().find(|c| *c != first) {
+        cases.push(support::workspace_of(
+            &[
+                ("a", &format!("[toolchain]\ncompiler = \"{first}\"\n")),
+                ("b", &format!("[toolchain]\ncompiler = \"{second}\"\n")),
+            ],
+            "",
+        ));
+    }
+    let first_error = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("error:"))
+            .map(str::to_owned)
+    };
+    for project in cases {
+        let build = project.cuno(&["build"]);
+        assert_eq!(build.code, Some(3), "{}", build.stderr);
+        let mut commands = vec!["vscode"];
+        if cfg!(windows) {
+            commands.push("vs");
+        }
+        for command in commands {
+            let run = project.cuno(&["ide", command]);
+            assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+            assert_eq!(
+                first_error(&run.stderr),
+                first_error(&build.stderr),
+                "{command}: {}",
+                run.stderr
+            );
+        }
+        assert!(!project.path().join(".vscode").exists());
+    }
+}
+
+/// The ide commands take the compiler a project's `.cuno/config.toml`
+/// names, as the build does, even where the user's own setting names one
+/// that does not exist (`docs/en/specs/manifest.md`, "A project's settings
+/// and trust").
+///
+/// Mutation: select with the user's tool paths alone; this test fails.
+#[test]
+fn the_ide_commands_take_the_compiler_the_project_names() {
+    let (compiler, tool, missing) = if cfg!(windows) {
+        ("clang-cl", "clang-cl", "C:/no/such/dir/clang-cl.exe")
+    } else {
+        ("clang", "clang", "/no/such/dir/clang")
+    };
+    let Some(real) = support::compilers::require_llvm_tool(tool) else {
+        return;
+    };
+    let real = real.to_string_lossy().replace('\\', "/");
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            &format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [toolchain]\ncompiler = \"{compiler}\"\n"
+            ),
+        )
+        .file(
+            ".cuno/config.toml",
+            &format!("[toolchain.paths]\n{tool} = \"{real}\"\n"),
+        )
+        .file("src/main.c", "int main(void) { return 0; }\n");
+    std::fs::create_dir_all(p.home()).unwrap();
+    std::fs::write(
+        p.home().join("config.toml"),
+        format!("[toolchain.paths]\n{tool} = \"{missing}\"\n"),
+    )
+    .unwrap();
+    let run = p.cuno(&["ide", "vscode"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let launch = std::fs::read_to_string(p.path().join(".vscode/launch.json")).unwrap();
+    if cfg!(windows) {
+        assert!(launch.contains("\"cppvsdbg\""), "{launch}");
+    }
+}
