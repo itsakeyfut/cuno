@@ -144,6 +144,23 @@ pub struct Selections {
     pub selected: Vec<(String, Selected)>,
     /// Why the first member that could not select a compiler could not.
     pub failed: Option<ToolchainError>,
+    /// When that member's compiler was not searched for because its search
+    /// failed (a configured path with no file there), that search's error:
+    /// the one the build reports first ([`search_error`]).
+    pub search: Option<ToolchainError>,
+}
+
+/// The error of the search for the compiler `choices` name, when it failed
+/// (a configured path with no file there), which the build reports before
+/// any selection: a command that reports a failed selection on its own
+/// reports this instead, as the build would.
+pub fn search_error(
+    choices: &Choices,
+    detected: &Detected,
+    host: HostOs,
+) -> Option<ToolchainError> {
+    let (kind, _) = choices.kind(host).ok()?;
+    detected.search_error(kind).cloned()
 }
 
 /// Selects for each of `members`, which [`place_members`] made from
@@ -163,6 +180,7 @@ pub fn select_members(
     let mut selections = Selections {
         selected: Vec::new(),
         failed: None,
+        search: None,
     };
     for member in members {
         let name = member.package.manifest.package.name.clone();
@@ -178,6 +196,7 @@ pub fn select_members(
             Ok(selected) => selections.selected.push((name, selected)),
             Err(error) => {
                 selections.failed = Some(error);
+                selections.search = search_error(&member.choices, &detected, host);
                 break;
             }
         }

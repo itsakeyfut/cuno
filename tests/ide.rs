@@ -953,3 +953,56 @@ fn ide_vs_says_what_the_package_s_code_leaves_unread() {
         run.stderr
     );
 }
+
+/// The ide commands trust the project's tool paths as the build does: a
+/// compiler the project names that does not exist is the build's error,
+/// with the build's exit code, not settings written for another compiler
+/// (`docs/en/specs/manifest.md`, "A project's settings and trust").
+///
+/// Mutation: select with `metadata::selected`, which leaves a failed
+/// selection unreported, or strip the project's tool paths; this test
+/// fails.
+#[test]
+fn the_ide_commands_fail_as_the_build_on_a_tool_the_project_names() {
+    let (compiler, tool, missing) = if cfg!(windows) {
+        ("clang-cl", "clang-cl", "C:/no/such/dir/clang-cl.exe")
+    } else {
+        ("clang", "clang", "/no/such/dir/clang")
+    };
+    let p = Project::new()
+        .file(
+            "Cuno.toml",
+            &format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+                 [toolchain]\ncompiler = \"{compiler}\"\n"
+            ),
+        )
+        .file(
+            ".cuno/config.toml",
+            // A path with its drive on Windows, so that it is read and
+            // only its compiler is missing.
+            &format!("[toolchain.paths]\n{tool} = \"{missing}\"\n"),
+        )
+        .file("src/main.c", "int main(void) { return 0; }\n");
+    let build = p.cuno(&["build"]);
+    assert_eq!(build.code, Some(3), "{}", build.stderr);
+    let first = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("error:"))
+            .map(str::to_owned)
+    };
+    let mut commands = vec!["vscode"];
+    if cfg!(windows) {
+        commands.push("vs");
+    }
+    for command in commands {
+        let run = p.cuno(&["ide", command]);
+        assert_eq!(run.code, Some(3), "{command}: {}", run.stderr);
+        assert_eq!(
+            first(&run.stderr),
+            first(&build.stderr),
+            "{command}: {}",
+            run.stderr
+        );
+    }
+}

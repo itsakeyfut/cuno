@@ -373,19 +373,23 @@ fn library(
     }
 }
 
-/// The compiler a build would select, chosen without the tools the
-/// project's own layer names (`manifest.md`, "A project's settings and
-/// trust"): the one every member selects. `None` when none can be selected,
-/// or when members select different ones; the build refuses that, and
-/// `warnings` reports it the same way.
-pub(crate) fn selected(
-    settings: &Settings,
-    env: &Env,
-    host: HostOs,
-    warnings: &mut Vec<String>,
-) -> Option<cuno_toolchain::select::Selected> {
-    // Every member is checked, as a workspace uses one compiler whichever
-    // member is built (`manifest.md`, "What is shared").
+/// What selecting a build's compiler with some settings gives.
+enum Selection {
+    /// The compiler every member selects.
+    Selected(cuno_toolchain::select::Selected),
+    /// Two members that select different compilers, which the build
+    /// refuses.
+    Different([(String, String); 2]),
+    /// The error of a member that cannot select one: its compiler's failed
+    /// search when there was one, which the build reports first, else its
+    /// selection's.
+    Failed(cuno_toolchain::ToolchainError),
+}
+
+/// The compiler a build with `settings` selects, as the build selects it:
+/// every member is checked, as a workspace uses one compiler whichever
+/// member is built (`manifest.md`, "What is shared").
+fn select(settings: &Settings, env: &Env, host: HostOs) -> Selection {
     let members = cuno_build::toolchain::place_members(settings);
     let runner = cuno_toolchain::SystemRunner::new();
     if members.is_empty() {
@@ -394,7 +398,7 @@ pub(crate) fn selected(
         // "Detection").
         let needed = cuno_build::toolchain::needed_by([&settings.compiler], host);
         let detected = cuno_build::toolchain::detect(Some(settings), env, host, &runner, &needed);
-        return cuno_build::toolchain::select_one(
+        return match cuno_build::toolchain::select_one(
             &settings.compiler,
             &settings.constraints,
             Some(settings),
@@ -402,19 +406,67 @@ pub(crate) fn selected(
             env,
             host,
             &runner,
-        )
-        .ok();
+        ) {
+            Ok(selected) => Selection::Selected(selected),
+            Err(error) => Selection::Failed(
+                cuno_build::toolchain::search_error(&settings.compiler, &detected, host)
+                    .unwrap_or(error),
+            ),
+        };
     }
     let selections = cuno_build::toolchain::select_members(&members, settings, env, host, &runner);
     // Members before one that cannot select are still compared.
     if let Some(members) = cuno_build::toolchain::differing_compilers(&selections.selected) {
-        warnings.push(crate::build::CommandError::DifferentCompilers { members }.to_string());
-        return None;
+        return Selection::Different(members);
     }
-    if selections.failed.is_some() {
-        return None;
+    if let Some(error) = selections.failed {
+        return Selection::Failed(selections.search.unwrap_or(error));
     }
-    selections.selected.into_iter().next().map(|(_, s)| s)
+    // Members are not empty and none failed, so each selected one.
+    let (_, selected) =
+        (selections.selected.into_iter().next()).expect("every member selected a compiler");
+    Selection::Selected(selected)
+}
+
+/// The compiler a build with `settings` would select, for `cuno metadata`,
+/// which passes settings without the tools the project names (`manifest.md`,
+/// "A project's settings and trust"). `None` when none can be selected, or
+/// when members select different ones; the build refuses that, and
+/// `warnings` reports it the same way.
+pub(crate) fn selected(
+    settings: &Settings,
+    env: &Env,
+    host: HostOs,
+    warnings: &mut Vec<String>,
+) -> Option<cuno_toolchain::select::Selected> {
+    match select(settings, env, host) {
+        Selection::Selected(selected) => Some(selected),
+        Selection::Different(members) => {
+            warnings.push(crate::build::CommandError::DifferentCompilers { members }.to_string());
+            None
+        }
+        Selection::Failed(_) => None,
+    }
+}
+
+/// The compiler a build with `settings` selects, or the build's error: for
+/// the ide commands, which trust the project's settings as the build does
+/// and write debugger settings for that compiler (`manifest.md`, "A
+/// project's settings and trust").
+pub(crate) fn build_compiler(
+    settings: &Settings,
+    env: &Env,
+    host: HostOs,
+) -> Result<cuno_toolchain::select::Selected, Box<dyn CunoError>> {
+    match select(settings, env, host) {
+        Selection::Selected(selected) => Ok(selected),
+        Selection::Different(members) => {
+            Err(Box::new(crate::build::CommandError::DifferentCompilers {
+                members,
+            }))
+        }
+        Selection::Failed(error) => Err(Box::new(error)),
+    }
 }
 
 /// What `cuno metadata` reports when it leaves out the tools the project's
@@ -466,10 +518,10 @@ pub(crate) fn metadata(
     .map_err(boxed)?;
     // An editor may run this on opening a folder, before anyone has read
     // its settings: no tool the project names is run.
-    if settings.paths != settings.user_paths {
+    let (settings, dropped) = settings.without_project_tools(host.name_case());
+    if !dropped.is_empty() {
         shell.warning(PROJECT_TOOLS_IGNORED);
     }
-    let (settings, _) = settings.without_project_tools(host.name_case());
     let mut warnings = Vec::new();
     let compiler =
         selected(&settings, env, host, &mut warnings).map(|s| (s.kind, s.version.to_string()));

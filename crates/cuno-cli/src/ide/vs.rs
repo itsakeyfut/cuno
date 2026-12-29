@@ -426,7 +426,9 @@ pub(crate) fn vs(
         .map(|m| m.manifest.package.name.clone())
         .collect();
     let mut warnings = Vec::new();
-    let selected = metadata::selected(&settings, env, host, &mut warnings);
+    // The build's compiler, with the project's tool paths, or the build's
+    // error (`manifest.md`, "A project's settings and trust").
+    let selected = Some(metadata::build_compiler(&settings, env, host)?);
     if let Some(selected) = &selected
         && !selected.kind.writes_pdb(target)
     {

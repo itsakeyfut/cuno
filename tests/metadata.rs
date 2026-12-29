@@ -580,6 +580,46 @@ fn metadata_runs_no_tool_the_project_names() {
     );
 }
 
+/// The warning is given only when a project's tool path differs from the
+/// user's: the user's own file spelled in another case is not another
+/// path on Windows, where case is ignored; a tool other than clang-format
+/// is warned about too (`docs/en/specs/manifest.md`, "A project's settings
+/// and trust").
+///
+/// Mutations, each failing this test:
+/// - compare the project's and the user's paths as written
+/// - warn for clang-format alone
+#[test]
+#[cfg(windows)]
+fn metadata_warns_only_for_a_tool_path_that_differs() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+        )
+        .file("app/src/main.c", "int main(void) { return 0; }\n");
+    let user = "C:/Tools/LLVM/bin/clang-format.exe";
+    std::fs::create_dir_all(p.home()).unwrap();
+    std::fs::write(
+        p.home().join("config.toml"),
+        format!("[toolchain.paths]\nclang-format = \"{user}\"\n"),
+    )
+    .unwrap();
+    let warning = "warning: cuno metadata does not run the tools .cuno/config.toml names";
+    let with = |project: &str| {
+        std::fs::create_dir_all(p.path().join("app/.cuno")).unwrap();
+        std::fs::write(p.path().join("app/.cuno/config.toml"), project).unwrap();
+        metadata_with(&p, "app", &[]).0.stderr
+    };
+    let same = with(&format!(
+        "[toolchain.paths]\nclang-format = \"{}\"\n",
+        user.to_uppercase()
+    ));
+    assert!(!same.contains(warning), "{same}");
+    let other = with("[toolchain.paths]\nclang-tidy = \"C:/Tools/clang-tidy.exe\"\n");
+    assert!(other.contains(warning), "{other}");
+}
+
 /// `--offline` reaches resolution: a dependency not in the cache is an
 /// error naming the network, not a fetch.
 ///

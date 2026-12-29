@@ -802,7 +802,7 @@ cuno's environment variables (`CUNO_HOME`, `CUNO_COMPILER`, `CUNO_TARGET_DIR`) c
 
 ### A project's settings and trust
 
-The build commands, such as `cuno build`, as well as `cuno lint`, `cuno doctor` and `cuno toolchain`, trust the settings kept in the project (`Cuno.toml`, `.cuno/config.toml`). A tool written in `[toolchain.paths]` of `.cuno/config.toml` is run as written.
+The build commands, such as `cuno build`, as well as `cuno lint`, `cuno doctor`, `cuno toolchain`, `cuno ide vs` and `cuno ide vscode`, trust the settings kept in the project (`Cuno.toml`, `.cuno/config.toml`). A tool written in `[toolchain.paths]` of `.cuno/config.toml` is run as written.
 
 - Reason: the raw flags of `[build.<compiler>]` alone can make a compiler run arbitrary code, by loading a plugin for example. By the time it is built, a project is already trusted.
 - Reason: restricting tool paths alone would not make it safe, and would break projects that ship LLVM in their repository.
@@ -810,6 +810,8 @@ The build commands, such as `cuno build`, as well as `cuno lint`, `cuno doctor` 
   - Reason: leaving the project's layers out would make what they show differ from the real build.
 - `cuno lint` analyzes with the same compiler as the build and the flags in `Cuno.toml` ([Development tools specification](dev-tools.md)).
   - Reason: changing only the tool locations from the build's would show results analyzed with a compiler other than the build's. Passing the flags already means trusting the project either way.
+- `cuno ide vs` and `cuno ide vscode` select the same compiler as the build and write debugger settings that fit it. If that compiler is not found, the error is the build's.
+  - Reason: the settings they write are for debugging the executable the build made. Fitting them to another compiler than the build's would leave the difference unnoticed until debugging starts. Unlike `cuno metadata`, they do not run because a folder was opened, only when the user types them.
 
 > [!WARNING]
 > Checking `Cuno.toml` and `.cuno/config.toml` before building someone else's project is the user's responsibility. Check the settings before running `cuno doctor` and `cuno toolchain` inside someone else's project too.
@@ -825,7 +827,7 @@ warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is c
 - Reason: `fmt` uses neither the compiler nor the project's flags, so leaving out the tool locations means nothing at all is run from the project's settings. A format check is often run before reading someone else's changes.
 - A user who wants the clang-format shipped in a repository writes its path in their own user-level settings as an absolute path (a relative path in the user-level settings is resolved from the cuno home directory).
 
-`cuno metadata` does not use `[toolchain.paths]` from the layers kept in the project either. It chooses the compiler it reports from the user-level settings and auto-detection alone. If a layer kept in the project names a tool in `[toolchain.paths]`, cuno prints the following warning. The exit code is unchanged.
+`cuno metadata` does not use `[toolchain.paths]` from the layers kept in the project either. It chooses the compiler it reports from the user-level settings and auto-detection alone. If any tool that a layer kept in the project names in `[toolchain.paths]` has a value other than the user-level setting's, cuno prints the following warning. The exit code is unchanged. The same file spelled another way (differing only in case, on a file system that ignores case, for example) is not another value. The same holds for `cuno fmt`'s warning.
 
 ```text
 warning: cuno metadata does not run the tools .cuno/config.toml names; the compiler is chosen as if those lines were not there

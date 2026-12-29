@@ -235,7 +235,9 @@ pub(crate) fn vscode(
         Vec::new()
     };
     let mut warnings = Vec::new();
-    let selected = metadata::selected(&settings, env, host, &mut warnings);
+    // The build's compiler, with the project's tool paths, or the build's
+    // error (`manifest.md`, "A project's settings and trust").
+    let selected = Some(metadata::build_compiler(&settings, env, host)?);
     let kind = selected.as_ref().map(|s| s.kind);
     let compiler = selected.map(|s| (s.kind, s.version.to_string()));
     let described = metadata::describe(&settings, &names, compiler, (host, target), &mut warnings)?;
