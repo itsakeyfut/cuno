@@ -460,6 +460,9 @@ fn ide_vscode_writes_tasks_and_a_launch_per_program() {
         ("msvc", Compiler::Msvc, "cppvsdbg"),
         #[cfg(windows)]
         ("clang-cl", Compiler::ClangCl, "cppvsdbg"),
+        // On macOS `/usr/bin/gcc` is Apple Clang's shim, and the build
+        // refuses GCC there (`docs/en/specs/toolchain.md`, "macOS").
+        #[cfg(not(target_os = "macos"))]
         ("gcc", Compiler::Gcc, "cppdbg"),
         #[cfg(not(windows))]
         ("clang", Compiler::Clang, "cppdbg"),
