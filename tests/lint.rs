@@ -412,11 +412,13 @@ fn fresh_package_lints_clean(name: &str, compiler: Compiler) {
     }
 }
 
-/// With no check enabled, nothing runs: a warning, exit 0. lint takes no
-/// profile.
+/// With no check enabled, nothing runs: a warning, exit 0. The editors'
+/// files are written all the same (`commands.md`, "`cuno lint`"). lint
+/// takes no profile.
 ///
-/// Mutation: run clang-tidy with no checks, or accept `--release` or
-/// `--profile`, even hidden from the help; this test fails.
+/// Mutation: run clang-tidy with no checks, write no editor file when none
+/// is enabled, or accept `--release` or `--profile`, even hidden from the
+/// help; this test fails.
 #[test]
 fn no_checks_and_no_profile() {
     let project = package("preset = \"none\"\n");
@@ -425,6 +427,9 @@ fn no_checks_and_no_profile() {
         "",
         "warning: no checks are enabled ([lint] preset = \"none\" and no warn / deny); nothing was analysed\n",
     );
+    for file in [".clang-format", ".clang-tidy", "compile_commands.json"] {
+        assert!(project.path().join(file).is_file(), "{file} not written");
+    }
     for refused in [&["--release"][..], &["--profile", "release"]] {
         let run = project.cuno(&[&["lint"][..], refused].concat());
         assert_eq!(run.code, Some(2), "{refused:?}: {}", run.stderr);

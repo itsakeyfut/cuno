@@ -46,13 +46,6 @@ pub fn lint(
     let checked: Vec<&ResolvedPackage> = (chosen.iter().copied())
         .filter(|p| tidy::any_check(&tidy::clang_tidy_config(&p.manifest.lint)))
         .collect();
-    if checked.is_empty() {
-        shell.warning(
-            "no checks are enabled ([lint] preset = \"none\" and no warn / deny); nothing was analysed",
-        );
-        return Ok(0);
-    }
-
     // The compiler whose commands are analysed, made ready as for a build
     // of the dev profile, the one compile_commands.json describes.
     let runner = SystemRunner::new();
@@ -61,7 +54,7 @@ pub fn lint(
         prepared,
         llvm,
     } = toolchain::ready_members(
-        &checked,
+        &chosen,
         &settings,
         toolchain::ReadyFor::Lint,
         Profile::DEV,
@@ -73,7 +66,10 @@ pub fn lint(
         &cuno_toolchain::msvc::SystemRegistry,
         shell,
     )?;
-    for package in &checked {
+    // The editors' files are written for every chosen package, checked or
+    // not, as the build writes them (`docs/en/specs/commands.md`, "`cuno
+    // lint`").
+    for package in &chosen {
         for warning in cuno_tools::write_editor_files(package.root(), &package.manifest, host) {
             shell.warning(warning);
         }
@@ -86,10 +82,11 @@ pub fn lint(
     let members: Vec<PathBuf> = (settings.members.iter())
         .map(|m| m.root().to_owned())
         .collect();
-    let (dir, described_packages): (PathBuf, Vec<&ResolvedPackage>) = match &settings.workspace {
-        Some(workspace) => (workspace.root.clone(), settings.members.iter().collect()),
-        None => (checked[0].root().to_owned(), checked.clone()),
-    };
+    let dir = settings
+        .workspace
+        .as_ref()
+        .map_or_else(|| chosen[0].root().to_owned(), |w| w.root.clone());
+    let described_packages = pipeline::described_members(&settings, &chosen);
     // Written before the rules run, so a rule that fails leaves editors the
     // file all the same (`docs/en/specs/build.md`, "Output").
     let described = pipeline::write_compile_commands(
@@ -105,6 +102,12 @@ pub fn lint(
     )
     .map_err(boxed)?
     .map_err(|e| boxed(CompdbError(e.to_string())))?;
+    if checked.is_empty() {
+        shell.warning(
+            "no checks are enabled ([lint] preset = \"none\" and no warn / deny); nothing was analysed",
+        );
+        return Ok(0);
+    }
     // What the packages' rules make, before anything is analysed: a source
     // may include it (`docs/en/specs/build.md`, "Custom rules").
     for package in &checked {
