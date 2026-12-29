@@ -3,6 +3,7 @@
 //! metadata`"). The `cuno ide` commands read the same [`Metadata`], so what
 //! they name matches what this reports.
 
+use cuno_manifest::choose::in_project_or_workspace;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
@@ -16,7 +17,7 @@ use cuno_toolchain::{HostOs, Target};
 use serde::Serialize;
 
 use crate::CunoError;
-use crate::build::{boxed, in_project_or_workspace};
+use crate::build::boxed;
 
 /// The version of the format: raised when a field changes its meaning or is
 /// removed, not when one is added.
@@ -100,7 +101,7 @@ pub(crate) fn describe(
     (host, target): (HostOs, Target),
     warnings: &mut Vec<String>,
 ) -> Result<Metadata, Box<dyn CunoError>> {
-    let members = crate::build::chosen(settings, packages)?;
+    let members = cuno_manifest::choose::chosen(settings, packages)?;
     let mut described = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for member in &members {
@@ -430,7 +431,7 @@ pub(crate) fn metadata(
     out: &mut dyn Write,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project_or_workspace(settings, cwd)?;
+    let settings = in_project_or_workspace(settings, cwd, cuno_core::NameCase::host())?;
     let settings = crate::with_dependencies(
         settings,
         fetching,

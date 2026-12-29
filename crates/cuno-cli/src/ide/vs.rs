@@ -2,6 +2,7 @@
 //! build with cuno and start what cuno built under VS's debugger
 //! (`docs/en/specs/commands.md`, "`cuno ide vs`").
 
+use cuno_manifest::choose::in_project_or_workspace;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -15,7 +16,7 @@ use cuno_toolchain::{HostOs, Target};
 
 use super::IdeError;
 use crate::CunoError;
-use crate::build::{boxed, in_project_or_workspace};
+use crate::build::boxed;
 use crate::metadata::{self, Metadata, Package};
 
 /// cuno's mark on each file it writes.
@@ -391,7 +392,7 @@ pub(crate) fn vs(
     // The project and its settings are read first, so that every command
     // reports the same error outside a project or for a bad setting
     // (tests/rules.rs).
-    let settings = in_project_or_workspace(settings, cwd)?;
+    let settings = in_project_or_workspace(settings, cwd, cuno_core::NameCase::host())?;
     if host != HostOs::Windows {
         return Err(Box::new(IdeError::NotWindows));
     }
@@ -418,7 +419,7 @@ pub(crate) fn vs(
     if members.is_empty()
         && let Some(workspace) = &settings.workspace
     {
-        return Err(Box::new(crate::build::CommandError::NoMembers {
+        return Err(Box::new(cuno_manifest::choose::ChoiceError::NoMembers {
             root: workspace.root.clone(),
         }));
     }

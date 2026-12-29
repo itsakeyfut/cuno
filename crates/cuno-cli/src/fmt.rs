@@ -2,6 +2,7 @@
 //! See `docs/en/specs/commands.md`, "`cuno fmt`", and
 //! `docs/en/specs/dev-tools.md`.
 
+use cuno_manifest::choose::{chosen_members, in_project_or_workspace};
 use std::path::{Path, PathBuf};
 
 use cuno_build::sources;
@@ -14,7 +15,7 @@ use cuno_toolchain::{HostOs, SystemRunner};
 use cuno_tools::format::{self, ClangFormat};
 use cuno_tools::targets::{self, Targets, relative};
 
-use crate::build::{boxed, chosen_members, in_project_or_workspace};
+use crate::build::boxed;
 
 /// Formats the code of the packages around `cwd`: the workspace members in
 /// `packages` (`-p`), or those selected by the directory cuno runs in, each
@@ -34,7 +35,8 @@ pub fn fmt(
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     let (mut settings, dropped) =
-        in_project_or_workspace(resolved, cwd)?.without_project_tools(host.name_case());
+        in_project_or_workspace(resolved, cwd, cuno_core::NameCase::host())?
+            .without_project_tools(host.name_case());
     if dropped.contains(&cuno_manifest::Tool::ClangFormat) {
         shell.warning(cuno_manifest::PROJECT_CLANG_FORMAT_IGNORED);
     }

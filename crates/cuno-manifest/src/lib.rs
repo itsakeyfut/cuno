@@ -2,6 +2,7 @@
 //!
 //! See `docs/en/specs/manifest.md`.
 
+pub mod choose;
 mod config;
 mod diagnostic;
 mod edit;

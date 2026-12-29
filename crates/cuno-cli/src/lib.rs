@@ -1200,7 +1200,7 @@ pub(crate) fn with_dependencies(
                 // "What is shared"). A `-p` naming no member is refused
                 // once the settings are resolved, so it fetches nothing.
                 if tools == Tools::Fetch {
-                    let acted = build::acted_on(
+                    let acted = cuno_manifest::choose::acted_on(
                         &workspace,
                         &all.members,
                         settings.project.as_ref(),
@@ -1223,7 +1223,7 @@ pub(crate) fn with_dependencies(
         if tools == Tools::Fetch {
             // A library two members use is warned about once.
             let mut said = std::collections::BTreeSet::new();
-            let acted = build::acted_on(
+            let acted = cuno_manifest::choose::acted_on(
                 &workspace,
                 &all.members,
                 settings.project.as_ref(),

@@ -1,6 +1,7 @@
 //! `cuno clean`: remove the output directory, or one profile's part of it.
 //! See `docs/en/specs/commands.md`, "`cuno clean`".
 
+use cuno_manifest::choose::{in_project_or_workspace, profile_named, unknown_profile};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,8 +10,6 @@ use cuno_build::layout::{Layout, is_claimed};
 use cuno_core::{CunoError, Env, ExitClass, Shell};
 use cuno_manifest::{ConfigError, ResolvedPackage, Settings};
 use cuno_toolchain::{HostOs, Target};
-
-use crate::build::{in_project_or_workspace, profile_named, unknown_profile};
 
 /// The options of `cuno clean`.
 #[derive(Debug, Default)]
@@ -40,7 +39,7 @@ pub fn clean(
         (false, None) => None,
         (release, name) => Some(profile_named(release, name.as_deref())),
     };
-    let settings = in_project_or_workspace(resolved, cwd)?;
+    let settings = in_project_or_workspace(resolved, cwd, cuno_core::NameCase::host())?;
     // Any profile a package of the project defines names a directory a
     // build may have created; a workspace's members are read for their
     // profiles.
