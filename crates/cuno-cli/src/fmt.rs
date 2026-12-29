@@ -81,7 +81,7 @@ pub fn fmt(
             ));
         }
         if !check {
-            for warning in cuno_tools::write_editor_files(root, manifest) {
+            for warning in cuno_tools::write_editor_files(root, manifest, host) {
                 shell.warning(warning);
             }
         }

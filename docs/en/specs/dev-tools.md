@@ -49,10 +49,11 @@ They are generated when running `build` / `run` / `check` / `test` / `lint` / `f
 
 Target extensions: `.c` / `.h` / `.cpp` / `.cc` / `.cxx` / `.hpp` / `.hh` / `.hxx` / `.inl`.
 
-`cuno lint` analyzes with `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0` given to clang-tidy (the `ExtraArgs` of the generated `.clang-tidy`). The build's flags are not changed.
+On macOS, `cuno lint` analyzes with `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0` given to clang-tidy (the `ExtraArgs` of the generated `.clang-tidy`). This holds even when the package defines `_FORTIFY_SOURCE` in `defines` or `flags`. The build's flags are not changed. On Windows and Linux the arguments are not given, and the analysis runs under the same conditions as the build.
 
-- Reason: when `_FORTIFY_SOURCE` is on in C (it is by default), the macOS SDK's headers replace `strcpy`, `strcat` and the like with macros for `__builtin___strcpy_chk` and the like. clang-tidy does not report those calls as `strcpy`, so the checks that report `strcpy` (`clang-analyzer-security.insecureAPI.strcpy` and others) pass while reporting nothing (#1167). This is the same whether the check is turned on by a rule or by `deny` or `preset`, so the arguments are always given.
-  - glibc's headers on Linux, and C++, make no such replacement, and giving the arguments does not change what the analysis finds.
+- Reason: when `_FORTIFY_SOURCE` is on in C (it is by default), the macOS SDK's headers replace `strcpy`, `strcat` and the like with macros for `__builtin___strcpy_chk` and the like. clang-tidy does not report those calls as `strcpy`, so the checks that report `strcpy` (`clang-analyzer-security.insecureAPI.strcpy` and others) pass while reporting nothing (#1167). This is the same whether the check is turned on by a rule or by `deny` or `preset`, so the arguments are given whatever the rules are.
+- Reason (macOS only): glibc's headers on Linux give `read` and others `warn_unused_result` only when `_FORTIFY_SOURCE` is on. Giving the arguments would make the analysis miss this warning, which the build gives. glibc does not replace `strcpy`, so `strcpy` is reported without the arguments.
+- On macOS, when a source defines `_FORTIFY_SOURCE` itself (`#define _FORTIFY_SOURCE 2`), the replacement happens in that file, and `strcpy` is not reported. The analysis alone also gives a macro redefinition warning (`clang-diagnostic-macro-redefined`). `#ifdef _FORTIFY_SOURCE` also takes the other branch from the build.
 
 `.h` is treated as the package's language ([Configuration files specification](manifest.md#package)).
 

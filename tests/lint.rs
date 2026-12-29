@@ -140,6 +140,41 @@ fn a_source_that_does_not_compile_fails() {
     }
 }
 
+/// `cuno lint` analyses with `_FORTIFY_SOURCE` turned off on macOS, even
+/// where the package defines it, and leaves it as the build has it on
+/// other hosts (`dev-tools.md`, "Target files"). The source stops the
+/// analysis with `#error` when the macro is not as that says.
+///
+/// Mutations, each failing this test:
+/// - give the arguments on Windows or Linux (fails there)
+/// - leave them out of the `.clang-tidy` `cuno lint` runs with, or give
+///   them before the database's own flags (`ExtraArgsBefore`): fails on
+///   macOS alone, where the arguments are given
+#[test]
+fn lint_turns_fortify_off_on_macos_alone() {
+    let check = if cfg!(target_os = "macos") {
+        "#if !defined(_FORTIFY_SOURCE) || _FORTIFY_SOURCE != 0\n#error fortify is on\n#endif\n"
+    } else {
+        "#if _FORTIFY_SOURCE != 2\n#error fortify is not as the build has it\n#endif\n"
+    };
+    for name in compilers() {
+        let run = Project::new()
+            .file(
+                "Cuno.toml",
+                &format!(
+                    "{MANIFEST}\n[build]\ndefines = [\"_FORTIFY_SOURCE=2\"]\n\n\
+                     [lint]\npreset = \"none\"\ndeny = [\"modernize-use-nullptr\"]\n"
+                ),
+            )
+            .file(
+                "src/main.cpp",
+                &format!("{check}int main() {{ return 0; }}\n"),
+            )
+            .cuno(&["lint", "--compiler", name]);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+    }
+}
+
 /// `[lint] rules` makes each rule's checks errors on every compiler here,
 /// MSVC's projects included: a numeric C-style cast (`no-c-casts`), a raw
 /// subscript (`no-unsafe-buffers`, clang's warning given to clang-tidy)
@@ -157,6 +192,8 @@ fn a_source_that_does_not_compile_fails() {
 ///   that reports
 /// - keep `-w` or `/w` in what clang-tidy reads
 /// - count a promoted warning in another file as a compile error
+/// - on macOS, leave the `_FORTIFY_SOURCE` arguments out: the C package's
+///   `strcpy` is then a macro for a builtin, and is not reported
 #[test]
 fn rules_fail_lint_on_every_compiler() {
     for name in compilers() {

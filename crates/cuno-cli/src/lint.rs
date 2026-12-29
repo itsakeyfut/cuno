@@ -74,7 +74,7 @@ pub fn lint(
         shell,
     )?;
     for package in &checked {
-        for warning in cuno_tools::write_editor_files(package.root(), &package.manifest) {
+        for warning in cuno_tools::write_editor_files(package.root(), &package.manifest, host) {
             shell.warning(warning);
         }
     }
@@ -272,7 +272,7 @@ fn analyse(
 
     let scratch = cuno_core::scratch::in_temp(temp, host, "lint", "analyse").map_err(boxed)?;
     let config = scratch.path().join(tidy::FILE);
-    let written = std::fs::write(&config, tidy::clang_tidy_file(&manifest.lint));
+    let written = std::fs::write(&config, tidy::clang_tidy_file(&manifest.lint, host));
     // A rule that is a compiler warning cannot be seen under a flag that
     // turns warnings off, so clang-tidy reads a copy of compile_commands.json
     // without those flags (`docs/en/specs/dev-tools.md`, "rules").
