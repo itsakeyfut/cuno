@@ -2581,11 +2581,17 @@ fn a_dependency_s_module_interface_is_warned_about_and_skipped() {
 /// anything runs, as one in `src/` does (`docs/en/specs/project-layout.md`,
 /// "Target files").
 ///
-/// Mutation: leave out the check of what the rules make; this test fails
-/// (the importer's compile fails instead, with exit code 1).
+/// The error is shown once with any profile: compile_commands.json, which
+/// is described with the dev profile, refuses the same file in the dev
+/// directory, and that is not repeated as a warning.
+///
+/// Mutations, each failing this test:
+/// - leave out the check of what the rules make (the importer's compile
+///   fails instead, with exit code 1)
+/// - compare compile_commands.json's error with the build's as text alone
 #[test]
 fn a_module_interface_a_rule_makes_stops_the_build() {
-    let run = Project::new()
+    let project = Project::new()
         .file(
             "Cuno.toml",
             "[package]\nname = \"rg\"\nversion = \"0.1.0\"\n\n\
@@ -2594,15 +2600,24 @@ fn a_module_interface_a_rule_makes_stops_the_build() {
              outputs = [\"{stem}.ixx\"]\n",
         )
         .file("mods/greet.txt", "export module greet;\n")
-        .file("src/main.cpp", "import greet;\nint main() { return 0; }\n")
-        .cuno(&["build"]);
-    assert_eq!(run.code, Some(3), "{}", run.stderr);
-    assert!(
-        run.stderr
-            .contains("greet.ixx` in `rg` is a C++20 module interface"),
-        "{}",
-        run.stderr
-    );
+        .file("src/main.cpp", "import greet;\nint main() { return 0; }\n");
+    for args in [&["build"][..], &["build", "--release"]] {
+        let run = project.cuno(args);
+        assert_eq!(run.code, Some(3), "{args:?}: {}", run.stderr);
+        assert_eq!(
+            run.stderr
+                .matches("greet.ixx` in `rg` is a C++20 module interface")
+                .count(),
+            1,
+            "{args:?}: {}",
+            run.stderr
+        );
+        assert!(
+            !run.stderr.contains("could not write compile_commands.json"),
+            "{args:?}: {}",
+            run.stderr
+        );
+    }
 }
 
 /// The build's steps run below normal, but the program `cuno run` starts

@@ -7,6 +7,7 @@
 mod ascii;
 mod beside;
 pub mod bundled;
+mod checked;
 mod compdb;
 mod error;
 mod graph;
