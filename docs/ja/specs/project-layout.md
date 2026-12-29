@@ -56,15 +56,19 @@ sources = ["Private"]
 
 - `.c`: C としてコンパイルする。
 - `.cpp` / `.cc` / `.cxx`: C++ としてコンパイルする。
-- `.cppm` / `.ixx` / `.mpp` / `.c++m`（C++20 のモジュールのインターフェース）: cuno はまだビルドしない。`src/` か `tests/` にあれば、ソースを集めるコマンド（`build`、`run`、`check`、`test`、`lint` など）は、何もコンパイルする前にエラー（終了コード 3）で止める。メッセージはそのファイルを示す。
+- `.cppm` / `.ixx` / `.mpp` / `.c++m`（C++20 のモジュールのインターフェース）: cuno はまだビルドしない。パッケージ（ワークスペースのメンバーを含む）の `src/` か `tests/` にあるとき、またはそのパッケージのカスタムルールが作るとき、ソースを集めるコマンド（`build`、`run`、`check`、`test`、`bench`、`lint`、`init`）は、何もコンパイルする前にエラー（終了コード 3）で止める。メッセージはそのファイルとパッケージを示す。
 
   ```
-  error: `src/greet.ixx` is a C++20 module interface, which cuno does not build yet
+  error: `src/greet.ixx` in `modapp` is a C++20 module interface, which cuno does not build yet
   help: move it out of the package's sources; cuno builds .c, .cpp, .cc and .cxx files
   ```
 
   - 理由: 何も言わずに飛ばすと、そのモジュールを `import` するソースのコンパイラのエラー（MSVC なら `C2230: module 'greet' not found`）しか見えず、cuno がモジュールをビルドしないことが分からない（#1124）。
-  - `.cpp` などのソースに `export module` を書いた場合は、ソースを読まないので調べない。コンパイラのエラーで止まる。
+  - `cuno metadata` と IDE のコマンドは、ほかのソースのエラーと同じく、警告してそのパッケージのターゲットなしで続ける。
+  - `compile_commands.json` はワークスペースのすべてのメンバーを含むので、`-p` で選ばなかったメンバーにあっても書かれず、`cuno lint` は止まる。
+  - 依存のパッケージでは、エラーにせず、依存の名前とファイルを示して警告し、そのファイルを飛ばして続ける。依存の `tests/` は、ビルドしないので調べない。
+    - 理由: 依存は、利用者が直せないことがある（Git の依存など）。使わずに置いているだけのファイルで、利用側のビルドを止めないため。
+  - `.cpp` などのソースに `export module` を書いた場合は、ソースを読まないので調べない。そのモジュールを `import` するソースのコンパイルが失敗して止まる。MSVC は、そのファイルのコンパイルでも失敗する。
 
 C と C++ の混在を許す。それぞれの言語のファイルは、`[package]` の `c-std` / `cxx-std` の規格でコンパイルする。書いていない言語は、その言語の既定の規格（C: `c17`、C++: `c++20`）。
 

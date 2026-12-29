@@ -98,6 +98,8 @@ pub enum BuildError {
     /// A C++20 module interface among the sources, which cuno does not
     /// build yet (`docs/en/specs/project-layout.md`, "Target files").
     ModuleInterface {
+        /// The package that holds it.
+        package: String,
         /// The file, as shown (`src/greet.ixx`).
         path: String,
     },
@@ -356,9 +358,9 @@ impl fmt::Display for BuildError {
                 f,
                 "the entry file of `{name}` is in another package: {path} ({package} has its own {manifest})"
             ),
-            BuildError::ModuleInterface { path } => write!(
+            BuildError::ModuleInterface { package, path } => write!(
                 f,
-                "`{path}` is a C++20 module interface, which cuno does not build yet"
+                "`{path}` in `{package}` is a C++20 module interface, which cuno does not build yet"
             ),
             BuildError::CodeDirIsPackage { dir, manifest } => write!(
                 f,

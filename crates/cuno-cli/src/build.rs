@@ -156,12 +156,21 @@ fn runnable<'s>(
     settings: &Settings,
     host: HostOs,
 ) -> Result<&'s ResolvedPackage, Box<dyn CunoError>> {
-    let with_programs: Vec<&ResolvedPackage> = (chosen.iter().copied())
-        .filter(|p| {
-            cuno_build::sources::classify(p.root(), &p.manifest, &settings.target_dir, host)
-                .is_ok_and(|s| !s.bins.is_empty())
-        })
-        .collect();
+    // A member whose sources cannot be classified is an error, not a
+    // member without a program: taken for one, another member would run.
+    let mut with_programs: Vec<&ResolvedPackage> = Vec::new();
+    for &package in chosen {
+        let sources = cuno_build::sources::classify(
+            package.root(),
+            &package.manifest,
+            &settings.target_dir,
+            host,
+        )
+        .map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
+        if !sources.bins.is_empty() {
+            with_programs.push(package);
+        }
+    }
     match with_programs[..] {
         [one] => Ok(one),
         // None has one: return the first, whose build reports the error.
