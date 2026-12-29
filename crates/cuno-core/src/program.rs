@@ -294,6 +294,86 @@ fn running() -> &'static std::sync::Mutex<Vec<rustix::process::Pid>> {
     &RUNNING
 }
 
+/// A build step tied to cuno while it runs: on Windows the step is put in
+/// a job object of its own that ends everything in it if cuno ends first,
+/// however cuno ends (`docs/en/specs/build.md`, "Parallelism and
+/// priority"). Held until the step has been waited for. Dropped, it lets
+/// go without ending anything: what the step left running on purpose
+/// (MSVC's `mspdbsrv.exe` under `/Zi`, a compiler cache's server), which
+/// other steps and other builds may share, keeps running as it did before.
+/// Elsewhere it does nothing (#1171).
+pub struct EndsWithCuno {
+    #[cfg(windows)]
+    job: windows_sys::Win32::Foundation::HANDLE,
+}
+
+impl EndsWithCuno {
+    /// Ties `child` to cuno. A job that cannot be made or joined leaves the
+    /// step running as before, untied.
+    #[allow(unsafe_code)]
+    pub fn of(child: &std::process::Child) -> EndsWithCuno {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            };
+            // SAFETY: a fresh unnamed job with default security; the
+            // handles passed are the job's and `child`'s own, both open.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if !job.is_null() {
+                    set_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+                    AssignProcessToJobObject(job, child.as_raw_handle());
+                }
+                EndsWithCuno { job }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            EndsWithCuno {}
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for EndsWithCuno {
+    /// The kill-on-close limit is taken off before the handle is closed, so
+    /// that closing it ends nothing.
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        if !self.job.is_null() {
+            // SAFETY: the job's own handle, open until here and closed once.
+            unsafe {
+                set_limits(self.job, 0);
+                windows_sys::Win32::Foundation::CloseHandle(self.job);
+            }
+        }
+    }
+}
+
+/// Sets `job`'s basic limits to `flags`.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+unsafe fn set_limits(job: windows_sys::Win32::Foundation::HANDLE, flags: u32) {
+    use windows_sys::Win32::System::JobObjects::{
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+    // SAFETY: the caller's open job handle, and a structure of the size given.
+    unsafe {
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = flags;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&info).cast(),
+            u32::try_from(std::mem::size_of_val(&info)).unwrap_or(u32::MAX),
+        );
+    }
+}
+
 /// A program and what it starts, to be ended together.
 #[cfg(windows)]
 struct Tree {
