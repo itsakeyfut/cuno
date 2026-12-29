@@ -30,6 +30,20 @@ use crate::sources::{self, Bin, Sources};
 use crate::state::Records;
 use crate::toolchain::ReadyFor;
 
+/// The packages compile_commands.json describes when `chosen` are built or
+/// analysed: every member of a workspace, whatever is chosen, else the
+/// chosen package (`docs/en/specs/manifest.md`, "What is shared"). The build
+/// and `cuno lint` both write the file for these.
+pub fn described_members<'a>(
+    settings: &'a cuno_manifest::Settings,
+    chosen: &[&'a ResolvedPackage],
+) -> Vec<&'a ResolvedPackage> {
+    match &settings.workspace {
+        Some(_) => settings.members.iter().collect(),
+        None => chosen.to_vec(),
+    }
+}
+
 /// Writes compile_commands.json in `dir` for `packages`, as every build
 /// writes it, without building. `packages` is either a workspace's members,
 /// all of them whatever is built, each laid out from `dir`, the workspace's

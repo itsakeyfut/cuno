@@ -1494,6 +1494,48 @@ fn a_member_adds_to_a_workspace_profile_and_a_root_profile_is_refused() {
     );
 }
 
+/// `cuno lint` at a workspace's root writes the editors' files in every
+/// member, one with checks and one with none, as the build does
+/// (`docs/en/specs/commands.md`, "`cuno lint`").
+///
+/// Mutation: write `.clang-format` / `.clang-tidy` for the members with
+/// checks alone; this test fails.
+#[test]
+fn lint_writes_the_editors_files_in_every_member() {
+    if compiler().is_none() {
+        return;
+    }
+    let p = Project::new()
+        .file("Cuno.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n")
+        .file(
+            "a/Cuno.toml",
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+        )
+        .file("a/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "b/Cuno.toml",
+            "[package]\nname = \"b\"\nversion = \"0.1.0\"\n\n[lint]\npreset = \"none\"\n",
+        )
+        .file("b/src/main.cpp", "int main() { return 0; }\n");
+    // Member `a`'s analysis needs clang-tidy, so its exit code is not
+    // asserted; the files are written before it runs.
+    let run = cuno_in(&p, ".", &["lint"]);
+    for member in ["a", "b"] {
+        for file in [".clang-format", ".clang-tidy"] {
+            assert!(
+                p.path().join(member).join(file).is_file(),
+                "{member}/{file} not written: {}",
+                run.stderr
+            );
+        }
+    }
+    assert!(
+        p.path().join("compile_commands.json").is_file(),
+        "{}",
+        run.stderr
+    );
+}
+
 /// The commands that read a workspace's members and build nothing (`cuno
 /// fmt`, `cuno clean --profile`) refuse a member's misspelt key from the
 /// root, as the build does, and warn once of a key close to none

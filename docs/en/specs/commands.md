@@ -590,7 +590,7 @@ With `--fix`, sources are analyzed one at a time. A finding it fixed is shown bu
 
 A source that `--fix` could not write (read-only, for example) is reported as `error: could not lint`.
 
-When no check is enabled (`preset = "none"` and `warn` / `deny` are both empty), clang-tidy is not run; the following warning is printed, and the exit code is 0.
+When no check is enabled (`preset = "none"` and `warn` / `deny` are both empty), clang-tidy is not run; the following warning is printed, and the exit code is 0. The files for editors (`.clang-format`, `.clang-tidy` and compile_commands.json) are still written for every chosen package, as when there are checks ([Build specification](build.md#output)). Custom rules run too, as when there are checks. So when the compiler cannot be prepared, when the build refuses a setting, or when a rule fails, it is the same error as when there are checks. clang-tidy is not looked for. When compile_commands.json cannot be written, it is only a warning, as for the build, because clang-tidy, which reads it, is not run.
 
 ```text
 warning: no checks are enabled ([lint] preset = "none" and no warn / deny); nothing was analysed

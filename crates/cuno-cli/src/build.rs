@@ -337,12 +337,7 @@ pub fn build(
             shell.warning(warning);
         }
     }
-    // compile_commands.json describes every member of a workspace,
-    // whatever is built (`docs/en/specs/manifest.md`, "What is shared").
-    let described: Vec<&ResolvedPackage> = match &settings.workspace {
-        Some(_) => settings.members.iter().collect(),
-        None => chosen.clone(),
-    };
+    let described = pipeline::described_members(&settings, &chosen);
     // An earlier run's report is removed before anything is built, so a
     // failed build or a stopped run does not leave one that looks current
     // (`testing.md`, "JUnit report"). A file that cannot be removed is
