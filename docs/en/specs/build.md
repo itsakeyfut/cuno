@@ -152,6 +152,7 @@ Reason:
   - A header that `__has_include` did not find, created later. No file was read, so there is no name to check.
   - A header read through a name that leaves a search directory with `..`, such as `#include "../common/x.h"`, when a same-named header is created where the search finds it first. The names checked are relative paths inside a search directory; a name with `..` is not checked.
   - A file added later to the compiler's own directories (`INCLUDE`, or the directory of the headers that ship with Clang). These are not among the places checked. An update of the toolset or the SDK changes the value of `INCLUDE`, and an update of Clang changes the compiler's version, so either shows up as a different command line.
+  - A file read by inline assembly's `.incbin` is changed. It does not appear in the compiler's dependency file, so it is not recorded as an input. To embed a file's content in the program, use `#embed` (MSVC's cl does not support it) or a [custom rule](#custom-rules) that generates a source or header from the file, and its changes are picked up.
 
 The records are kept inside the output directory (`target/<profile name>/`). Their format is cuno's own and not meant for users to read. A record from another cuno version, or one that cannot be read, is treated as absent (the step runs).
 
