@@ -2515,6 +2515,74 @@ fn the_program_cuno_run_starts_runs_at_normal_priority() {
     assert_eq!(run.stdout.trim(), "32");
 }
 
+/// On Windows a build step, and what it starts, ends when cuno is killed,
+/// so it cannot keep its output open against the next build or write it
+/// later (`docs/en/specs/build.md`, "Parallelism and priority"; #1122).
+/// The step is a rule whose command writes its process id and sleeps; the
+/// test kills cuno once the id is there.
+///
+/// Mutation: leave out `end_with_cuno` in the engine's `run`, or give the
+/// job no `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; this test fails.
+#[test]
+#[cfg(windows)]
+fn a_step_ends_when_cuno_is_killed() {
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"powershell\", \"-NoProfile\", \"-Command\", \
+             \"$PID | Out-File -Encoding ascii step.pid; Start-Sleep 60\"]\n\
+             outputs = [\"{stem}.out\"]\n",
+        )
+        .file("data/a.txt", "x")
+        .file("src/main.c", "int main(void) { return 0; }\n");
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    command
+        .arg("build")
+        .current_dir(project.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    support::hermetic(&mut command, std::env::vars_os().map(|(name, _)| name));
+    command.env("CUNO_HOME", project.home());
+    let mut cuno = command.spawn().expect("cuno should start");
+    let file = project.path().join("step.pid");
+    let started = std::time::Instant::now();
+    let pid = loop {
+        if let Some(pid) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+        {
+            break pid;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the step did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    cuno.kill().unwrap();
+    let _ = cuno.wait();
+    let alive = |pid: u32| {
+        let list = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&list.stdout).contains(&format!("\"{pid}\""))
+    };
+    let killed = std::time::Instant::now();
+    while alive(pid) && killed.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let left = alive(pid);
+    if left {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .output();
+    }
+    assert!(!left, "the step was left running after cuno was killed");
+}
+
 /// An MSVC dev build links its executable incrementally, beside a `.ilk`,
 /// and a `kind = "shared"` package's DLL in full, with its own `.ilk` name,
 /// so the DLL's link neither shares nor deletes the executable's: the

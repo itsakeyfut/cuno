@@ -41,6 +41,13 @@ The build steps (compiling, linking, archiving, a recipe's CMake, a custom rule'
 - No priority above normal is offered.
   - Reason: raised, the build would run before the application the user is working in and stall it. On Linux and macOS, raising a process above normal needs administrator rights.
 
+On Windows, the build's steps (the same ones as above) and the programs they start end when cuno ends. This holds when cuno is killed from Task Manager or with `Stop-Process` too.
+
+- Reason: a compiler left running kept its output open, so the next build could not write it and failed (cl's `C1083 ... Permission denied`). A compiler left running that writes its output later can also overwrite what the next build made with old content (#1122).
+- The user's programs (those `cuno run` and `cuno test` run) are not included.
+- The `mspdbsrv.exe` that cl starts when `[build.msvc] flags` has `/Zi` is a program a step started, so it ends with cuno too. It ends when cuno ends, not when its step does, so it does not end during the build while other steps use it.
+- On Linux and macOS, when cuno is ended with `SIGKILL`, the steps that were running are left running.
+
 ### Deciding what changed
 
 For each step (compiling one source, linking one executable), cuno records the following, as of when the step last succeeded.

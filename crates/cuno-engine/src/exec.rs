@@ -149,12 +149,18 @@ fn gnu_quoted(arg: &[u16], out: &mut Vec<u16>) {
 impl Spawner for SystemSpawner {
     fn run(&self, step: &Step, env: &Env, cwd: &Path) -> io::Result<Output> {
         let mut command = command(step, cwd, self.priority);
-        let output = command
+        // Spawned rather than `output()`, so that the child can be tied to
+        // cuno before it is waited for.
+        let child = command
             .env_clear()
             .envs(env.vars())
             .current_dir(cwd)
             .stdin(Stdio::null())
-            .output()?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        cuno_core::program::end_with_cuno(&child);
+        let output = child.wait_with_output()?;
         Ok(Output {
             success: output.status.success(),
             stdout: output.stdout,
@@ -181,6 +187,7 @@ impl Spawner for SystemSpawner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
+        cuno_core::program::end_with_cuno(&child);
         let mut stderr = child.stderr.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         // Standard error is read on its own thread, so a child that fills

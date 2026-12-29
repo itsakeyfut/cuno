@@ -120,6 +120,7 @@ impl SystemRunner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
+        cuno_core::program::end_with_cuno(&child);
         let timed_out = || {
             io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -273,6 +274,87 @@ mod tests {
             std::thread::sleep(Duration::from_secs(3));
             std::fs::write(marker, "finished").unwrap();
         }
+    }
+
+    /// Writes its process id to `CUNO_PID_FILE`, then sleeps a minute.
+    #[test]
+    #[ignore]
+    fn writes_its_id_and_sleeps() {
+        if let Some(file) = std::env::var_os("CUNO_PID_FILE") {
+            std::fs::write(file, std::process::id().to_string()).unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    /// Runs [`writes_its_id_and_sleeps`] through a [`SystemRunner`], as cuno
+    /// runs clang-tidy, so that the test can kill this process mid-run.
+    #[test]
+    #[ignore]
+    fn runs_a_sleeper_through_the_runner() {
+        if std::env::var_os("CUNO_RUN_SLEEPER").is_some() {
+            let env = Env::from_process();
+            let _ = run_helper(
+                SystemRunner::new(),
+                "run::tests::writes_its_id_and_sleeps",
+                &env,
+            );
+        }
+    }
+
+    /// On Windows a tool the runner started ends when the process that
+    /// started it is killed (`docs/en/specs/build.md`, "Parallelism and
+    /// priority"; #1122).
+    ///
+    /// Mutation: leave out `end_with_cuno` in `SystemRunner::wait`; this
+    /// test fails.
+    #[test]
+    #[cfg(windows)]
+    fn a_tool_ends_when_its_runner_is_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tool.pid");
+        let (program, args) = helper("run::tests::runs_a_sleeper_through_the_runner");
+        let mut middle = Command::new(program)
+            .args(args)
+            .env("CUNO_RUN_SLEEPER", "1")
+            .env("CUNO_PID_FILE", &file)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let pid = loop {
+            if let Some(pid) = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| t.trim().parse::<u32>().ok())
+            {
+                break pid;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "the tool did not start"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        middle.kill().unwrap();
+        let _ = middle.wait();
+        let alive = |pid: u32| {
+            let list = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&list.stdout).contains(&format!("\"{pid}\""))
+        };
+        let killed = Instant::now();
+        while alive(pid) && killed.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let left = alive(pid);
+        if left {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/PID", &pid.to_string()])
+                .output();
+        }
+        assert!(!left, "the tool was left running");
     }
 
     /// Starts [`sleeps_then_marks`] with this process's stdout, then exits at
