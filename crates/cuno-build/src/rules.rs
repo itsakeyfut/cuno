@@ -425,16 +425,17 @@ fn rule_error(rule: &Rule, message: String, help: &str) -> BuildError {
     }))
 }
 
-/// The dev build's rules: the package's own steps and where they write,
+/// A package's rules for one profile: its own steps and where they write,
 /// and those of the dependencies allowed to run theirs.
-pub(crate) struct DevRules<'p> {
+pub(crate) struct PackageRules<'p> {
     pub(crate) steps: Vec<Step>,
     pub(crate) gen_dir: PathBuf,
     pub(crate) dependencies: Vec<DependencyRules<'p>>,
 }
 
-/// The dev build's rule steps and where they write: what compile_commands.json
-/// describes, whatever profile is built, and what `cuno lint` runs.
+/// The dev build's rule steps and where they write, whatever profile is
+/// built: what `cuno ide vs` and `cuno metadata` describe and `cuno lint`
+/// runs.
 pub(crate) fn dev_rules<'p>(
     package: &'p ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
@@ -442,7 +443,7 @@ pub(crate) fn dev_rules<'p>(
     target: Target,
     programs: Programs<'_>,
     members: &[PathBuf],
-) -> Result<DevRules<'p>, BuildError> {
+) -> Result<PackageRules<'p>, BuildError> {
     planned(
         package,
         target_dir,
@@ -469,7 +470,7 @@ pub(crate) fn planned<'p>(
     target: Target,
     programs: Programs<'_>,
     members: &[PathBuf],
-) -> Result<DevRules<'p>, BuildError> {
+) -> Result<PackageRules<'p>, BuildError> {
     let (root, manifest) = (package.root(), &package.manifest);
     let dependencies = dependency_rules(
         package, target_dir, profile, host, target, programs, members,
@@ -486,7 +487,7 @@ pub(crate) fn planned<'p>(
         programs,
         host,
     )?;
-    Ok(DevRules {
+    Ok(PackageRules {
         steps,
         gen_dir,
         dependencies,
@@ -515,7 +516,7 @@ impl DependencyRules<'_> {
 /// `package`'s own `[dependencies]`, and one that is not stops any command
 /// before anything runs, a check's or a lint's included, which build no
 /// dependency (`build.md`, "Custom rules", "A dependency's rules").
-pub(crate) fn dependency_rules<'p>(
+fn dependency_rules<'p>(
     package: &'p ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
     profile: Profile,

@@ -1,9 +1,10 @@
-//! The one step before a package is planned, for every path that plans it:
-//! its settings checked ([`crate::preflight`]), its dependencies' rules and
-//! its own planned, and its sources accepted with what the rules make
-//! (`docs/en/specs/build.md`, "Custom rules"). What differs between the
-//! paths is a `match` on [`Planning`], so a new check does not compile until
-//! each path decides.
+//! The one step before a package is planned, shared by the build and by
+//! compile_commands.json (which `cuno lint` writes): its settings checked
+//! ([`crate::preflight`]), its dependencies' rules and its own planned, and
+//! its sources accepted with what the rules make. A check added here
+//! applies to both. Where they differ (the profile, how a rule's program is
+//! taken) is a `match` on [`Planning`], so a new path does not compile
+//! until it answers each.
 
 use std::path::PathBuf;
 
@@ -14,7 +15,7 @@ use cuno_toolchain::select::Selected;
 
 use crate::BuildError;
 use crate::preflight::{Preflight, preflight};
-use crate::rules::{DevRules, Programs};
+use crate::rules::{PackageRules, Programs};
 use crate::sources::{self, Sources};
 
 /// Which path is planning a package.
@@ -27,9 +28,9 @@ pub(crate) enum Planning<'a> {
         /// The environment a rule's program is looked for in.
         rule_env: &'a crate::toolchain::RuleEnv<'a>,
     },
-    /// What editors are told (compile_commands.json, `cuno lint`): the dev
-    /// profile, a rule's program taken as written and not looked for
-    /// (`docs/en/specs/commands.md`, "`cuno ide vs`").
+    /// What compile_commands.json describes: the dev profile
+    /// (`docs/en/specs/build.md`, "Output"), a rule's program taken as
+    /// written and not looked for ([`Programs::Written`]).
     Editors,
 }
 
@@ -55,7 +56,7 @@ impl<'a> Planning<'a> {
 /// and its dependencies', and its sources with what the rules make.
 pub(crate) struct Checked<'p> {
     pub(crate) preflight: Preflight,
-    pub(crate) rules: DevRules<'p>,
+    pub(crate) rules: PackageRules<'p>,
     pub(crate) sources: Sources,
 }
 
@@ -112,11 +113,12 @@ mod tests {
     use super::*;
 
     /// A build is planned with its own profile and finds a rule's program;
-    /// what editors are told is the dev profile, a rule's program taken as
-    /// written (`docs/en/specs/commands.md`, "`cuno ide vs`").
+    /// compile_commands.json is described with the dev profile, a rule's
+    /// program taken as written (`docs/en/specs/build.md`, "Output").
     ///
-    /// Mutation: give `Editors` the found programs or the build's profile, or
-    /// a build the written programs; this test fails.
+    /// Mutations, each failing this test:
+    /// - give `Editors` `Profile::RELEASE`
+    /// - give `Build` `Profile::DEV`, or `Programs::Written`
     #[test]
     fn each_planning_takes_its_profile_and_programs() {
         let env = cuno_core::Env::from_pairs(std::iter::empty(), cuno_core::NameCase::Sensitive);

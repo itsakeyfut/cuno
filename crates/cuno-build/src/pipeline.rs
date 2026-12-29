@@ -25,7 +25,7 @@ use crate::graph::{
 use crate::input::{compile_settings, editor_settings};
 use crate::layout::{self, Layout};
 use crate::preflight::Preflight;
-use crate::rules::{DevRules, RanRules, dev_rules, include_generated_dirs};
+use crate::rules::{PackageRules, RanRules, dev_rules, include_generated_dirs};
 use crate::sources::{self, Bin, Sources};
 use crate::state::Records;
 use crate::toolchain::ReadyFor;
@@ -96,7 +96,7 @@ fn compile_commands(
         // Described with the dev profile (build.md, "Output"), refused
         // where a build with it would be.
         let crate::checked::Checked {
-            preflight: checked,
+            preflight,
             rules,
             sources,
         } = crate::checked::checked(
@@ -122,7 +122,7 @@ fn compile_commands(
         }
         editors.append(
             editor_graph(
-                package, &checked, target_dir, host, target, tool, bundled, &sources, &generated,
+                package, &preflight, target_dir, host, target, tool, bundled, &sources, &generated,
                 dir,
             )
             .map_err(named)?,
@@ -196,7 +196,7 @@ pub fn sanitizer_refusal_of(
 
 /// A package's dev rules as an editor's files describe them, its own and
 /// those of the dependencies allowed to run theirs: planned, not run.
-pub struct EditorRules<'p>(DevRules<'p>);
+pub struct EditorRules<'p>(PackageRules<'p>);
 
 /// `package`'s [`EditorRules`]. The rules' programs are not looked for
 /// (`docs/en/specs/commands.md`, "`cuno ide vs`"); any other reason a rule
@@ -347,13 +347,13 @@ pub fn run_rules(
 /// What compile_commands.json describes of `package`: the sources the
 /// build accepts, what its rules make among them, with the same settings
 /// whatever is built (`editor_settings`), laid out from `runs_in`, where
-/// the build's steps run. `checked` holds what the package's settings
+/// the build's steps run. `preflight` holds what the package's settings
 /// allow, as the build checks them.
 // The host and the target are separate parameters (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 fn editor_graph(
     package: &ResolvedPackage,
-    checked: &Preflight,
+    preflight: &Preflight,
     target_dir: &cuno_manifest::OutputDir,
     host: HostOs,
     target: Target,
@@ -383,7 +383,7 @@ fn editor_graph(
             mode: Mode::Compile,
         },
     );
-    let pch_header = checked.pch_header();
+    let pch_header = preflight.pch_header();
     // `benches/` too, which `cuno bench` builds (build.md, "Output").
     let benches: Vec<crate::sources::Source> = crate::sources::bench_executables(root, host)?
         .into_iter()
@@ -877,13 +877,10 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     } = *request;
     let (root, manifest) = (package.root(), &package.manifest);
     let tool = &request.toolchain;
-    // Its settings, its rules and its dependencies', and its sources, in
-    // one step shared with what editors are told (`build.md`, "Custom
-    // rules").
     let crate::checked::Checked {
-        preflight: checked,
+        preflight,
         rules:
-            crate::rules::DevRules {
+            crate::rules::PackageRules {
                 steps: rule_steps,
                 gen_dir,
                 dependencies: dependency_rules,
@@ -1120,7 +1117,7 @@ fn plan(request: &Request<'_>, shell: &mut Shell) -> Result<Planned, BuildError>
     let inputs = link_inputs(request.package, &built, request);
     inputs.add_to(&mut link.build);
     let unity = manifest.unity(cuno_manifest::Os::from(target.os()), profile);
-    let pch_header = checked.pch_header();
+    let pch_header = preflight.pch_header();
     let mut unmatched: Option<Vec<cuno_manifest::UnityExclude>> = None;
     for products in products {
         let offset = graph.steps.len();
@@ -1995,6 +1992,23 @@ fn show_compile_commands(
         Err(BuildError::InMember { error, .. }) => Some(error.to_string()),
         _ => None,
     };
+    // A module interface a rule makes is refused for the file's dev profile
+    // and for the build's; the two name the same file in each profile's
+    // directory, and are one reason.
+    let module = |error: &BuildError| match error {
+        BuildError::ModuleInterface { package, .. } => Some(package.clone()),
+        BuildError::InMember { error, .. } => match error.as_ref() {
+            BuildError::ModuleInterface { package, .. } => Some(package.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let (Err(file), Some(reported)) = (&written, reported)
+        && module(file).is_some()
+        && module(file) == module(reported)
+    {
+        return;
+    }
     let written = written.map_err(|e| e.to_string());
     if let Err(e) = written.and_then(|written| written.map_err(|e| e.to_string()))
         && reported.is_none_or(|reported| {
