@@ -502,13 +502,16 @@ pub(crate) fn vs(
     };
     // Only a file cuno wrote is written again; one without its mark belongs
     // to the user and is kept.
-    let mut write = |path: PathBuf, text: String| -> Result<(), Box<dyn CunoError>> {
+    // Whether it wrote: a file it may not write is warned about, and is not
+    // reported as generated.
+    let mut write = |path: PathBuf, text: String| -> Result<bool, Box<dyn CunoError>> {
         let marked = |held: &str| held.lines().take(3).any(|l| l.contains(MARK));
         if let Err(warning) = super::may_write(&path, &shown(&path), &marked) {
             warnings.push(warning);
-            return Ok(());
+            return Ok(false);
         }
-        std::fs::write(&path, text).map_err(|e| unwritable(&path, e))
+        std::fs::write(&path, text).map_err(|e| unwritable(&path, e))?;
+        Ok(true)
     };
     for project in &projects {
         write(
@@ -528,7 +531,7 @@ pub(crate) fn vs(
     // directory (`commands.md`, "`cuno ide vs`").
     let solution = root.join(format!("{name}.sln"));
     let from_root = windows(dir.strip_prefix(&root).unwrap_or(&dir));
-    write(solution.clone(), sln(&projects, &from_root))?;
+    let generated = write(solution.clone(), sln(&projects, &from_root))?;
     // Through its projects it names this machine's cuno, so it should not
     // be committed.
     let unignored = unignored(&root, &name);
@@ -542,7 +545,9 @@ pub(crate) fn vs(
         shell.warning(warning);
         shell.help("add /*.sln to .gitignore");
     }
-    shell.status("Generated", shown(&solution));
+    if generated {
+        shell.status("Generated", shown(&solution));
+    }
     Ok(0)
 }
 

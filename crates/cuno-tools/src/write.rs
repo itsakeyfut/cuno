@@ -114,6 +114,18 @@ pub fn marked(path: &Path, marked: &dyn Fn(&str) -> bool) -> Result<(), Refusal>
     }
 }
 
+/// Whether cuno may write files in `path`, a directory of the project that
+/// it makes when it is absent (`.vscode`): not a link, since one could lead
+/// outside the project (`docs/en/specs/commands.md`, "`cuno ide vscode`").
+/// Anything else that is not a directory is left for making the directory
+/// to report.
+pub fn directory(path: &Path) -> Result<(), Refusal> {
+    match kind(path)? {
+        Some(kind) if kind.is_symlink() => Err(Refusal::Link),
+        _ => Ok(()),
+    }
+}
+
 /// Whether cuno may create `path` as a new file (`cuno init`): only when
 /// nothing is there, not even a link (`docs/en/specs/commands.md`, "`cuno
 /// init [path]`"). The caller creates it so that it fails rather than
@@ -148,7 +160,7 @@ mod tests {
     ///
     /// Mutations, each failing this test:
     /// - read a byte order mark as part of the text
-    /// - write over a file that is not UTF-8
+    /// - write over a file that is not UTF-8, even one with the mark
     /// - accept a directory, or call it the user's
     #[test]
     fn a_marked_file_is_written_over_and_any_other_kept() {
@@ -168,6 +180,11 @@ mod tests {
         ));
         assert!(matches!(
             marked(&file("cp932", b"\x82\xa0{}"), &ours),
+            Err(Refusal::HandWritten)
+        ));
+        // Marked, but not UTF-8 after the mark: not text cuno wrote.
+        assert!(matches!(
+            marked(&file("marked-cp932", b"// mark\n\x82\xa0"), &ours),
             Err(Refusal::HandWritten)
         ));
         assert!(matches!(
@@ -236,11 +253,13 @@ mod tests {
         ));
     }
 
-    /// A link is refused by both, whatever it names, even a directory of
-    /// the package. A junction stands in for a link: it is one to the file
-    /// system, and any account can make it.
+    /// A link is refused by every check, whatever it names, even a directory
+    /// of the package; a directory that is not a link may be written in. A
+    /// junction stands in for a link: it is one to the file system, and any
+    /// account can make it.
     ///
-    /// Mutation: follow a link to see what it names; this test fails.
+    /// Mutation: follow a link to see what it names, in any of the checks;
+    /// this test fails.
     #[cfg(windows)]
     #[test]
     fn a_link_is_never_written() {
@@ -257,6 +276,9 @@ mod tests {
         assert!(made.status.success(), "{made:?}");
         assert!(matches!(code(&link, &|_| true), Err(Refusal::Link)));
         assert!(matches!(generated(&link, MARKER), Err(Refusal::Link)));
+        assert!(matches!(marked(&link, &|_| true), Err(Refusal::Link)));
+        assert!(matches!(directory(&link), Err(Refusal::Link)));
+        assert!(directory(&real).is_ok());
         std::fs::remove_dir(&link).unwrap();
     }
 }

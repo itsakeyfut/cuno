@@ -1265,6 +1265,13 @@ Writes VS Code's `.vscode/tasks.json` and `.vscode/launch.json` to the project (
   ```
 
   - Reason: a symbolic link may lead outside the project.
+- When `.vscode` itself is a symbolic link (a junction on Windows included), nothing is written in it, and a warning is given. The output directory (`target/`) is written even when it is a symbolic link, since a setting can put it elsewhere.
+
+  ```text
+  warning: could not write .vscode: it is a link, which cuno does not write through
+  ```
+
+  - Reason: so that cuno writes nothing outside the project even when a repository holds `.vscode` as a symbolic link leading outside.
 
 ## Output
 

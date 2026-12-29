@@ -264,6 +264,12 @@ pub(crate) fn vscode(
         .or_else(|| settings.project.as_ref().map(|p| p.root().to_owned()))
         .expect("in a project or a workspace");
     let dir = root.join(".vscode");
+    // A linked `.vscode` could lead outside the project: nothing is written
+    // in it (`commands.md`, "`cuno ide vscode`").
+    if let Err(refusal) = cuno_tools::write::directory(&dir) {
+        shell.warning(format!("could not write .vscode: {refusal}"));
+        return Ok(0);
+    }
     std::fs::create_dir_all(&dir).map_err(|e| {
         Box::new(IdeError::Unwritable {
             path: dir.clone(),

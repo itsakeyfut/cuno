@@ -1265,6 +1265,13 @@ VS Code の `.vscode/tasks.json` と `.vscode/launch.json` を、プロジェク
   ```
 
   - 理由: シンボリックリンクの先はプロジェクトの外かもしれない。
+- `.vscode` そのものがシンボリックリンク（Windows のジャンクションを含む）なら、その中には何も書かず、警告する。出力先（`target/`）は、設定で別の場所に置けるので、シンボリックリンクでも書く。
+
+  ```text
+  warning: could not write .vscode: it is a link, which cuno does not write through
+  ```
+
+  - 理由: リポジトリが `.vscode` を外へのシンボリックリンクとして持っていても、プロジェクトの外に書かないため。
 
 ## 出力
 
