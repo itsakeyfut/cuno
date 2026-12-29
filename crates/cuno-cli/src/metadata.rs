@@ -218,25 +218,10 @@ fn package(
         let members: Vec<_> = (settings.members.iter())
             .map(|m| m.root().to_owned())
             .collect();
-        // Rules that cannot be planned (a dependency's rules not allowed, an
-        // input not found) leave their outputs out of the count; the
-        // package's shape is still reported. The build refuses such rules
-        // (`commands.md`, "`cuno metadata`").
-        let generated = cuno_build::pipeline::dev_generated_sources(
-            resolved,
-            &settings.target_dir,
-            host,
-            target,
-            &members,
-        )
-        .unwrap_or_default();
-        let accepted = cuno_build::sources::accepted(
-            resolved.root(),
-            manifest,
-            &settings.target_dir,
-            host,
-            generated,
-        );
+        // The sources the build's planning accepts, with rules that cannot
+        // be planned left out (`commands.md`, "`cuno metadata`").
+        let accepted =
+            cuno_build::checked::described(resolved, &settings.target_dir, host, target, &members);
         match accepted {
             Ok(sources) => Some(sources),
             Err(error) => {
@@ -338,13 +323,7 @@ fn library(
     layout: &dyn Fn(Profile) -> Layout,
     target: Target,
 ) -> TargetInfo {
-    // cuno names the files of what it compiles itself; a library CMake
-    // builds is named by its recipe's `links`, and an installed one is not
-    // built by cuno at all.
-    let compiled = match package {
-        PackageKind::Sources | PackageKind::Listed(_) => true,
-        PackageKind::Recipe(_) | PackageKind::HeaderOnly | PackageKind::Installed => false,
-    };
+    let compiled = cuno_build::pipeline::compiled_by_cuno(package);
     let outputs = match (lib, kind) {
         _ if !compiled => BTreeMap::new(),
         (LibKind::HeaderOnly, _) | (_, None) => BTreeMap::new(),

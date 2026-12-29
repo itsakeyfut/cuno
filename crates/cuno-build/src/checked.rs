@@ -1,9 +1,9 @@
 //! The one step before a package is planned, shared by the build and by
 //! compile_commands.json (which `cuno lint` writes): its settings checked
-//! ([`crate::preflight`]), its dependencies' rules and its own planned, and
+//! (`preflight`), its dependencies' rules and its own planned, and
 //! its sources accepted with what the rules make. A check added here
 //! applies to both. Where they differ (the profile, how a rule's program is
-//! taken) is a `match` on [`Planning`], so a new path does not compile
+//! taken) is a `match` on `Planning`, so a new path does not compile
 //! until it answers each.
 
 use std::path::PathBuf;
@@ -32,6 +32,12 @@ pub(crate) enum Planning<'a> {
     /// (`docs/en/specs/build.md`, "Output"), a rule's program taken as
     /// written and not looked for ([`Programs::Written`]).
     Editors,
+    /// What `cuno metadata` and the ide commands describe: as `Editors`,
+    /// except that rules that cannot be planned (a dependency's rules not
+    /// allowed, an input not found) are left out rather than refused, so
+    /// the package's shape is still described (`docs/en/specs/commands.md`,
+    /// "`cuno metadata`").
+    Describe,
 }
 
 impl<'a> Planning<'a> {
@@ -39,7 +45,7 @@ impl<'a> Planning<'a> {
     fn profile(self) -> Profile {
         match self {
             Planning::Build { profile, .. } => profile,
-            Planning::Editors => Profile::DEV,
+            Planning::Editors | Planning::Describe => Profile::DEV,
         }
     }
 
@@ -47,7 +53,7 @@ impl<'a> Planning<'a> {
     fn programs(self) -> Programs<'a> {
         match self {
             Planning::Build { rule_env, .. } => Programs::Found(rule_env),
-            Planning::Editors => Programs::Written,
+            Planning::Editors | Planning::Describe => Programs::Written,
         }
     }
 }
@@ -76,19 +82,66 @@ pub(crate) fn checked<'p>(
     target: Target,
     members: &[PathBuf],
 ) -> Result<Checked<'p>, BuildError> {
+    let preflight = preflight(selected, target, package, planning.profile())?;
+    let (rules, sources) = rules_and_sources(package, planning, target_dir, host, target, members)?;
+    Ok(Checked {
+        preflight,
+        rules: rules.expect("only `Describe` leaves rules out"),
+        sources,
+    })
+}
+
+/// The sources `cuno metadata` and the ide commands describe of `package`:
+/// those `checked` accepts, without the settings' checks, which need the
+/// compiler they are built with and which only a build refuses, and with
+/// rules that cannot be planned left out (`docs/en/specs/commands.md`,
+/// "`cuno metadata`"). `members` are the workspace's members, by root.
+pub fn described(
+    package: &ResolvedPackage,
+    target_dir: &cuno_manifest::OutputDir,
+    host: HostOs,
+    target: Target,
+    members: &[PathBuf],
+) -> Result<Sources, BuildError> {
+    rules_and_sources(
+        package,
+        Planning::Describe,
+        target_dir,
+        host,
+        target,
+        members,
+    )
+    .map(|(_, sources)| sources)
+}
+
+/// `package`'s rules and its dependencies', a module interface they make
+/// refused, and its sources accepted with what they make: the part of
+/// [`checked`] every path shares. `None` for the rules where `Describe`
+/// left out rules that cannot be planned.
+fn rules_and_sources<'p>(
+    package: &'p ResolvedPackage,
+    planning: Planning<'_>,
+    target_dir: &cuno_manifest::OutputDir,
+    host: HostOs,
+    target: Target,
+    members: &[PathBuf],
+) -> Result<(Option<PackageRules<'p>>, Sources), BuildError> {
     let (root, manifest) = (package.root(), &package.manifest);
-    let profile = planning.profile();
-    let preflight = preflight(selected, target, package, profile)?;
-    let rules = crate::rules::planned(
+    let planned = crate::rules::planned(
         package,
         target_dir,
-        profile,
+        planning.profile(),
         host,
         target,
         planning.programs(),
         members,
-    )?;
-    if let Some(path) = crate::rules::generated_module_interface(&rules.steps) {
+    );
+    let rules = match planning {
+        Planning::Build { .. } | Planning::Editors => Some(planned?),
+        Planning::Describe => planned.ok(),
+    };
+    let steps = rules.as_ref().map_or(&[][..], |rules| &rules.steps[..]);
+    if let Some(path) = crate::rules::generated_module_interface(steps) {
         return Err(BuildError::ModuleInterface {
             package: manifest.package.name.clone(),
             path: sources::shown(root, path),
@@ -99,13 +152,9 @@ pub(crate) fn checked<'p>(
         manifest,
         target_dir,
         host,
-        crate::rules::generated_sources(&rules.steps),
+        crate::rules::generated_sources(steps),
     )?;
-    Ok(Checked {
-        preflight,
-        rules,
-        sources,
-    })
+    Ok((rules, sources))
 }
 
 #[cfg(test)]
@@ -117,7 +166,7 @@ mod tests {
     /// program taken as written (`docs/en/specs/build.md`, "Output").
     ///
     /// Mutations, each failing this test:
-    /// - give `Editors` `Profile::RELEASE`
+    /// - give `Editors` or `Describe` `Profile::RELEASE`
     /// - give `Build` `Profile::DEV`, or `Programs::Written`
     #[test]
     fn each_planning_takes_its_profile_and_programs() {
@@ -131,5 +180,7 @@ mod tests {
         assert!(matches!(build.programs(), Programs::Found(_)));
         assert_eq!(Planning::Editors.profile(), Profile::DEV);
         assert!(matches!(Planning::Editors.programs(), Programs::Written));
+        assert_eq!(Planning::Describe.profile(), Profile::DEV);
+        assert!(matches!(Planning::Describe.programs(), Programs::Written));
     }
 }
