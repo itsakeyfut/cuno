@@ -133,7 +133,7 @@ For what `-fuse-ld` means, see [GCC's link options](https://gcc.gnu.org/onlinedo
 
 Build steps (compiling, linking, archiving, CMake for recipes, custom rule commands, and clang-tidy in `cuno lint`) now run at a lower priority than normal. Even when a build uses up the CPU, the OS runs the app you are working in first, so your editor and browser do not freeze. When nothing else is going on, the build uses up the CPU, so it is hardly any slower (64 seconds became 65 seconds for a clean build of 1,000 sources).
 
-To go back to normal priority, write it in the project's `.cuno/config.toml` or in your user-level `~/.cuno/config.toml`. It is a per-machine setting, so writing it in `Cuno.toml` has no effect (cuno prints an `unknown key` warning).
+To go back to normal priority, add the following to the project's `.cuno/config.toml` or your user-level `~/.cuno/config.toml`. It is a per-machine setting, so writing it in `Cuno.toml` has no effect (cuno prints an `unknown key` warning).
 
 ```toml
 [build]
