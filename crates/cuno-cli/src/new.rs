@@ -1175,7 +1175,7 @@ version = \"0.1.0\"
         shell.status("Imported", format!("{file} into [{table}]"));
     }
     if !imported.is_empty() {
-        for warning in cuno_tools::write_editor_files(&dir, &manifest) {
+        for warning in cuno_tools::write_editor_files(&dir, &manifest, host) {
             shell.warning(warning);
         }
     }

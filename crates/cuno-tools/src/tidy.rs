@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use cuno_core::Env;
+use cuno_core::{Env, HostOs};
 use cuno_manifest::{Lint, LintPreset, LintRule};
 use cuno_toolchain::Runner;
 
@@ -84,10 +84,18 @@ pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
     }
 }
 
-/// The compiler arguments clang-tidy is given for `lint`'s rules: the
-/// warnings a rule's `clang-diagnostic-*` check needs turned on.
-pub fn extra_args(lint: &Lint) -> Vec<&'static str> {
+/// The compiler arguments clang-tidy is given for `lint` on `host`:
+/// `_FORTIFY_SOURCE` turned off on macOS, then the warnings a rule's
+/// `clang-diagnostic-*` check needs turned on. Under the macOS SDK a C
+/// source's `strcpy` is otherwise a macro for a builtin, which the checks
+/// that report `strcpy` do not report. Elsewhere fortify is left as the
+/// build has it: glibc gives `read` and others `warn_unused_result` only
+/// under fortify (`docs/en/specs/dev-tools.md`, "Target files").
+pub fn extra_args(lint: &Lint, host: HostOs) -> Vec<&'static str> {
     let mut args = Vec::new();
+    if host == HostOs::Macos {
+        args.extend(["-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"]);
+    }
     for rule in &lint.rules {
         match rule {
             LintRule::NoUnsafeBuffers => args.push("-Wunsafe-buffer-usage"),
@@ -200,7 +208,7 @@ pub fn clang_tidy_config(lint: &Lint) -> TidyConfig {
 /// `.clang-tidy` for `lint`. With an empty `HeaderFilterRegex`, clang-tidy
 /// reports no findings in headers unless its command line asks for them;
 /// `cuno lint` asks, and keeps the package's own.
-pub fn clang_tidy_file(lint: &Lint) -> String {
+pub fn clang_tidy_file(lint: &Lint, host: HostOs) -> String {
     let config = clang_tidy_config(lint);
     let mut text = format!(
         "{MARKER}\nChecks: '{}'\nWarningsAsErrors: '{}'\nHeaderFilterRegex: ''\nFormatStyle: file\n",
@@ -209,7 +217,7 @@ pub fn clang_tidy_file(lint: &Lint) -> String {
     );
     // Read by `cuno lint`, which runs with this file, and by an editor's
     // clang-tidy alike.
-    let extra = extra_args(lint);
+    let extra = extra_args(lint, host);
     if !extra.is_empty() {
         let quoted: Vec<String> = extra.iter().map(|a| format!("'{a}'")).collect();
         text.push_str(&format!("ExtraArgs: [{}]\n", quoted.join(", ")));
@@ -968,7 +976,10 @@ Diagnostics:
     /// - map a rule to no check or to another one, rename it, or call it
     ///   C++ alone or not otherwise than the spec's table
     /// - put a rule's checks in `warn`, or let `allow` win over them
-    /// - leave `ExtraArgs` out, or give it without `no-unsafe-buffers`
+    /// - leave `ExtraArgs` out, or give `-Wunsafe-buffer-usage` without
+    ///   `no-unsafe-buffers`
+    /// - leave out either `_FORTIFY_SOURCE` argument on macOS, give them
+    ///   only with a rule, or give them on another host
     /// - leave the no-op check out, or add it when a real check runs
     #[test]
     fn rules_turn_their_checks_on_as_errors() {
@@ -1041,14 +1052,31 @@ Diagnostics:
         assert_eq!(judge(&c, "google-readability-casting"), (true, true));
 
         let buffers = lint("[lint]\npreset = \"none\"\nrules = [\"no-unsafe-buffers\"]\n");
-        let file = clang_tidy_file(&buffers);
+        for host in [HostOs::Windows, HostOs::Linux] {
+            let file = clang_tidy_file(&buffers, host);
+            assert!(
+                file.contains("ExtraArgs: ['-Wunsafe-buffer-usage']\n"),
+                "{file}"
+            );
+            let file = clang_tidy_file(&lint("[lint]\nrules = [\"no-c-casts\"]\n"), host);
+            assert!(!file.contains("ExtraArgs"), "{file}");
+        }
+        // On macOS `_FORTIFY_SOURCE` is turned off first, with or without
+        // rules (`dev-tools.md`, "Target files").
+        let file = clang_tidy_file(&buffers, HostOs::Macos);
         assert!(
-            file.contains("ExtraArgs: ['-Wunsafe-buffer-usage']\n"),
+            file.contains(
+                "ExtraArgs: ['-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0', '-Wunsafe-buffer-usage']\n"
+            ),
             "{file}"
         );
-        assert!(
-            !clang_tidy_file(&lint("[lint]\nrules = [\"no-c-casts\"]\n")).contains("ExtraArgs")
-        );
+        for text in ["[lint]\nrules = [\"no-c-casts\"]\n", "[lint]\n"] {
+            let file = clang_tidy_file(&lint(text), HostOs::Macos);
+            assert!(
+                file.contains("ExtraArgs: ['-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0']\n"),
+                "{file}"
+            );
+        }
         let c = clang_tidy_config(&buffers);
         assert_eq!(judge(&c, NO_OP_CHECK), (true, false));
         let c = clang_tidy_config(&lint(
@@ -1116,7 +1144,7 @@ warn = [\"bugprone-easily-swappable-parameters\"]
     /// Mutation: drop the marker or a key; this test fails.
     #[test]
     fn the_file_holds_both_lists() {
-        let text = clang_tidy_file(&lint("[lint]\ndeny = [\"bugprone-*\"]\n"));
+        let text = clang_tidy_file(&lint("[lint]\ndeny = [\"bugprone-*\"]\n"), HostOs::Windows);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], MARKER);
         assert!(lines[1].starts_with("Checks: '-*,bugprone-*,"), "{text}");
@@ -1137,13 +1165,16 @@ warn = [\"bugprone-easily-swappable-parameters\"]
     /// Each makes this test fail.
     #[test]
     fn check_options_reach_the_file() {
-        let text = clang_tidy_file(&lint(
-            "[lint.check-options.readability-identifier-naming]\n\
+        let text = clang_tidy_file(
+            &lint(
+                "[lint.check-options.readability-identifier-naming]\n\
              ClassCase = \"Camel'Case\"\n\
              [lint.check-options.readability-function-size]\n\
              LineThreshold = 80\n\
              IgnoreMacros = true\n",
-        ));
+            ),
+            HostOs::Windows,
+        );
         let tail: Vec<&str> = text.lines().skip_while(|l| *l != "CheckOptions:").collect();
         assert_eq!(
             tail,
@@ -1155,10 +1186,10 @@ warn = [\"bugprone-easily-swappable-parameters\"]
             ],
             "{text}"
         );
-        assert!(!clang_tidy_file(&lint("")).contains("CheckOptions"));
+        assert!(!clang_tidy_file(&lint(""), HostOs::Windows).contains("CheckOptions"));
         // A check with no option: clang-tidy refuses a file with a bare
         // `CheckOptions:`.
-        let text = clang_tidy_file(&lint("[lint.check-options.abc]\n"));
+        let text = clang_tidy_file(&lint("[lint.check-options.abc]\n"), HostOs::Windows);
         assert!(!text.contains("CheckOptions"), "{text}");
     }
 

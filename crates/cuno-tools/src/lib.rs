@@ -41,10 +41,14 @@ impl fmt::Display for EditorFileWarning {
 /// overwritten, and only when its content changes. A file the user wrote, a
 /// link or a directory is left alone with a warning
 /// (`docs/en/specs/dev-tools.md`, "Configuration").
-pub fn write_editor_files(root: &Path, manifest: &Manifest) -> Vec<EditorFileWarning> {
+pub fn write_editor_files(
+    root: &Path,
+    manifest: &Manifest,
+    host: cuno_core::HostOs,
+) -> Vec<EditorFileWarning> {
     let lang = manifest.package.lang;
     let format = format::clang_format_config(&manifest.fmt, lang);
-    let tidy = tidy::clang_tidy_file(&manifest.lint);
+    let tidy = tidy::clang_tidy_file(&manifest.lint, host);
     [
         write_generated(root, format::FILE, format::MARKER, &format),
         write_generated(root, tidy::FILE, tidy::MARKER, &tidy),

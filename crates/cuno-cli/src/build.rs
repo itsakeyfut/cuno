@@ -514,7 +514,7 @@ pub fn build(
     // does (dev-tools.md, "Configuration"). A file that cannot be written,
     // or that belongs to the user, only affects the editor.
     for package in &chosen {
-        for warning in cuno_tools::write_editor_files(package.root(), &package.manifest) {
+        for warning in cuno_tools::write_editor_files(package.root(), &package.manifest, host) {
             shell.warning(warning);
         }
     }

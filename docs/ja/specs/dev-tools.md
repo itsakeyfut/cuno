@@ -49,6 +49,12 @@ warning: kept the hand-written `.clang-format`; remove it to have cuno write it 
 
 対象の拡張子: `.c` / `.h` / `.cpp` / `.cc` / `.cxx` / `.hpp` / `.hh` / `.hxx` / `.inl`。
 
+macOS では、`cuno lint` は clang-tidy に `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0` を渡して解析する（生成する `.clang-tidy` の `ExtraArgs`）。パッケージが `defines` や `flags` で `_FORTIFY_SOURCE` を定義していても同じ。ビルドのフラグは変えない。Windows と Linux では渡さず、ビルドと同じ条件で解析する。
+
+- 理由: macOS の SDK のヘッダは、C で `_FORTIFY_SOURCE` が有効なとき（既定で有効）、`strcpy` や `strcat` などをマクロで `__builtin___strcpy_chk` などに置き換える。clang-tidy はその呼び出しを `strcpy` として報告しないため、`strcpy` を報告するチェック（`clang-analyzer-security.insecureAPI.strcpy` など）が、何も報告しないまま通る（#1167）。ルールで有効にしたときだけでなく、`deny` や `preset` で有効にしたときも同じなので、ルールによらず渡す。
+- 理由（macOS だけ）: Linux の glibc のヘッダは、`_FORTIFY_SOURCE` が有効なときだけ `read` などに `warn_unused_result` を付ける。渡すと、ビルドでは出るこの警告を、解析が見逃す。glibc は `strcpy` を置き換えないので、渡さなくても `strcpy` は報告される。
+- macOS で、ソースが自分で `_FORTIFY_SOURCE` を定義すると（`#define _FORTIFY_SOURCE 2`）、そのファイルでは置き換えが起き、`strcpy` は報告されない。また、解析だけが、マクロの再定義の警告（`clang-diagnostic-macro-redefined`）を出す。`#ifdef _FORTIFY_SOURCE` も、ビルドと違う側を通る。
+
 `.h` はパッケージの言語（[設定ファイルの仕様](manifest.md#package)）として扱う。
 
 - 理由: cuno 既定スタイルのポインタ位置が C と C++ で異なるため。
