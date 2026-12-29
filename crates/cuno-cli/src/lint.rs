@@ -2,6 +2,7 @@
 //! See `docs/en/specs/commands.md`, "`cuno lint`", and
 //! `docs/en/specs/dev-tools.md`.
 
+use cuno_manifest::choose::{chosen_members, in_project_or_workspace};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ use cuno_toolchain::{HostOs, SystemRunner, Target};
 use cuno_tools::targets::{self, Targets, relative};
 use cuno_tools::tidy::{self, ClangTidy};
 
-use crate::build::{boxed, chosen_members, in_project_or_workspace, ready_members};
+use crate::build::{boxed, ready_members};
 
 /// How long clang-tidy may analyse one source (`commands.md`, "`cuno
 /// lint`"). This is real work, not a probe, so the 30-second detection
@@ -42,7 +43,7 @@ pub fn lint(
     temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project_or_workspace(resolved, cwd)?;
+    let settings = in_project_or_workspace(resolved, cwd, cuno_core::NameCase::host())?;
     let chosen = chosen_members(&settings, packages)?;
     let checked: Vec<&ResolvedPackage> = (chosen.iter().copied())
         .filter(|p| tidy::any_check(&tidy::clang_tidy_config(&p.manifest.lint)))

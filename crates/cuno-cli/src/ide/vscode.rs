@@ -2,6 +2,7 @@
 //! test and run with cuno and debug each program
 //! (`docs/en/specs/commands.md`, "`cuno ide vscode`").
 
+use cuno_manifest::choose::in_project_or_workspace;
 use std::path::Path;
 
 use cuno_core::{Env, Shell};
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::IdeError;
 use crate::CunoError;
-use crate::build::{CommandError, boxed, in_project_or_workspace};
+use crate::build::boxed;
 use crate::metadata::{self, Metadata};
 
 /// The first line of each file cuno writes, which VS Code reads as a
@@ -201,7 +202,7 @@ pub(crate) fn vscode(
     temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project_or_workspace(settings, cwd)?;
+    let settings = in_project_or_workspace(settings, cwd, cuno_core::NameCase::host())?;
     let settings = crate::with_dependencies(
         settings,
         fetching,
@@ -223,7 +224,7 @@ pub(crate) fn vscode(
     if members.is_empty()
         && let Some(workspace) = &settings.workspace
     {
-        return Err(Box::new(CommandError::NoMembers {
+        return Err(Box::new(cuno_manifest::choose::ChoiceError::NoMembers {
             root: workspace.root.clone(),
         }));
     }
