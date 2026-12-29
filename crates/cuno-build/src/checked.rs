@@ -1,5 +1,6 @@
 //! The one step before a package is planned, shared by the build and by
-//! compile_commands.json (which `cuno lint` writes): its settings checked
+//! compile_commands.json (which `cuno lint` writes), and, without the
+//! settings' checks, by `cuno metadata` and the ide commands: its settings checked
 //! (`preflight`), its dependencies' rules and its own planned, and
 //! its sources accepted with what the rules make. A check added here
 //! applies to both. Where they differ (the profile, how a rule's program is
@@ -92,10 +93,11 @@ pub(crate) fn checked<'p>(
 }
 
 /// The sources `cuno metadata` and the ide commands describe of `package`:
-/// those `checked` accepts, without the settings' checks, which need the
-/// compiler they are built with and which only a build refuses, and with
-/// rules that cannot be planned left out (`docs/en/specs/commands.md`,
-/// "`cuno metadata`"). `members` are the workspace's members, by root.
+/// those `checked` accepts, with rules that cannot be planned left out
+/// (`docs/en/specs/commands.md`, "`cuno metadata`"). The settings' checks
+/// are not made: they need the compiler that is selected, and the build
+/// and compile_commands.json refuse them, while metadata describes the
+/// package's shape. `members` are the workspace's members, by root.
 pub fn described(
     package: &ResolvedPackage,
     target_dir: &cuno_manifest::OutputDir,
@@ -114,10 +116,10 @@ pub fn described(
     .map(|(_, sources)| sources)
 }
 
-/// `package`'s rules and its dependencies', a module interface they make
-/// refused, and its sources accepted with what they make: the part of
-/// [`checked`] every path shares. `None` for the rules where `Describe`
-/// left out rules that cannot be planned.
+/// `package`'s rules and its dependencies', a module interface its own
+/// rules make refused, and its sources accepted with what they make: the
+/// part every path shares. `None` for the rules where `Describe` left out
+/// rules that cannot be planned.
 fn rules_and_sources<'p>(
     package: &'p ResolvedPackage,
     planning: Planning<'_>,

@@ -821,3 +821,39 @@ fn metadata_gives_no_targets_for_a_body_the_build_refuses() {
         run.stderr
     );
 }
+
+/// A module interface a rule of the package makes is described as the
+/// build plans it: the package has no targets, with the build's reason as
+/// a warning, and the exit code is 0 (`docs/en/specs/project-layout.md`,
+/// "Target files"). Before #1083, metadata planned the rules only to count
+/// their outputs and listed the targets.
+///
+/// Mutation: count what the rules make without refusing a module
+/// interface, as metadata did; this test fails.
+#[test]
+fn metadata_describes_no_targets_for_a_rule_made_module_interface() {
+    let p = Project::new()
+        .file(
+            "app/Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+             [[build.rule]]\ninputs = [\"mods/*.txt\"]\n\
+             command = [\"cmake\", \"-E\", \"copy\", \"{in}\", \"{out}\"]\n\
+             outputs = [\"{stem}.ixx\"]\n",
+        )
+        .file("app/mods/m.txt", "export module m;\n")
+        .file("app/src/main.cpp", "int main() { return 0; }\n");
+    let (run, json) = metadata_with(&p, "app", &[]);
+    assert!(
+        run.stderr.contains("`app` has no targets here: ")
+            && run
+                .stderr
+                .contains("m.ixx` in `app` is a C++20 module interface"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(
+        json["packages"][0]["targets"],
+        serde_json::json!([]),
+        "{json}"
+    );
+}
