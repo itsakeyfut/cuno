@@ -157,9 +157,7 @@ impl SystemSpawner {
         env: &Env,
         cwd: &Path,
     ) -> io::Result<(std::process::Child, cuno_core::program::EndsWithCuno)> {
-        let mut command = command(step, cwd, self.priority);
-        cuno_core::program::EndsWithCuno::prepare(&mut command);
-        let child = command
+        let child = command(step, cwd, self.priority)
             .env_clear()
             .envs(env.vars())
             .current_dir(cwd)

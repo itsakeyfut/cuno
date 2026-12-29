@@ -113,7 +113,6 @@ impl SystemRunner {
     fn wait(&self, command: &mut Command, env: &Env) -> io::Result<Output> {
         let limit = self.limit;
         self.priority.apply(command);
-        cuno_core::program::EndsWithCuno::prepare(command);
         let mut child = command
             .env_clear()
             .envs(env.vars())

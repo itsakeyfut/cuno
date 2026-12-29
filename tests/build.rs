@@ -3001,9 +3001,12 @@ fn a_prebuilt_library_rebuilt_in_quick_succession_reaches_the_program_on_msvc() 
 /// priority"; #1171). The step is a rule whose command starts a second
 /// program, which writes its process id and sleeps.
 ///
+/// cuno leads its own process group here, as a shell runs it, so the
+/// signal reaches the step's own children too.
+///
 /// Mutations, each failing this test:
-/// - leave out `EndsWithCuno::prepare` in the engine's spawn
-/// - leave the step's group unregistered in `EndsWithCuno::of`
+/// - leave out passing `SIGTERM` on in cuno's handler
+/// - signal the steps alone where cuno leads its group
 #[test]
 #[cfg(unix)]
 fn a_step_ends_when_cuno_is_sent_sigterm() {
@@ -3025,8 +3028,8 @@ fn a_step_ends_when_cuno_is_sent_sigterm() {
         .stderr(std::process::Stdio::null());
     support::hermetic(&mut command, std::env::vars_os().map(|(name, _)| name));
     command.env("CUNO_HOME", project.home());
-    // A group of its own, as a test harness or an IDE runs cuno, so that
-    // nothing but cuno's own handling can end the step.
+    // A group of its own that cuno leads, as a shell runs it; the signal is
+    // sent to cuno alone, so nothing but cuno's own handling ends the step.
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut cuno = command.spawn().expect("cuno should start");
     let file = project.path().join("step.pid");
@@ -3111,4 +3114,161 @@ fn what_a_step_leaves_running_outlives_a_build_on_unix() {
         .args(["-9", &pid.to_string()])
         .status();
     assert!(alive, "the helper the step left running was ended");
+}
+
+/// Where cuno does not lead its process group (a script runs it), the group
+/// is its parent's and is not signalled: `SIGTERM` is passed on to the
+/// steps alone (`docs/en/specs/build.md`, "Parallelism and priority").
+///
+/// Mutation: signal the steps only where cuno leads its group, or signal
+/// the group whoever leads it (the test process would be ended with it);
+/// this test fails.
+#[test]
+#[cfg(unix)]
+fn a_step_ends_on_sigterm_where_cuno_does_not_lead_its_group() {
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"sh\", \"-c\", \"echo $$ > step.pid; exec sleep 60\"]\n\
+             outputs = [\"{stem}.out\"]\n",
+        )
+        .file("data/a.txt", "x")
+        .file("src/main.c", "int main(void) { return 0; }\n");
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    command
+        .arg("build")
+        .current_dir(project.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    support::hermetic(&mut command, std::env::vars_os().map(|(name, _)| name));
+    command.env("CUNO_HOME", project.home());
+    // In this test's own process group, which cuno does not lead.
+    let mut cuno = command.spawn().expect("cuno should start");
+    let file = project.path().join("step.pid");
+    let started = std::time::Instant::now();
+    let pid = loop {
+        if let Some(pid) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.trim().parse::<i32>().ok())
+        {
+            break pid;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the step did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let alive = |pid: i32| {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    assert!(
+        alive(pid),
+        "the step is not running before cuno is sent SIGTERM"
+    );
+    std::process::Command::new("kill")
+        .args(["-TERM", &cuno.id().to_string()])
+        .status()
+        .unwrap();
+    let _ = cuno.wait();
+    let ended = std::time::Instant::now();
+    while alive(pid) && ended.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let left = alive(pid);
+    if left {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
+    }
+    assert!(
+        !left,
+        "the step was left running after cuno was sent SIGTERM"
+    );
+}
+
+/// The terminal's Ctrl+C, sent to cuno's process group, still reaches a
+/// step and a Ninja inside it, which ends the jobs it started in groups of
+/// their own: the steps stay in cuno's group (`docs/en/specs/build.md`,
+/// "Parallelism and priority"; #1171 review). Skipped where no `ninja` is
+/// on `PATH`.
+///
+/// Mutation: start each step in a process group of its own; this test
+/// fails.
+#[test]
+#[cfg(unix)]
+fn ctrl_c_ends_what_a_ninja_in_a_step_started() {
+    if support::compilers::require_on_path("ninja").is_none() {
+        return;
+    }
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"ninja\", \"-f\", \"job.ninja\"]\n\
+             outputs = [\"{stem}.out\"]\n",
+        )
+        .file(
+            "job.ninja",
+            // `$$` in a Ninja file is a `$`; `$$$$` reaches the shell as `$$`.
+            "rule sleep\n  command = sh -c 'echo $$$$ > job.pid; exec sleep 60'\nbuild never: sleep\n",
+        )
+        .file("data/a.txt", "x")
+        .file("src/main.c", "int main(void) { return 0; }\n");
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    command
+        .arg("build")
+        .current_dir(project.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    support::hermetic(&mut command, std::env::vars_os().map(|(name, _)| name));
+    command.env("CUNO_HOME", project.home());
+    // cuno leads its group, as a shell's foreground job does.
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut cuno = command.spawn().expect("cuno should start");
+    let file = project.path().join("job.pid");
+    let started = std::time::Instant::now();
+    let pid = loop {
+        if let Some(pid) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.trim().parse::<i32>().ok())
+        {
+            break pid;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "Ninja's job did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let alive = |pid: i32| {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    assert!(alive(pid), "Ninja's job is not running before Ctrl+C");
+    // As the terminal sends Ctrl+C: to the whole foreground group.
+    std::process::Command::new("kill")
+        .args(["-INT", "--", &format!("-{}", cuno.id())])
+        .status()
+        .unwrap();
+    let _ = cuno.wait();
+    let ended = std::time::Instant::now();
+    while alive(pid) && ended.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let left = alive(pid);
+    if left {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
+    }
+    assert!(!left, "what Ninja started was left running after Ctrl+C");
 }

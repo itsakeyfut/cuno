@@ -274,12 +274,12 @@ pub fn output_within(
     })
 }
 
-/// Ends every process group started and not yet finished with, a test's
-/// ([`output_within`]) or a build step's ([`EndsWithCuno`]), and what is in
-/// them: for cuno to call when it is told to stop (Ctrl+C, `SIGTERM`), as
-/// the groups do not get the terminal's signal themselves. On Windows there
-/// is nothing to do: the console's Ctrl+C reaches them, and their job
-/// objects end everything in them when cuno exits.
+/// Ends every process group [`output_within`] has started and not yet
+/// finished with, and what is in them: for cuno to call when it is told to
+/// stop (Ctrl+C, `SIGTERM`), as the groups do not get the terminal's
+/// signal themselves. On Windows there is nothing to do: the console's
+/// Ctrl+C reaches the tests, and their job objects end everything in them
+/// when cuno exits.
 pub fn end_running() {
     #[cfg(unix)]
     for group in running().lock().unwrap_or_else(|e| e.into_inner()).iter() {
@@ -297,32 +297,23 @@ fn running() -> &'static std::sync::Mutex<Vec<rustix::process::Pid>> {
 /// A build step tied to cuno while it runs (`docs/en/specs/build.md`,
 /// "Parallelism and priority"). On Windows the step is put in a job object
 /// of its own that ends everything in it if cuno ends first, however cuno
-/// ends. On Linux and macOS it runs in a process group of its own
-/// ([`EndsWithCuno::prepare`]), which [`end_running`] ends when cuno is
-/// told to stop (Ctrl+C, `SIGTERM`, `SIGHUP`); a `SIGKILL` of cuno leaves
-/// it (#1171). Held until the step has been waited for. Dropped, it lets go
-/// without ending anything: what the step left running on purpose (MSVC's
-/// `mspdbsrv.exe` under `/Zi`, a compiler cache's server), which other
-/// steps and other builds may share, keeps running as it did before.
+/// ends. On Linux and macOS the step stays in cuno's process group, so the
+/// terminal's Ctrl+C, Ctrl+Z and Ctrl+\ reach it as before, and it is known
+/// to `forward_stop` while it runs, for the signals that reach cuno alone
+/// (`SIGTERM`, `SIGHUP`); a `SIGKILL` of cuno leaves it (#1171). Held until
+/// the step has been waited for. Dropped, it lets go without ending
+/// anything: what the step left running on purpose (MSVC's `mspdbsrv.exe`
+/// under `/Zi`, a compiler cache's server), which other steps and other
+/// builds may share, keeps running as it did before.
 pub struct EndsWithCuno {
     #[cfg(windows)]
     job: windows_sys::Win32::Foundation::HANDLE,
-    /// The step's process group, known to [`end_running`] until dropped.
+    /// The step's process, known to `forward_stop` until dropped.
     #[cfg(unix)]
-    _group: Tree,
+    pid: rustix::process::Pid,
 }
 
 impl EndsWithCuno {
-    /// Sets up `command` for [`EndsWithCuno::of`], before it is spawned: on
-    /// Linux and macOS it starts a process group of its own, which the
-    /// terminal's Ctrl+C does not reach and [`end_running`] ends instead.
-    pub fn prepare(command: &mut Command) {
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(command, 0);
-        #[cfg(not(unix))]
-        let _ = command;
-    }
-
     /// Ties `child` to cuno. A job that cannot be made or joined leaves the
     /// step running as before, untied.
     #[allow(unsafe_code)]
@@ -346,15 +337,66 @@ impl EndsWithCuno {
         }
         #[cfg(unix)]
         {
-            EndsWithCuno {
-                _group: Tree::of(child),
-            }
+            let pid = rustix::process::Pid::from_child(child);
+            steps().lock().unwrap_or_else(|e| e.into_inner()).push(pid);
+            EndsWithCuno { pid }
         }
         #[cfg(not(any(windows, unix)))]
         {
             let _ = child;
             EndsWithCuno {}
         }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for EndsWithCuno {
+    fn drop(&mut self) {
+        steps()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|pid| *pid != self.pid);
+    }
+}
+
+/// The build steps running now, by process id.
+#[cfg(unix)]
+fn steps() -> &'static std::sync::Mutex<Vec<rustix::process::Pid>> {
+    static STEPS: std::sync::Mutex<Vec<rustix::process::Pid>> = std::sync::Mutex::new(Vec::new());
+    &STEPS
+}
+
+/// A signal that told cuno to stop and reached cuno alone.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// `SIGTERM`: `kill`, an IDE's stop button.
+    Terminate,
+    /// `SIGHUP`: the terminal closed.
+    HangUp,
+}
+
+/// Passes `stop` on to the build steps running now, as the terminal passes
+/// Ctrl+C on to a whole process group (`docs/en/specs/build.md`,
+/// "Parallelism and priority"). When cuno leads its process group, the
+/// signal goes to the group, which holds the steps and what they started,
+/// and a Ninja in it passes it on to its own jobs; cuno itself, in the
+/// group too, is already stopping. Otherwise the group is its parent's, a
+/// script's, and is not signalled: the steps alone are, and what they
+/// started may be left.
+#[cfg(unix)]
+pub fn forward_stop(stop: Stop) {
+    use rustix::process::{Signal, getpgrp, getpid, kill_process, kill_process_group};
+    let signal = match stop {
+        Stop::Terminate => Signal::TERM,
+        Stop::HangUp => Signal::HUP,
+    };
+    if getpgrp() == getpid() {
+        let _ = kill_process_group(getpgrp(), signal);
+        return;
+    }
+    for pid in steps().lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let _ = kill_process(*pid, signal);
     }
 }
 

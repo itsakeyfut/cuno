@@ -75,12 +75,13 @@ fn stderr_width() -> Option<usize> {
     None
 }
 
-/// On Ctrl+C, `SIGTERM` or `SIGHUP`, ends the tests and build steps that are
-/// running before cuno exits: each runs in its own process group, which the
-/// terminal's Ctrl+C does not reach (`docs/en/specs/testing.md`,
-/// "Execution"; `docs/en/specs/build.md`, "Parallelism and priority").
-/// Exits with 128 plus the signal number, as a process ended by that signal
-/// does.
+/// On Ctrl+C, `SIGTERM` or `SIGHUP`, ends the tests that are running before
+/// cuno exits: each runs in its own process group, which the terminal's
+/// Ctrl+C does not reach (`docs/en/specs/testing.md`, "Execution"). A
+/// `SIGTERM` or `SIGHUP`, which reaches cuno alone, is passed on to the
+/// build steps, which share cuno's group (`docs/en/specs/build.md`,
+/// "Parallelism and priority"). Exits with 128 plus the signal number, as
+/// a process ended by that signal does.
 #[cfg(unix)]
 fn end_tests_when_stopped() {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -89,6 +90,11 @@ fn end_tests_when_stopped() {
     };
     std::thread::spawn(move || {
         if let Some(signal) = signals.forever().next() {
+            match signal {
+                SIGTERM => cuno_core::program::forward_stop(cuno_core::program::Stop::Terminate),
+                SIGHUP => cuno_core::program::forward_stop(cuno_core::program::Stop::HangUp),
+                _ => {}
+            }
             cuno_core::program::end_running();
             std::process::exit(128 + signal);
         }
