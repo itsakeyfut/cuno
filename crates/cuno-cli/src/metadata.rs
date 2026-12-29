@@ -373,9 +373,9 @@ fn library(
     }
 }
 
-/// The compiler a build would select, chosen without the tools the
-/// project's own layer names (`manifest.md`, "A project's settings and
-/// trust"): the one every member selects. `None` when none can be selected,
+/// The compiler a build with `settings` would select, the one every member
+/// selects. `cuno metadata` passes settings without the tools the project
+/// names (`manifest.md`, "A project's settings and trust"). `None` when none can be selected,
 /// or when members select different ones; the build refuses that, and
 /// `warnings` reports it the same way.
 pub(crate) fn selected(
@@ -466,10 +466,10 @@ pub(crate) fn metadata(
     .map_err(boxed)?;
     // An editor may run this on opening a folder, before anyone has read
     // its settings: no tool the project names is run.
-    if settings.paths != settings.user_paths {
+    let (settings, dropped) = settings.without_project_tools(host.name_case());
+    if !dropped.is_empty() {
         shell.warning(PROJECT_TOOLS_IGNORED);
     }
-    let (settings, _) = settings.without_project_tools(host.name_case());
     let mut warnings = Vec::new();
     let compiler =
         selected(&settings, env, host, &mut warnings).map(|s| (s.kind, s.version.to_string()));

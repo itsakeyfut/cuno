@@ -198,6 +198,7 @@ pub(crate) fn vscode(
     host: HostOs,
     target: Target,
     cwd: &Path,
+    temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     let settings = in_project_or_workspace(settings, cwd)?;
@@ -235,7 +236,24 @@ pub(crate) fn vscode(
         Vec::new()
     };
     let mut warnings = Vec::new();
-    let selected = metadata::selected(&settings, env, host, &mut warnings);
+    // Made ready as `cuno build` makes every member ready, with the
+    // project's tool paths, so the compiler and any error are the build's
+    // (`manifest.md`, "A project's settings and trust").
+    let selected = Some(
+        crate::build::ready_members(
+            &members,
+            &settings,
+            cuno_build::toolchain::ReadyFor::Build,
+            cuno_manifest::Profile::DEV,
+            env,
+            host,
+            target,
+            temp,
+            &cuno_toolchain::SystemRunner::new(),
+            shell,
+        )?
+        .selected,
+    );
     let kind = selected.as_ref().map(|s| s.kind);
     let compiler = selected.map(|s| (s.kind, s.version.to_string()));
     let described = metadata::describe(&settings, &names, compiler, (host, target), &mut warnings)?;

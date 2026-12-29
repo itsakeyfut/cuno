@@ -1741,6 +1741,7 @@ fn dispatch(
                     build_target,
                     &cwd,
                     given.exe,
+                    given.temp,
                     shell,
                 ),
                 Command::Ide {
@@ -1752,6 +1753,7 @@ fn dispatch(
                     host,
                     build_target,
                     &cwd,
+                    given.temp,
                     shell,
                 ),
                 Command::Metadata { package, fetch } => metadata::metadata(

@@ -35,7 +35,7 @@ pub fn fmt(
 ) -> Result<i32, Box<dyn CunoError>> {
     let (mut settings, dropped) =
         in_project_or_workspace(resolved, cwd)?.without_project_tools(host.name_case());
-    if dropped {
+    if dropped.contains(&cuno_manifest::Tool::ClangFormat) {
         shell.warning(cuno_manifest::PROJECT_CLANG_FORMAT_IGNORED);
     }
     // fmt resolves no dependency: a workspace's members are read as they

@@ -802,7 +802,7 @@ cuno の環境変数（`CUNO_HOME`・`CUNO_COMPILER`・`CUNO_TARGET_DIR`）は�
 
 ### プロジェクトの設定と信用
 
-ビルド系コマンド（`cuno build` など）、`cuno lint`、`cuno doctor`、`cuno toolchain` は、プロジェクトに置かれた設定（`Cuno.toml`、`.cuno/config.toml`）を信用する。`.cuno/config.toml` の `[toolchain.paths]` に書いたツールも、そのまま実行する。
+ビルド系コマンド（`cuno build` など）、`cuno lint`、`cuno doctor`、`cuno toolchain`、`cuno ide vs`、`cuno ide vscode` は、プロジェクトに置かれた設定（`Cuno.toml`、`.cuno/config.toml`）を信用する。`.cuno/config.toml` の `[toolchain.paths]` に書いたツールも、そのまま実行する。
 
 - 理由: `[build.<compiler>]` の生フラグだけでも、コンパイラにプラグインを読ませるなどして任意のコードを実行させられる。ビルドする時点で、そのプロジェクトはすでに信用されている。
 - 理由: ツールのパスだけを制限しても安全にはならず、リポジトリに LLVM を同梱するプロジェクトが使えなくなる。
@@ -810,6 +810,8 @@ cuno の環境変数（`CUNO_HOME`・`CUNO_COMPILER`・`CUNO_TARGET_DIR`）は�
   - 理由: プロジェクトの層を外すと、示すものが実際のビルドと食い違う。
 - `cuno lint` は、ビルドと同じコンパイラと `Cuno.toml` のフラグで解析する（[開発ツールの仕様](dev-tools.md)）。
   - 理由: ツールの場所だけをビルドと変えると、ビルドとは別のコンパイラで解析した結果を示すことになる。フラグを渡す時点で信用していることも変わらない。
+- `cuno ide vs` と `cuno ide vscode` は、ビルドと同じコンパイラを選び、それに合うデバッガの設定を書く。そのコンパイラが見つからなければ、ビルドと同じエラーにする。
+  - 理由: 書いた設定は、ビルドした実行ファイルをデバッグするためのもので、ビルドと別のコンパイラに合わせると、デバッグを始めるまで違いに気づけない。`cuno metadata` と違い、フォルダを開いただけでは動かず、利用者が打ったときだけ動く。
 
 > [!WARNING]
 > 他人のプロジェクトをビルドする前に、`Cuno.toml` と `.cuno/config.toml` を確かめるのは利用者の責任とする。他人のプロジェクトの中で `cuno doctor` と `cuno toolchain` を実行する前にも、設定を確かめる。
@@ -825,7 +827,7 @@ warning: cuno fmt does not run the clang-format .cuno/config.toml names; it is c
 - 理由: `fmt` はコンパイラもプロジェクトのフラグも使わないので、ツールの場所を外せば、プロジェクトの設定から何も実行されなくなる。整形の確認は、他人の変更を読む前に流すことが多い。
 - リポジトリに同梱された clang-format を使いたい利用者は、そのパスを自分のユーザー単位の設定に絶対パスで書く（ユーザー単位の設定の相対パスは管理ディレクトリから解決される）。
 
-`cuno metadata` も、プロジェクトに置かれた層の `[toolchain.paths]` を使わない。報告するコンパイラは、ユーザー単位の設定と自動検出だけで選ぶ。プロジェクトに置かれた層が `[toolchain.paths]` にツールを書いていれば、次の警告を出す。終了コードは変えない。
+`cuno metadata` も、プロジェクトに置かれた層の `[toolchain.paths]` を使わない。報告するコンパイラは、ユーザー単位の設定と自動検出だけで選ぶ。プロジェクトに置かれた層が `[toolchain.paths]` に書いたツールのどれかが、ユーザー単位の設定の値と違えば、次の警告を出す。終了コードは変えない。同じファイルを別の綴りで書いたもの（大文字と小文字を区別しないファイルシステムで、大文字と小文字だけが違うものなど）は、違う値とみなさない。`cuno fmt` の警告も同じ。
 
 ```text
 warning: cuno metadata does not run the tools .cuno/config.toml names; the compiler is chosen as if those lines were not there

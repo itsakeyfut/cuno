@@ -385,6 +385,7 @@ pub(crate) fn vs(
     target: Target,
     cwd: &Path,
     exe: &Result<PathBuf, String>,
+    temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     // The project and its settings are read first, so that every command
@@ -426,7 +427,24 @@ pub(crate) fn vs(
         .map(|m| m.manifest.package.name.clone())
         .collect();
     let mut warnings = Vec::new();
-    let selected = metadata::selected(&settings, env, host, &mut warnings);
+    // Made ready as `cuno build` makes every member ready, with the
+    // project's tool paths, so the compiler and any error are the build's
+    // (`manifest.md`, "A project's settings and trust").
+    let selected = Some(
+        crate::build::ready_members(
+            &members,
+            &settings,
+            cuno_build::toolchain::ReadyFor::Build,
+            cuno_manifest::Profile::DEV,
+            env,
+            host,
+            target,
+            temp,
+            &cuno_toolchain::SystemRunner::new(),
+            shell,
+        )?
+        .selected,
+    );
     if let Some(selected) = &selected
         && !selected.kind.writes_pdb(target)
     {

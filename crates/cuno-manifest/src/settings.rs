@@ -752,20 +752,25 @@ pub const PROJECT_CLANG_FORMAT_IGNORED: &str = "cuno fmt does not run the clang-
 
 impl Settings {
     /// These settings with the user's `[toolchain.paths]` alone, as `cuno
-    /// fmt` takes them: a formatting check runs on changes nobody has read
-    /// yet, so it runs no tool a project names (`manifest.md`, "A project's
-    /// settings and trust"). Also returns whether a clang-format the project
-    /// names was dropped, which `cuno fmt` warns about; the same file
-    /// spelled another way (in another case, where `case` ignores it) is not
-    /// another clang-format.
-    pub fn without_project_tools(mut self, case: NameCase) -> (Settings, bool) {
-        let dropped = match (
-            self.paths.get(&Tool::ClangFormat),
-            self.user_paths.get(&Tool::ClangFormat),
-        ) {
-            (Some(project), Some(user)) => !paths::same(project, user, case),
-            (project, user) => project.is_some() != user.is_some(),
-        };
+    /// fmt` and `cuno metadata` take them: they run no tool a project names
+    /// (`manifest.md`, "A project's settings and trust"). Also returns the
+    /// tools, in `Tool` order, whose path this changed, which those commands
+    /// warn about. The same file spelled another way (in another case,
+    /// where `case` ignores it) is not another path, so it is not reported.
+    pub fn without_project_tools(mut self, case: NameCase) -> (Settings, Vec<Tool>) {
+        let tools: std::collections::BTreeSet<Tool> =
+            (self.paths.keys().chain(self.user_paths.keys()))
+                .copied()
+                .collect();
+        let dropped = tools
+            .into_iter()
+            .filter(
+                |tool| match (self.paths.get(tool), self.user_paths.get(tool)) {
+                    (Some(project), Some(user)) => !paths::same(project, user, case),
+                    (project, user) => project.is_some() != user.is_some(),
+                },
+            )
+            .collect();
         self.paths = self.user_paths.clone();
         (self, dropped)
     }
@@ -2398,13 +2403,16 @@ mod tests {
         assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
     }
 
-    /// For `cuno fmt` the user's tool paths replace the merged ones, and a
-    /// clang-format the project names is reported as dropped, unless it is
-    /// the user's own spelled in another case where case is ignored, or no
-    /// layer names one.
+    /// For `cuno fmt` and `cuno metadata` the user's tool paths replace the
+    /// merged ones, and every tool whose path that changes is reported, in
+    /// `Tool` order: not one the project names as the user's own file
+    /// spelled in another case where case is ignored, nor one no layer
+    /// names (`manifest.md`, "A project's settings and trust").
     ///
-    /// Mutation: keep the project's paths, compare the paths as written,
-    /// or not report a dropped one; this test fails.
+    /// Mutations, each failing this test:
+    /// - keep the project's paths
+    /// - compare the paths as written
+    /// - report clang-format alone, or not report a dropped one
     #[test]
     fn fmt_takes_the_user_s_tool_paths_alone() {
         let f = Fixture::new();
@@ -2422,15 +2430,17 @@ mod tests {
                 s.user_paths.insert(Tool::ClangFormat, PathBuf::from(u));
             }
             let (s, dropped) = s.without_project_tools(case);
-            (s.paths, dropped)
+            (s.paths, dropped.contains(&Tool::ClangFormat), dropped)
         };
         let user = "C:/u/clang-format.exe";
-        let (paths, dropped) = with(
+        let (paths, dropped, all) = with(
             Some("C:/p/clang-format.exe"),
             Some(user),
             NameCase::Insensitive,
         );
         assert!(dropped);
+        // The project's clang, which the user does not name, is dropped too.
+        assert_eq!(all, [Tool::Clang, Tool::ClangFormat]);
         assert_eq!(
             paths,
             BTreeMap::from([(Tool::ClangFormat, PathBuf::from(user))])
@@ -2453,6 +2463,7 @@ mod tests {
         );
         assert!(with(Some(user), None, NameCase::Insensitive).1);
         assert!(!with(None, None, NameCase::Insensitive).1);
+        assert!(with(None, None, NameCase::Insensitive).2.is_empty());
     }
 
     /// When the cuno home is the project's `.cuno`, its one file is the
