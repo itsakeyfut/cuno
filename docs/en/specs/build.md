@@ -41,11 +41,14 @@ The build steps (compiling, linking, archiving, a recipe's CMake, a custom rule'
 - No priority above normal is offered.
   - Reason: raised, the build would run before the application the user is working in and stall it. On Linux and macOS, raising a process above normal needs administrator rights.
 
-On Windows, the build's steps (the same ones as above) and the programs they start end when cuno ends. This holds when cuno is killed from Task Manager or with `Stop-Process` too.
+On Windows, the build's steps (the same ones as above) that are running when cuno ends, and the programs they start, end with cuno. This holds when cuno is killed from Task Manager or with `Stop-Process` too. It holds for the other tools cuno starts, such as probes, too.
 
 - Reason: a compiler left running kept its output open, so the next build could not write it and failed (cl's `C1083 ... Permission denied`). A compiler left running that writes its output later can also overwrite what the next build made with old content (#1122).
-- The user's programs (those `cuno run` and `cuno test` run) are not included.
-- The `mspdbsrv.exe` that cl starts when `[build.msvc] flags` has `/Zi` is a program a step started, so it ends with cuno too. It ends when cuno ends, not when its step does, so it does not end during the build while other steps use it.
+- Programs that a finished step left running are not ended. Examples are the `mspdbsrv.exe` that cl starts when `[build.msvc] flags` has `/Zi`, and a compiler cache's server.
+  - Reason: these are shared with other steps and with other builds running at the same time. Ending them each time cuno ends would make another build that uses them fail (cl's `C1090` for `mspdbsrv.exe`).
+  - If a step that was running when cuno was killed started one, it ends too, and another build that shares it may fail.
+- The user's program that `cuno run` runs is not included, and keeps running when cuno ends. The tests `cuno test` runs already end with cuno, through a job object for each test.
+- When a step cannot be tied to cuno (a job object cannot be made, for example), this is not an error, and the step runs untied.
 - On Linux and macOS, when cuno is ended with `SIGKILL`, the steps that were running are left running.
 
 ### Deciding what changed

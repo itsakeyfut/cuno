@@ -2518,11 +2518,14 @@ fn the_program_cuno_run_starts_runs_at_normal_priority() {
 /// On Windows a build step, and what it starts, ends when cuno is killed,
 /// so it cannot keep its output open against the next build or write it
 /// later (`docs/en/specs/build.md`, "Parallelism and priority"; #1122).
-/// The step is a rule whose command writes its process id and sleeps; the
-/// test kills cuno once the id is there.
+/// The step is a rule whose command starts a second program, which writes
+/// its process id and sleeps; the test checks that it runs, kills cuno, and
+/// checks that it has ended.
 ///
-/// Mutation: leave out `end_with_cuno` in the engine's `run`, or give the
-/// job no `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; this test fails.
+/// Mutations, each failing this test:
+/// - leave out `EndsWithCuno` in the engine's spawn
+/// - give the job no `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+/// - let what a step starts leave the job (`JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`)
 #[test]
 #[cfg(windows)]
 fn a_step_ends_when_cuno_is_killed() {
@@ -2532,7 +2535,7 @@ fn a_step_ends_when_cuno_is_killed() {
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
              [[build.rule]]\ninputs = [\"data/*.txt\"]\n\
              command = [\"powershell\", \"-NoProfile\", \"-Command\", \
-             \"$PID | Out-File -Encoding ascii step.pid; Start-Sleep 60\"]\n\
+             \"Start-Process powershell -NoNewWindow -Wait -ArgumentList '-NoProfile','-Command','$PID | Out-File -Encoding ascii step.pid; Start-Sleep 60'\"]\n\
              outputs = [\"{stem}.out\"]\n",
         )
         .file("data/a.txt", "x")
@@ -2561,15 +2564,9 @@ fn a_step_ends_when_cuno_is_killed() {
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
+    assert!(alive(pid), "the step is not running before cuno is killed");
     cuno.kill().unwrap();
     let _ = cuno.wait();
-    let alive = |pid: u32| {
-        let list = std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&list.stdout).contains(&format!("\"{pid}\""))
-    };
     let killed = std::time::Instant::now();
     while alive(pid) && killed.elapsed() < std::time::Duration::from_secs(10) {
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -2581,6 +2578,129 @@ fn a_step_ends_when_cuno_is_killed() {
             .output();
     }
     assert!(!left, "the step was left running after cuno was killed");
+}
+
+/// A program a step starts and leaves running keeps running after a build
+/// that ends normally, as a compiler's PDB server or cache server that
+/// other builds share must (`docs/en/specs/build.md`, "Parallelism and
+/// priority"; #1122). The rule's command starts a sleeper that writes its
+/// process id, and returns.
+///
+/// Mutation: close a step's job without taking off its kill-on-close
+/// limit first, or hold one job for the whole run; this test fails.
+#[test]
+#[cfg(windows)]
+fn what_a_step_leaves_running_outlives_a_build_that_ends_normally() {
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n\n\
+             [[build.rule]]\ninputs = [\"data/*.txt\"]\n\
+             command = [\"powershell\", \"-NoProfile\", \"-Command\", \
+             \"Start-Process -WindowStyle Hidden powershell -ArgumentList '-NoProfile','-Command','$PID | Out-File -Encoding ascii helper.pid; Start-Sleep 60'; \
+             'x' | Out-File {out}\"]\n\
+             outputs = [\"{stem}.out\"]\n",
+        )
+        .file("data/a.txt", "x")
+        .file("src/main.c", "int main(void) { return 0; }\n");
+    let run = project.cuno(&["build"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let file = project.path().join("helper.pid");
+    let started = std::time::Instant::now();
+    let pid = loop {
+        if let Some(pid) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+        {
+            break pid;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the helper did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    // cuno has exited: a job it held closed with it.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let left = alive(pid);
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string()])
+        .output();
+    assert!(left, "the helper the step left running was ended with cuno");
+}
+
+/// The program `cuno run` starts is not tied to cuno: it keeps running when
+/// cuno is killed, as it did before (`docs/en/specs/build.md`,
+/// "Parallelism and priority").
+///
+/// Mutation: tie the program `cuno run` starts to cuno; this test fails.
+#[test]
+#[cfg(windows)]
+fn the_program_cuno_run_starts_is_not_ended_with_cuno() {
+    if !here(Compiler::Msvc) {
+        return;
+    }
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nc-std = \"c17\"\n",
+        )
+        .file(
+            "src/main.c",
+            "#include <stdio.h>\n#include <windows.h>\n\
+             int main(void) { FILE *f = fopen(\"run.pid\", \"w\"); \
+             fprintf(f, \"%lu\", GetCurrentProcessId()); fclose(f); Sleep(60000); return 0; }\n",
+        );
+    let built = project.cuno(&["build", "--compiler", "msvc"]);
+    assert_eq!(built.code, Some(0), "{}", built.stderr);
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cuno"));
+    command
+        .args(["run", "--compiler", "msvc"])
+        .current_dir(project.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    support::hermetic(&mut command, std::env::vars_os().map(|(name, _)| name));
+    command.env("CUNO_HOME", project.home());
+    let mut cuno = command.spawn().expect("cuno should start");
+    let file = project.path().join("run.pid");
+    let started = std::time::Instant::now();
+    let pid = loop {
+        if let Some(pid) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+        {
+            break pid;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the program did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert!(
+        alive(pid),
+        "the program is not running before cuno is killed"
+    );
+    cuno.kill().unwrap();
+    let _ = cuno.wait();
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    let left = alive(pid);
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string()])
+        .output();
+    assert!(left, "the program cuno run started was ended with cuno");
+}
+
+/// Whether a process with `pid` is running, by `tasklist`, whose output
+/// must name it to say so.
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    let list = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .unwrap();
+    assert!(list.status.success(), "tasklist failed");
+    String::from_utf8_lossy(&list.stdout).contains(&format!("\"{pid}\""))
 }
 
 /// An MSVC dev build links its executable incrementally, beside a `.ilk`,

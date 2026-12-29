@@ -120,7 +120,7 @@ impl SystemRunner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        cuno_core::program::end_with_cuno(&child);
+        let _tied = cuno_core::program::EndsWithCuno::of(&child);
         let timed_out = || {
             io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -305,7 +305,7 @@ mod tests {
     /// started it is killed (`docs/en/specs/build.md`, "Parallelism and
     /// priority"; #1122).
     ///
-    /// Mutation: leave out `end_with_cuno` in `SystemRunner::wait`; this
+    /// Mutation: leave out `EndsWithCuno` in `SystemRunner::wait`; this
     /// test fails.
     #[test]
     #[cfg(windows)]
@@ -335,15 +335,20 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         };
-        middle.kill().unwrap();
-        let _ = middle.wait();
         let alive = |pid: u32| {
             let list = Command::new("tasklist")
                 .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
                 .output()
                 .unwrap();
+            assert!(list.status.success(), "tasklist failed");
             String::from_utf8_lossy(&list.stdout).contains(&format!("\"{pid}\""))
         };
+        assert!(
+            alive(pid),
+            "the tool is not running before its runner is killed"
+        );
+        middle.kill().unwrap();
+        let _ = middle.wait();
         let killed = Instant::now();
         while alive(pid) && killed.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(100));

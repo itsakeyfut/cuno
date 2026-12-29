@@ -294,73 +294,83 @@ fn running() -> &'static std::sync::Mutex<Vec<rustix::process::Pid>> {
     &RUNNING
 }
 
-/// Ties `child`, a build step, to cuno: on Windows it is put in one job
-/// object that cuno holds open while it runs and that ends everything in it
-/// when cuno ends, however cuno ends (`docs/en/specs/build.md`, "Parallelism
-/// and priority"). One job for the whole run, not one per step: a program a
-/// step starts to serve later steps (MSVC's `mspdbsrv.exe` under `/Zi`)
-/// would otherwise be ended when the step that started it ends. A program
-/// that asks to leave the job may. Elsewhere nothing is done (#1171).
-pub fn end_with_cuno(child: &std::process::Child) {
+/// A build step tied to cuno while it runs: on Windows the step is put in
+/// a job object of its own that ends everything in it if cuno ends first,
+/// however cuno ends (`docs/en/specs/build.md`, "Parallelism and
+/// priority"). Held until the step has been waited for. Dropped, it lets
+/// go without ending anything: what the step left running on purpose
+/// (MSVC's `mspdbsrv.exe` under `/Zi`, a compiler cache's server), which
+/// other steps and other builds may share, keeps running as it did before.
+/// Elsewhere it does nothing (#1171).
+pub struct EndsWithCuno {
     #[cfg(windows)]
-    windows_job::assign(child);
-    #[cfg(not(windows))]
-    let _ = child;
+    job: windows_sys::Win32::Foundation::HANDLE,
+}
+
+impl EndsWithCuno {
+    /// Ties `child` to cuno. A job that cannot be made or joined leaves the
+    /// step running as before, untied.
+    #[allow(unsafe_code)]
+    pub fn of(child: &std::process::Child) -> EndsWithCuno {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            };
+            // SAFETY: a fresh unnamed job with default security; the
+            // handles passed are the job's and `child`'s own, both open.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if !job.is_null() {
+                    set_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+                    AssignProcessToJobObject(job, child.as_raw_handle());
+                }
+                EndsWithCuno { job }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            EndsWithCuno {}
+        }
+    }
 }
 
 #[cfg(windows)]
-mod windows_job {
-    use std::sync::OnceLock;
-
-    /// The run's job, or `None` when it could not be made: steps then run
-    /// outside a job, as they did before. The handle is kept as an integer,
-    /// since a raw handle is not `Send`, and is never closed: the system
-    /// closes it when cuno ends, and that ends the job.
-    fn job() -> Option<usize> {
-        static JOB: OnceLock<Option<usize>> = OnceLock::new();
-        *JOB.get_or_init(make)
-    }
-
+impl Drop for EndsWithCuno {
+    /// The kill-on-close limit is taken off before the handle is closed, so
+    /// that closing it ends nothing.
     #[allow(unsafe_code)]
-    fn make() -> Option<usize> {
-        use windows_sys::Win32::System::JobObjects::{
-            CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-            SetInformationJobObject,
-        };
-        // SAFETY: a fresh unnamed job with default security, set through
-        // its own handle with a structure of the size given.
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if job.is_null() {
-                return None;
-            }
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags =
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
-            let set = SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                std::ptr::from_ref(&info).cast(),
-                u32::try_from(std::mem::size_of_val(&info)).unwrap_or(u32::MAX),
-            );
-            (set != 0).then_some(job as usize)
-        }
-    }
-
-    #[allow(unsafe_code)]
-    pub(super) fn assign(child: &std::process::Child) {
-        use std::os::windows::io::AsRawHandle;
-        if let Some(job) = job() {
-            // SAFETY: the job's handle, open for as long as cuno runs, and
-            // `child`'s own, open while it is borrowed.
+    fn drop(&mut self) {
+        if !self.job.is_null() {
+            // SAFETY: the job's own handle, open until here and closed once.
             unsafe {
-                windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(
-                    job as windows_sys::Win32::Foundation::HANDLE,
-                    child.as_raw_handle(),
-                );
+                set_limits(self.job, 0);
+                windows_sys::Win32::Foundation::CloseHandle(self.job);
             }
         }
+    }
+}
+
+/// Sets `job`'s basic limits to `flags`.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+unsafe fn set_limits(job: windows_sys::Win32::Foundation::HANDLE, flags: u32) {
+    use windows_sys::Win32::System::JobObjects::{
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+    // SAFETY: the caller's open job handle, and a structure of the size given.
+    unsafe {
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = flags;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&info).cast(),
+            u32::try_from(std::mem::size_of_val(&info)).unwrap_or(u32::MAX),
+        );
     }
 }
 

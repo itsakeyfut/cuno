@@ -146,12 +146,18 @@ fn gnu_quoted(arg: &[u16], out: &mut Vec<u16>) {
     out.push(quote);
 }
 
-impl Spawner for SystemSpawner {
-    fn run(&self, step: &Step, env: &Env, cwd: &Path) -> io::Result<Output> {
-        let mut command = command(step, cwd, self.priority);
-        // Spawned rather than `output()`, so that the child can be tied to
-        // cuno before it is waited for.
-        let child = command
+impl SystemSpawner {
+    /// Starts `step` with exactly `env`, stdin closed and both outputs
+    /// piped, tied to cuno until the returned guard is dropped
+    /// (`docs/en/specs/build.md`, "Parallelism and priority"). Both ways of
+    /// running a step start it here, so neither can start one untied.
+    fn spawn(
+        &self,
+        step: &Step,
+        env: &Env,
+        cwd: &Path,
+    ) -> io::Result<(std::process::Child, cuno_core::program::EndsWithCuno)> {
+        let child = command(step, cwd, self.priority)
             .env_clear()
             .envs(env.vars())
             .current_dir(cwd)
@@ -159,7 +165,14 @@ impl Spawner for SystemSpawner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        cuno_core::program::end_with_cuno(&child);
+        let tied = cuno_core::program::EndsWithCuno::of(&child);
+        Ok((child, tied))
+    }
+}
+
+impl Spawner for SystemSpawner {
+    fn run(&self, step: &Step, env: &Env, cwd: &Path) -> io::Result<Output> {
+        let (child, _tied) = self.spawn(step, env, cwd)?;
         let output = child.wait_with_output()?;
         Ok(Output {
             success: output.status.success(),
@@ -168,8 +181,8 @@ impl Spawner for SystemSpawner {
         })
     }
 
-    // The process is set up as `run` sets it up, except that its output is
-    // piped.
+    // The process is started as `run` starts it; its output is read line by
+    // line as it is written.
     fn run_streaming(
         &self,
         step: &Step,
@@ -178,16 +191,7 @@ impl Spawner for SystemSpawner {
         on_line: &mut dyn FnMut(&[u8]),
     ) -> io::Result<Output> {
         use std::io::{BufRead, Read};
-        let mut command = command(step, cwd, self.priority);
-        let mut child = command
-            .env_clear()
-            .envs(env.vars())
-            .current_dir(cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        cuno_core::program::end_with_cuno(&child);
+        let (mut child, _tied) = self.spawn(step, env, cwd)?;
         let mut stderr = child.stderr.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         // Standard error is read on its own thread, so a child that fills
