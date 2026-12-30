@@ -6,6 +6,7 @@ mod clang_tools;
 mod cmake;
 mod compile;
 mod link;
+mod matrix;
 pub mod response;
 mod sanitize;
 mod settings;
