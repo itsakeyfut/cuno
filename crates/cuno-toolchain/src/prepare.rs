@@ -1887,7 +1887,7 @@ End of search list.
         );
         // Whether GCC is found on this test's `PATH` depends on the OS
         // the test runs on; its search is held by the configured copy
-        // below.
+        // above.
         let mut every = ran(Needed::every());
         every.retain(|p| p != "gcc.exe");
         assert_eq!(

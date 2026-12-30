@@ -2,8 +2,8 @@
 //! `docs/en/specs/toolchain.md`, "MinGW (GCC)".
 //!
 //! Nothing here runs unless GCC is wanted: the detection of every build
-//! (`prepare::detect`) does not call it, so an MSVC or Clang build, `cuno
-//! fmt` and `cuno lint` never start a GCC.
+//! (`prepare::detect`) calls it only when GCC is needed, so an MSVC or
+//! Clang build, `cuno fmt` and `cuno lint` never start a GCC.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
