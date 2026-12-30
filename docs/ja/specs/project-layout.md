@@ -256,7 +256,7 @@ help: add a source to src/, or make the library "header-only"
 
 `kind = "shared"` で、DLL が何も公開していない（`<NAME>_API` を付けた宣言がない）と、MSVC は import ライブラリを作らない。cuno は、リンクが成功しても import ライブラリがなければ、その手順を失敗にする（終了コード 1）。
 
-手順の出力（リンクが表示したものの後）に次の行を示し、ほかのリンクの失敗と同じく ``error: could not link `<名前>` `` で終わる。失敗した手順は記録しないので、次のビルドでもう一度リンクする。
+手順の出力（リンクが表示したものの後）に次の行を示し、ほかのリンクの失敗と同じく ``error: could not link `<名前>` `` とリンクのコマンドの行を出す。失敗した手順は記録しないので、次のビルドでもう一度リンクする。
 
 ```text
 <DLL のパス> exports nothing, so no import library was made: mark what it exports with <NAME>_API

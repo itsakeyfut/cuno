@@ -568,7 +568,7 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
     let Err(failed) = result else {
         return Ok(());
     };
-    let first = failed.0.first().map(|&i| &graph.steps[i]);
+    let first = failed.0.first().map(|f| &graph.steps[f.step]);
     let link = first.is_some_and(|step| fails_as_link(&step.kind));
     Err(BuildError::Failed {
         package: first.map_or_else(
@@ -576,6 +576,9 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
             |step| step.package.clone(),
         ),
         link,
+        commands: (failed.0.iter())
+            .map(|f| failed_command(&graph.steps[f.step], f.command, run))
+            .collect(),
     })
 }
 
@@ -676,21 +679,8 @@ impl PackageLines {
                     }
                 }
                 if shell.verbose() {
-                    let ran = step.as_run(self.jobs);
-                    shell.status("Running", format!("`{}`", command_line(&ran)));
-                    // A rule's later commands, each as it will run.
-                    if let StepKind::Rule { then, .. } = &step.kind {
-                        for (program, args) in then {
-                            let next = Step {
-                                program: program.clone(),
-                                args: args.clone(),
-                                color: Vec::new(),
-                                dependency: Vec::new(),
-                                response: None,
-                                ..step.clone()
-                            };
-                            shell.status("Running", format!("`{}`", command_line(&next)));
-                        }
+                    for command in step_commands(step, self.jobs) {
+                        shell.status("Running", format!("`{command}`"));
                     }
                 }
             }
@@ -2177,8 +2167,53 @@ fn choose<'a>(
     }
 }
 
+/// The commands `step` runs, as `-v` shows them: its own, and a rule's
+/// later commands after it, each as it will run.
+fn step_commands(step: &Step, jobs: usize) -> Vec<String> {
+    let mut out = vec![command_line(&step.as_run(jobs))];
+    if let StepKind::Rule { then, .. } = &step.kind {
+        for (program, args) in then {
+            let next = Step {
+                program: program.clone(),
+                args: args.clone(),
+                color: Vec::new(),
+                dependency: Vec::new(),
+                response: None,
+                ..step.clone()
+            };
+            out.push(command_line(&next));
+        }
+    }
+    out
+}
+
 /// A step's command as `-v` shows it: the program and its arguments,
 /// each quoted when it holds a space.
+/// The command of `step` that failed, `command` as [`exec::FailedStep`]
+/// numbers it, as a failure names it (`docs/en/specs/commands.md`, "`cuno
+/// build` / `cuno check`"): as `-v` shows it, except that a response file
+/// is named as `@<path>` rather than expanded, the file being left where it
+/// was written for the command to be read whole.
+fn failed_command(step: &Step, command: usize, run: &GraphRun<'_, '_>) -> String {
+    if command > 0 {
+        return (step_commands(step, run.jobs).into_iter().nth(command))
+            .unwrap_or_else(|| command_line(step));
+    }
+    let ran = step.as_run(run.jobs);
+    if ran.response.is_none() {
+        return command_line(&ran);
+    }
+    let file = exec::response_path(&ran);
+    let shown =
+        cuno_core::paths::relative(&file, run.runs_in, run.host.name_case()).unwrap_or(file);
+    let listed = Step {
+        args: vec![format!("@{}", shown.display()).into()],
+        dependency: Vec::new(),
+        ..ran.into_owned()
+    };
+    command_line(&listed)
+}
+
 fn command_line(step: &Step) -> String {
     // Quoted as the Windows command line reads it back: an argument with a
     // space, a tab or a quote, or an empty one, in quotes, with each quote

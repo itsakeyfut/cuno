@@ -58,7 +58,7 @@ pub struct SystemSpawner {
 
 /// The response file `step` passes its arguments in: beside its output
 /// (`docs/en/specs/build.md`, "Response files").
-fn response_path(step: &Step) -> PathBuf {
+pub fn response_path(step: &Step) -> PathBuf {
     let mut file = step.output.clone().into_os_string();
     file.push(".rsp");
     PathBuf::from(file)
@@ -250,9 +250,27 @@ pub enum Event<'a> {
 /// (`docs/en/specs/commands.md`, "Format").
 pub const TICK: Duration = Duration::from_millis(100);
 
-/// The steps that failed, by index, in the order they finished.
+/// The steps that failed, in the order they finished.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failed(pub Vec<usize>);
+pub struct Failed(pub Vec<FailedStep>);
+
+/// A step that failed, and which of its commands failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FailedStep {
+    /// The step's index in the graph.
+    pub step: usize,
+    /// The command that failed: `0` for the step's own, `n` for a rule's
+    /// `n`th later command; the ones after it did not run
+    /// (`docs/en/specs/build.md`, "Custom rules", "Several commands").
+    pub command: usize,
+}
+
+impl FailedStep {
+    /// A step whose own command failed.
+    pub fn own(step: usize) -> FailedStep {
+        FailedStep { step, command: 0 }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -269,8 +287,8 @@ enum Report {
     /// It wrote a line, received while it runs.
     Line(Vec<u8>),
     /// It ran, and was left unrecorded for the files dated in the future
-    /// given, if any.
-    Ran(Output, Vec<PathBuf>),
+    /// given, if any; when it failed, the command that failed.
+    Ran(Output, Vec<PathBuf>, usize),
 }
 
 /// Runs `graph` with `env` in `cwd`, at most `jobs` steps at a time, each
@@ -390,6 +408,7 @@ pub fn execute(
                             let mut on_line = |line: &[u8]| {
                                 let _ = progress.send((i, Report::Line(line.to_vec())));
                             };
+                            let mut command = 0;
                             let (output, ahead) = perform(
                                 step,
                                 (&waited, &ruled),
@@ -398,6 +417,7 @@ pub fn execute(
                                 spawner,
                                 records,
                                 &mut on_line,
+                                &mut command,
                             );
                             // Hashed here, on this step's thread, so the steps
                             // waiting for it find the stamp known rather than
@@ -410,7 +430,7 @@ pub fn execute(
                             {
                                 records.produced(&step.output);
                             }
-                            Report::Ran(output, ahead)
+                            Report::Ran(output, ahead, command)
                         }))
                         .unwrap_or_else(|_| {
                             Report::Ran(
@@ -424,6 +444,7 @@ pub fn execute(
                                     .into_bytes(),
                                 },
                                 Vec::new(),
+                                0,
                             )
                         });
                         // The receiver outlives every sender in this scope.
@@ -447,7 +468,7 @@ pub fn execute(
             match report {
                 Report::Starting => on(Event::Started(step)),
                 Report::Line(line) => on(Event::Line(step, &line)),
-                Report::Ran(output, ahead) => {
+                Report::Ran(output, ahead, command) => {
                     running -= 1;
                     if step.whole_machine.is_some() {
                         whole_machine = false;
@@ -460,7 +481,7 @@ pub fn execute(
                         state[i] = State::Done;
                     } else {
                         state[i] = State::Failed;
-                        failed.push(i);
+                        failed.push(FailedStep { step: i, command });
                     }
                 }
             }
@@ -550,7 +571,11 @@ fn reset_incremental(
 /// outputs of the rules it waited for, is recorded as the waited-for
 /// outputs are, with no margin: this build wrote them before the step
 /// started, so a rule that just ran does not leave the step unrecorded
-/// (`docs/en/specs/build.md`, "Deciding what changed").
+/// (`docs/en/specs/build.md`, "Deciding what changed"). `failed_at` is
+/// set to the number of a rule's later command that failed.
+// Each argument is a separate input; bundling them in a struct would only
+// rename them.
+#[allow(clippy::too_many_arguments)]
 fn perform(
     step: &Step,
     (waited, ruled): (&[&Path], &[&Path]),
@@ -559,6 +584,7 @@ fn perform(
     spawner: &dyn Spawner,
     records: Option<&Records>,
     on_line: &mut dyn FnMut(&[u8]),
+    failed_at: &mut usize,
 ) -> (Output, Vec<PathBuf>) {
     // Before `forget`: the check reads the record this removes.
     if let (Some(records), Some(incremental)) = (records, &step.incremental)
@@ -588,7 +614,10 @@ fn perform(
     // does not run it again.
     let ran = step.as_run(jobs);
     // As it is shown, so what is kept is what was shown.
-    let output = without_echo(step, run(&ran, (env, rule_env), cwd, spawner, on_line));
+    let output = without_echo(
+        step,
+        run_counting(&ran, (env, rule_env), cwd, spawner, on_line, failed_at),
+    );
 
     if !output.success {
         return (output, Vec::new());
@@ -645,14 +674,29 @@ fn perform(
     (output, Vec::new())
 }
 
-/// Runs one step, after making the directories of what it writes. A step
-/// that cannot start fails, with the reason on its standard error.
+/// [`run_counting`], for a test that does not ask which command failed.
+#[cfg(test)]
 fn run(
+    step: &Step,
+    envs: (&Env, &Env),
+    cwd: &Path,
+    spawner: &dyn Spawner,
+    on_line: &mut dyn FnMut(&[u8]),
+) -> Output {
+    run_counting(step, envs, cwd, spawner, on_line, &mut 0)
+}
+
+/// Runs one step, after making the directories of what it writes. A step
+/// that cannot start fails, with the reason on its standard error. When a
+/// rule's later command fails, `failed_at` is set to its number (`1` for
+/// the first of `then`); otherwise it is left as it is.
+fn run_counting(
     step: &Step,
     (env, rule_env): (&Env, &Env),
     cwd: &Path,
     spawner: &dyn Spawner,
     on_line: &mut dyn FnMut(&[u8]),
+    failed_at: &mut usize,
 ) -> Output {
     let failed = |message: String| Output {
         success: false,
@@ -759,7 +803,7 @@ fn run(
     let output = match &step.kind {
         StepKind::Rule { then, .. } if output.success && !then.is_empty() => {
             let mut output = output;
-            for (program, args) in then {
+            for (n, (program, args)) in then.iter().enumerate() {
                 let next = Step {
                     program: program.clone(),
                     args: args.clone(),
@@ -775,6 +819,7 @@ fn run(
                 output.stderr.extend(ran.stderr);
                 if !ran.success {
                     output.success = false;
+                    *failed_at = n + 1;
                     break;
                 }
             }
@@ -1689,7 +1734,7 @@ mod tests {
             ..Fake::default()
         };
         let (result, seen) = run(&graph, 2, &fake);
-        assert_eq!(result, Err(Failed(vec![0])));
+        assert_eq!(result, Err(Failed(vec![FailedStep::own(0)])));
         // The two start on their own threads, in either order.
         let mut started = fake.started.lock().unwrap().clone();
         started.sort();
@@ -1754,7 +1799,7 @@ mod tests {
                 }
             },
         );
-        assert_eq!(result, Err(Failed(vec![0])));
+        assert_eq!(result, Err(Failed(vec![FailedStep::own(0)])));
         assert_eq!(stderr, "could not run cl: program not found\n");
     }
 
@@ -1794,7 +1839,7 @@ mod tests {
                 }
             },
         );
-        assert_eq!(result, Err(Failed(vec![0])));
+        assert_eq!(result, Err(Failed(vec![FailedStep::own(0)])));
         let file = dir.path().join("app.exe.rsp");
         assert!(
             stderr.starts_with(&format!("could not write {}: ", file.display())),
@@ -1834,7 +1879,7 @@ mod tests {
         let result = finished
             .recv_timeout(Duration::from_secs(10))
             .expect("execute returned");
-        assert_eq!(result, Err(Failed(vec![0])));
+        assert_eq!(result, Err(Failed(vec![FailedStep::own(0)])));
     }
 
     /// An output directory that cannot be made is named as the failure, not
@@ -1865,7 +1910,7 @@ mod tests {
                 }
             },
         );
-        assert_eq!(result, Err(Failed(vec![0])));
+        assert_eq!(result, Err(Failed(vec![FailedStep::own(0)])));
         assert!(
             stderr.starts_with(&format!(
                 "could not create {}: ",
@@ -2448,7 +2493,10 @@ mod tests {
 
         std::fs::write(root.join("a.cpp"), "int ccc;").unwrap();
         spawner.fail.store(true, Ordering::SeqCst);
-        assert_eq!(build(root, &graph, &spawner), Err(Failed(vec![0])));
+        assert_eq!(
+            build(root, &graph, &spawner),
+            Err(Failed(vec![FailedStep::own(0)]))
+        );
         // Nothing changed since the failure, and it still runs.
         spawner.fail.store(false, Ordering::SeqCst);
         assert_eq!(build(root, &graph, &spawner), Ok(()));
@@ -2593,7 +2641,7 @@ mod tests {
             steps: vec![check("fast"), check("fast-bad")],
         };
         let (result, _) = run(&graph, 1, &Fake::default());
-        assert_eq!(result, Err(Failed(vec![1])));
+        assert_eq!(result, Err(Failed(vec![FailedStep::own(1)])));
         assert_eq!(std::fs::read(&graph.steps[0].output).unwrap(), b"");
         assert!(!graph.steps[1].output.exists());
     }
