@@ -302,8 +302,9 @@ struct Record<P = PathBuf> {
     command: u64,
     inputs: Vec<(P, Stamp)>,
     /// The same-named files its search could also have found that were
-    /// there when it was recorded: see [`Records::found_of`].
-    present: BTreeSet<PathBuf>,
+    /// there when it was recorded, named as its inputs are: see
+    /// [`Records::found_of`].
+    present: BTreeSet<P>,
     /// Whether no output was saved for the step (the `no-output` line).
     no_output: bool,
 }
@@ -560,7 +561,7 @@ impl Records {
         if let Some(appeared) =
             (self.found_of(step, &read).into_iter()).find(|found| !record.present.contains(found))
         {
-            return Err(Stale::Appeared(appeared));
+            return Err(Stale::Appeared(self.path_of(appeared).to_path_buf()));
         }
         if moved {
             let inputs: Vec<(PathBuf, Read)> = (read.iter())
@@ -733,7 +734,8 @@ impl Records {
                 stamp.modified, stamp.size, stamp.hash
             ));
         }
-        for path in self.found_of(step, &ids) {
+        for id in self.found_of(step, &ids) {
+            let path = self.path_of(id);
             // A file that appeared while the step ran, or just before, may
             // come earlier in the search than what was read, without the
             // compiler having seen it. A time that cannot be read counts as
@@ -851,19 +853,25 @@ impl Records {
     /// its include directories and beside each file read, except in the
     /// compiler's own directories; a link looks for every library it
     /// links, found or not, in `lib-dirs`.
-    fn found_of(&self, step: &Step, read: &[PathId]) -> BTreeSet<PathBuf> {
-        let mut found = BTreeSet::new();
+    fn found_of(&self, step: &Step, read: &[PathId]) -> BTreeSet<PathId> {
+        let mut found: BTreeSet<PathBuf> = BTreeSet::new();
         // A match, so adding a kind requires deciding how its search is checked
         // (`architecture.md`, "Crate layout").
         match step.kind {
             // A link's `searched` is its `lib-dirs`; an archive's is empty,
             // as it reads only the objects it waits for.
             StepKind::Link { .. } | StepKind::Archive { .. } | StepKind::LinkShared { .. } => {
+                // Compared by number: a library the link read is the one
+                // found in `lib-dirs` however each is spelled.
+                let reads: Vec<PathId> = step.reads.iter().map(|r| self.id(r)).collect();
+                let mut found = BTreeSet::new();
                 for dir in &step.searched {
                     for name in &step.looked_for {
-                        let candidate = dir.join(name);
-                        if self.listed(dir, name) && !step.reads.contains(&candidate) {
-                            found.insert(candidate);
+                        if self.listed(dir, name) {
+                            let candidate = self.id(&dir.join(name));
+                            if !reads.contains(&candidate) {
+                                found.insert(candidate);
+                            }
                         }
                     }
                 }
@@ -873,7 +881,7 @@ impl Records {
             // know; what it read is in its dependency file, if it writes one.
             // CMake's build likewise; what it installs is judged by its
             // command and outputs.
-            StepKind::Rule { .. } | StepKind::Recipe { .. } => return found,
+            StepKind::Rule { .. } | StepKind::Recipe { .. } => return BTreeSet::new(),
             StepKind::Compile { .. } | StepKind::Check { .. } => {}
         }
         // The compiler's own directories are those the planner gave, the
@@ -915,7 +923,7 @@ impl Records {
             }
         }
         if missing.is_empty() {
-            return found;
+            return self.ids(found);
         }
         for dir in &looked_in.dirs {
             self.load(dir);
@@ -933,14 +941,23 @@ impl Records {
         for (file, candidates) in worked_out {
             put(by_file, file, candidates);
         }
-        found
+        drop(shared);
+        self.ids(found)
+    }
+
+    /// The numbers of `found`, taken once the locks `found_of` holds are
+    /// let go, so comparing what was found is by number alone.
+    fn ids(&self, found: BTreeSet<PathBuf>) -> BTreeSet<PathId> {
+        found.iter().map(|path| self.id(path)).collect()
     }
 
     /// [`Records::found_of`] for the files `read`, by path.
     #[cfg(test)]
     fn found_elsewhere(&self, step: &Step, read: &[PathBuf]) -> BTreeSet<PathBuf> {
         let ids: Vec<PathId> = read.iter().map(|path| self.id(path)).collect();
-        self.found_of(step, &ids)
+        (self.found_of(step, &ids).into_iter())
+            .map(|id| self.path_of(id).to_path_buf())
+            .collect()
     }
 
     /// The places a compile with search `key` looks in for a same-named
@@ -1440,7 +1457,7 @@ fn read(path: &Path) -> Option<Record> {
 
 /// A record's text, each path named by what `name` makes of it; `None`
 /// when it is not a whole record of this cuno.
-fn parse<P>(text: &str, name: &mut dyn FnMut(&str) -> P) -> Option<Record<P>> {
+fn parse<P: Ord>(text: &str, name: &mut dyn FnMut(&str) -> P) -> Option<Record<P>> {
     let mut lines: Vec<&str> = text.lines().collect();
     // A record cut short (cuno stopped while writing it) has no end line
     // giving its own length, so nothing in it is trusted.
@@ -1450,7 +1467,7 @@ fn parse<P>(text: &str, name: &mut dyn FnMut(&str) -> P) -> Option<Record<P>> {
         return None;
     }
     let command = u64::from_str_radix(lines.next()?.strip_prefix("command ")?, 16).ok()?;
-    let mut present = BTreeSet::new();
+    let mut present_named: Vec<&str> = Vec::new();
     let mut no_output = false;
     let inputs = lines
         .filter(|line| {
@@ -1460,7 +1477,7 @@ fn parse<P>(text: &str, name: &mut dyn FnMut(&str) -> P) -> Option<Record<P>> {
             }
             match line.strip_prefix("present ") {
                 Some(path) => {
-                    present.insert(PathBuf::from(path));
+                    present_named.push(path);
                     false
                 }
                 None => true,
@@ -1482,6 +1499,9 @@ fn parse<P>(text: &str, name: &mut dyn FnMut(&str) -> P) -> Option<Record<P>> {
             ))
         })
         .collect::<Option<Vec<_>>>()?;
+    // Named as the inputs are, so a present file is compared by what it is
+    // and not by how it was spelled.
+    let present = present_named.into_iter().map(name).collect();
     (inputs.len() == count).then_some(Record {
         command,
         inputs,
@@ -3069,6 +3089,72 @@ mod tests {
             fresh().check(&step),
             Err(Stale::Appeared(root.join("first/x.lib")))
         );
+    }
+
+    /// A library the link read is the one its `lib-dirs` hold however each
+    /// is spelled (a `..` part, and on Windows another case or separator),
+    /// so it is not taken for a same-named file found elsewhere: identity
+    /// is the records' numbering alone (#1085).
+    ///
+    /// Mutation: compare the link's `reads` with what is found by raw path
+    /// again; this test fails.
+    #[test]
+    fn one_library_spelled_two_ways_is_one_file() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let mut step = searching(
+            StepKind::Link { bin: "app".into() },
+            root,
+            &["second/x.lib"],
+            &["second"],
+        );
+        step.looked_for = vec!["x.lib".into()];
+        fs::create_dir_all(root.join("first")).unwrap();
+        let mut spellings = vec![root.join("first/../second/x.lib")];
+        if cfg!(windows) {
+            spellings.push(root.join("SECOND\\X.LIB"));
+        }
+        for read in spellings {
+            step.reads = vec![read.clone()];
+            let found = fresh().found_elsewhere(&step, std::slice::from_ref(&read));
+            assert!(found.is_empty(), "{}: {found:?}", read.display());
+        }
+    }
+
+    /// A same-named file a record names as present, in a spelling other
+    /// than the one the search finds it by now, is still present: the step
+    /// is up to date (#1085).
+    ///
+    /// Mutation: keep a record's `present` as raw paths; this test fails.
+    #[test]
+    fn a_present_file_spelled_another_way_is_still_present() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let mut step = searching(
+            StepKind::Link { bin: "app".into() },
+            root,
+            &["first/x.lib", "second/x.lib"],
+            &["first", "second"],
+        );
+        step.reads = vec![root.join("second/x.lib")];
+        step.looked_for = vec!["x.lib".into()];
+        let read = [root.join("second/x.lib")];
+        fresh().record(&step, &read, &[], later()).unwrap();
+        assert!(fresh().up_to_date(&step));
+        let path = state_path(&step.output);
+        let text = fs::read_to_string(&path).unwrap();
+        let written = format!("present {}", root.join("first").join("x.lib").display());
+        let respelled = format!(
+            "present {}",
+            root.join("second")
+                .join("..")
+                .join("first")
+                .join("x.lib")
+                .display()
+        );
+        assert!(text.contains(&written), "{text}");
+        fs::write(&path, text.replace(&written, &respelled)).unwrap();
+        assert_eq!(fresh().check(&step).map(|_| ()), Ok(()));
     }
 
     /// A library created in an earlier `lib-dirs` directory than the one

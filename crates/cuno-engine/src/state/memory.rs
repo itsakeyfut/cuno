@@ -216,8 +216,8 @@ fn to_text(entries: &HashMap<PathBuf, Entry>, paths: &Interner) -> Option<String
             u8::from(record.no_output),
             output.to_str()?,
         ));
-        for present in &record.present {
-            steps.push_str(&format!("r {}\n", present.to_str()?));
+        for &present in &record.present {
+            steps.push_str(&format!("r {}\n", paths.path(present).to_str()?));
         }
         steps.push('i');
         for &(id, stamp) in &record.inputs {
@@ -310,7 +310,7 @@ fn from_text(text: &str, paths: &mut Interner) -> Option<HashMap<PathBuf, Entry>
                 .1
                 .record
                 .present
-                .insert(PathBuf::from(rest))
+                .insert(paths.id(Path::new(rest)))
                 .then_some(())?,
             "i" => {
                 let inputs = &mut current.as_mut()?.1.record.inputs;
@@ -344,7 +344,7 @@ mod tests {
             record: Record {
                 command: 9,
                 inputs: vec![(a, stamp(1)), (h, stamp(2))],
-                present: [PathBuf::from("/q/a.h")].into_iter().collect(),
+                present: [paths.id(Path::new("/q/a.h"))].into_iter().collect(),
                 no_output: true,
             },
             witness: Meta {
@@ -385,7 +385,9 @@ mod tests {
             named,
             [(PathBuf::from("/p/a.cpp"), 1), (PathBuf::from("/p/a.h"), 2)]
         );
-        assert!(entry.record.present.contains(Path::new("/q/a.h")));
+        assert!(
+            (entry.record.present.iter()).any(|&id| paths.path(id).as_ref() == Path::new("/q/a.h"))
+        );
     }
 
     /// Paths with spaces and letters beyond ASCII, a trailing space
@@ -404,11 +406,13 @@ mod tests {
             size: 2,
             hash: 3,
         };
-        let entry = |present: &str| Entry {
+        let x = paths.id(Path::new("/inc dir/x.h"));
+        let y = paths.id(Path::new("/inc dir/y.h"));
+        let entry = |present: PathId| Entry {
             record: Record {
                 command: 4,
                 inputs: vec![(source, stamp)],
-                present: [PathBuf::from(present)].into_iter().collect(),
+                present: [present].into_iter().collect(),
                 no_output: false,
             },
             witness: Meta {
@@ -418,8 +422,8 @@ mod tests {
             read: 7,
         };
         let entries: HashMap<PathBuf, Entry> = [
-            (PathBuf::from("/out dir/a b.obj "), entry("/inc dir/x.h")),
-            (PathBuf::from("/out dir/c.obj"), entry("/inc dir/y.h")),
+            (PathBuf::from("/out dir/a b.obj "), entry(x)),
+            (PathBuf::from("/out dir/c.obj"), entry(y)),
         ]
         .into_iter()
         .collect();
@@ -432,7 +436,10 @@ mod tests {
         for text in [text.clone(), text.replace('\n', "\r\n")] {
             let read = from_text(&text, &mut paths).unwrap();
             let back = &read[Path::new("/out dir/a b.obj ")];
-            assert!(back.record.present.contains(Path::new("/inc dir/x.h")));
+            assert!(
+                (back.record.present.iter())
+                    .any(|&id| paths.path(id).as_ref() == Path::new("/inc dir/x.h"))
+            );
             let (id, _) = back.record.inputs[0];
             assert_eq!(
                 paths.path(id).as_ref(),
