@@ -2201,24 +2201,32 @@ fn stale_reason(why: &crate::state::Stale, shown: &dyn Fn(&Path) -> String) -> S
 /// `path` as the step read it, from `root` when it lies there: compared by
 /// its parts as written, with `case`'s rule, and not through the links it
 /// passes, so a file read through a junction is named by the junction and
-/// not by where it now points.
+/// not by where it now points. The root is tried as given and as the file
+/// system spells it, since a compiler writes the long form of a root given
+/// in its short form (`RUNNER~1`) or the other way round; resolving the
+/// root passes through no link below it.
 fn as_read(path: &Path, root: &Path, case: NameCase) -> PathBuf {
     let path = cuno_core::paths::lexical(path);
-    let root = cuno_core::paths::lexical(root);
     let same = |a: &OsStr, b: &OsStr| match case {
         NameCase::Sensitive => a == b,
         NameCase::Insensitive => {
             a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
         }
     };
-    let mut rest = path.components();
-    for part in root.components() {
-        match rest.next() {
-            Some(next) if same(next.as_os_str(), part.as_os_str()) => {}
-            _ => return path,
+    let under = |root: &Path| -> Option<PathBuf> {
+        let mut rest = path.components();
+        for part in root.components() {
+            match rest.next() {
+                Some(next) if same(next.as_os_str(), part.as_os_str()) => {}
+                _ => return None,
+            }
         }
-    }
-    rest.as_path().to_path_buf()
+        Some(rest.as_path().to_path_buf())
+    };
+    let spelled = (std::fs::canonicalize(root).ok()).and_then(|r| cuno_core::paths::plain(&r));
+    under(&cuno_core::paths::lexical(root))
+        .or_else(|| spelled.and_then(|r| under(&r)))
+        .unwrap_or_else(|| path.clone())
 }
 
 /// The commands `step` runs, as `-v` shows them: its own, and a rule's
