@@ -200,7 +200,8 @@ fn failed_commands(stderr: &str, what: &str) -> Vec<String> {
 
 /// A compile error shows the compiler's message, then `could not compile`
 /// and the command that failed, and exits 1; a missing definition fails
-/// the link, `could not link`, followed by the link's command.
+/// the link, `could not link`, followed by the link's command, its
+/// response file named and left on disk.
 ///
 /// Mutation: hide the compiler's output, report a link failure as a
 /// compile failure, exit with another code, or name no command after the
@@ -225,17 +226,21 @@ fn failures_show_the_compiler_and_exit_1() {
             run.stderr
         );
 
-        let run = Project::new()
-            .file("Cuno.toml", MANIFEST)
-            .file(
-                "src/main.cpp",
-                "int missing();\nint main() { return missing(); }\n",
-            )
-            .cuno(&["build", "--compiler", name]);
+        let unlinked = Project::new().file("Cuno.toml", MANIFEST).file(
+            "src/main.cpp",
+            "int missing();\nint main() { return missing(); }\n",
+        );
+        let run = unlinked.cuno(&["build", "--compiler", name]);
         assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
+        // A link takes its arguments from a response file on Windows,
+        // which is named rather than expanded and left to be read whole
+        // (`build.md`, "Response files").
         let commands = failed_commands(&run.stderr, "link `app`");
+        let file = (commands.first())
+            .and_then(|c| c.rsplit_once(" @"))
+            .map(|(_, file)| unlinked.path().join(file.trim_end_matches('`')));
         assert!(
-            commands.len() == 1 && commands[0].contains("main.cpp."),
+            commands.len() == 1 && file.as_ref().is_some_and(|f| f.is_file()),
             "{name}: {}",
             run.stderr
         );

@@ -256,7 +256,7 @@ help: add a source to src/, or make the library "header-only"
 
 With `kind = "shared"`, when the DLL exports nothing (no declaration is marked with `<NAME>_API`), MSVC makes no import library. When the link succeeds but there is no import library, cuno fails the step (exit code 1).
 
-The step's output shows the following line (after what the link printed), and ends, as any failed link does, with ``error: could not link `<name>` ``. A failed step is not recorded, so the next build links it again.
+The step's output shows the following line (after what the link printed), and, as any failed link does, ``error: could not link `<name>` `` and the line of the link's command. A failed step is not recorded, so the next build links it again.
 
 ```text
 <DLL path> exports nothing, so no import library was made: mark what it exports with <NAME>_API

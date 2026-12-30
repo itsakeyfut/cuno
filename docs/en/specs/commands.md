@@ -667,7 +667,11 @@ With `-q`, only errors, warnings and the compilers' output are shown.
 
 When a compile or a link fails, the compiler's output is followed by an `error: could not compile` line (`could not link` for a link; both followed by the package's name), exit code 1. After the first failure no new step starts; the steps running are waited for and their output shown too.
 
-After the error line, the command of each step that failed follows, one line each after ` --> `, in the order they failed. It is in the same form as the `Running` line of `-v` (a response file's contents expanded; for a custom rule, its later commands too). It is part of the error, so it is shown with `-q` too.
+After the error line, the command of each step that failed follows, one line each after ` --> `, in the order they failed. It is in the same form as the `Running` line of `-v`, except in the two points below. It is part of the error, so it is shown with `-q` too. The same holds when `cuno lint` stops on a custom rule's failure.
+
+- A response file ([Build specification](build.md#response-files)) is not expanded: `@` is followed by its path. The file stays where it was written, so it can be opened and read whole.
+  - Reason: in a large link its contents make one line of hundreds of thousands of characters, which pushes the linker's own explanation out of the screen and the log.
+- For a custom rule with several commands, only the command that failed is shown, not the ones that succeeded before it or the ones that did not run after it.
 
 - Reason: without knowing which flags, defines and include directories a step failed with, a user cannot tell a mistake in their code from a mistake in what `Cuno.toml` was turned into. Running again with `-v` buries the command among every step's, and a failure that came from the state of the moment (a file being written, a step run in parallel) may not happen again.
 
@@ -684,7 +688,7 @@ The output of steps run in parallel is shown step by step, each when it finishes
 error: --target is not supported yet
 ```
 
-`cuno check` checks the same sources as the build with syntax-and-type-check-only flags ([Build specification](build.md#settings-and-flags)); it produces no object files and does not link (MSVC and GCC are the exception; see below). Its output has a `Checking` line instead of `Compiling`, and the same `Finished` line. A failure ends, as a failed compile in a build does, with a `could not compile` line (followed by the package's name), exit code 1.
+`cuno check` checks the same sources as the build with syntax-and-type-check-only flags ([Build specification](build.md#settings-and-flags)); it produces no object files and does not link (MSVC and GCC are the exception; see below). Its output has a `Checking` line instead of `Compiling`, and the same `Finished` line. A failure shows, as a failed compile in a build does, a `could not compile` line (followed by the package's name) and the line of the command that failed, exit code 1.
 
 - By the same mechanism as the build, unchanged sources are not checked again ([Build specification](build.md#deciding-what-changed)).
 - On MSVC and GCC, `check` runs the build's own compile without linking and produces the build's own objects. The build that follows only links.

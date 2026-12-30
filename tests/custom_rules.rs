@@ -1393,7 +1393,8 @@ fn a_rule_s_commands_run_in_order() {
 /// next build runs it again (`build.md`, "Custom rules", "Errors").
 ///
 /// Mutation: run the rest after the first command fails, or after a later
-/// one does; record a failed rule; this test fails.
+/// one does; record a failed rule; name another of the rule's commands
+/// than the one that failed after the error; this test fails.
 #[test]
 fn a_failing_command_stops_its_rule() {
     if compiler().is_none() {
@@ -1428,6 +1429,18 @@ fn a_failing_command_stops_its_rule() {
     let run = build(&p);
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert_eq!(runs(&p), ["data/d.txt", "data/d.txt"]);
+    // The error names the command that failed, and neither the one that
+    // succeeded before it nor the one that did not run after it
+    // (`commands.md`, "`cuno build` / `cuno check`").
+    let named: Vec<&str> = (run.stderr.lines())
+        .skip_while(|l| !l.starts_with("error: could not compile"))
+        .skip(1)
+        .collect();
+    assert!(
+        named.len() == 1 && named[0].starts_with(" --> `") && named[0].contains(" fail "),
+        "{}",
+        run.stderr
+    );
 }
 
 /// Each command of `commands` runs its own program, found as `command`'s
