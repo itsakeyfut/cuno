@@ -1,11 +1,14 @@
 //! Starting a program cuno built: what `cuno run` and the test runner both
 //! decide the same way (`docs/en/specs/architecture.md`, "What goes in
 //! `cuno-core`"). How its standard streams are handled is the caller's:
-//! `cuno run` leaves them connected, the test runner captures them.
+//! `cuno run` leaves them connected, the test runner captures them. Build
+//! steps and tools are started by [`start`], which decides all of it.
 
 use std::ffi::OsString;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+
+use crate::priority::Priority;
 
 use crate::{Env, HostOs};
 
@@ -40,6 +43,29 @@ pub fn command(exe: &Path, args: &[OsString], env: &Env, root: &Path) -> Command
         .envs(env.vars())
         .current_dir(root);
     command
+}
+
+/// Starts `command`, a build step or a tool, as cuno starts every one of
+/// them: at `priority`, with exactly the variables of `env`, its stdin
+/// closed and its stdout and stderr piped to cuno, and tied to cuno until
+/// the returned [`EndsWithCuno`] is dropped (`docs/en/specs/build.md`,
+/// "Parallelism and priority"). The program, its arguments and its working
+/// directory are the caller's.
+pub fn start(
+    command: &mut Command,
+    env: &Env,
+    priority: Priority,
+) -> std::io::Result<(Child, EndsWithCuno)> {
+    priority.apply(command);
+    let child = command
+        .env_clear()
+        .envs(env.vars())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let tied = EndsWithCuno::of(&child);
+    Ok((child, tied))
 }
 
 /// `path` as cuno shows a program it runs: relative to `cwd` when it lies
@@ -547,6 +573,44 @@ impl Drop for Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A started step or tool sees exactly the variables it is given, not
+    /// cuno's, and what it prints comes back on the pipes.
+    ///
+    /// Mutation: leave out `env_clear` or `envs`, or let stdout through to
+    /// cuno's own; this test fails.
+    #[test]
+    fn a_start_gives_exactly_the_environment_and_pipes_the_output() {
+        use std::io::Read;
+        let (mut command, pairs): (Command, Vec<(OsString, OsString)>) = if cfg!(windows) {
+            let mut c = Command::new(std::env::var_os("ComSpec").expect("ComSpec on Windows"));
+            c.args(["/d", "/c", "set"]);
+            let root = std::env::var_os("SystemRoot").expect("SystemRoot on Windows");
+            (c, vec![("SystemRoot".into(), root)])
+        } else {
+            (Command::new("/usr/bin/env"), Vec::new())
+        };
+        let mut pairs = pairs;
+        pairs.push(("CUNO_START_PROBE".into(), "given".into()));
+        let env = Env::from_pairs(pairs, crate::NameCase::host());
+        // A variable of this process the child must not see.
+        assert!(std::env::var_os("PATH").is_some());
+        let (mut child, _tied) = start(&mut command, &env, Priority::Normal).unwrap();
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .expect("piped")
+            .read_to_string(&mut out)
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        assert!(out.contains("CUNO_START_PROBE=given"), "{out}");
+        assert!(
+            !out.lines()
+                .any(|l| l.to_ascii_uppercase().starts_with("PATH=")),
+            "{out}"
+        );
+    }
 
     /// The directory goes first on `PATH`, joined with the host's separator,
     /// and the rest is kept as it was; with no `PATH`, the directory alone.

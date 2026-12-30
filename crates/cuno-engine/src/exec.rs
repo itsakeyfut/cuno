@@ -5,12 +5,11 @@
 use std::io;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use cuno_core::Env;
-use cuno_core::priority::Priority;
 
 use crate::deps;
 use crate::graph::{Graph, Quoting, Step, StepKind};
@@ -68,9 +67,8 @@ fn response_path(step: &Step) -> PathBuf {
 /// The process `step` runs, in `cwd`: its color flags first, so a color
 /// flag of the user's own, later, wins; then its arguments, or `@` and the
 /// response file the step was given them in before it was spawned.
-fn command(step: &Step, cwd: &Path, priority: Priority) -> Command {
+fn command(step: &Step, cwd: &Path) -> Command {
     let mut command = Command::new(&step.program);
-    priority.apply(&mut command);
     command.args(&step.color);
     match step.response {
         None => {
@@ -157,16 +155,9 @@ impl SystemSpawner {
         env: &Env,
         cwd: &Path,
     ) -> io::Result<(std::process::Child, cuno_core::program::EndsWithCuno)> {
-        let child = command(step, cwd, self.priority)
-            .env_clear()
-            .envs(env.vars())
-            .current_dir(cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let tied = cuno_core::program::EndsWithCuno::of(&child);
-        Ok((child, tied))
+        let mut command = command(step, cwd);
+        command.current_dir(cwd);
+        cuno_core::program::start(&mut command, env, self.priority)
     }
 }
 
@@ -2197,8 +2188,8 @@ mod tests {
     /// normal for `Low`, normal for `Normal` (`docs/en/specs/build.md`,
     /// "Parallelism and priority").
     ///
-    /// Mutation: leave the priority off the command in `run`; this test
-    /// fails.
+    /// Mutation: leave the priority off the command in
+    /// `cuno_core::program::start`; this test fails.
     #[test]
     fn the_system_spawner_starts_a_step_at_its_priority() {
         #[cfg(windows)]

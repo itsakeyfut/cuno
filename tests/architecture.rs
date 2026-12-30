@@ -506,6 +506,36 @@ fn only_cuno_core_lists_what_a_child_is_not_given() {
     }
 }
 
+/// Build steps and tools start through `cuno_core::program::start`, which
+/// sets their priority, environment, standard streams and tie to cuno in
+/// one place (`architecture.md`, "What goes in `cuno-core`"): the production
+/// code of cuno-engine and cuno-toolchain, where they are started, starts
+/// no process of its own, by `spawn`, `output` or `status`.
+///
+/// Mutation: call `.spawn()` or `.output()` in `cuno-toolchain/src/run.rs`
+/// again; this test fails.
+#[test]
+fn steps_and_tools_start_through_one_function() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
+    let mut files = Vec::new();
+    rust_files(&root.join("cuno-engine").join("src"), &mut files);
+    rust_files(&root.join("cuno-toolchain").join("src"), &mut files);
+    assert!(!files.is_empty());
+    let spawning: Vec<String> = files
+        .iter()
+        .filter(|path| {
+            let text = std::fs::read_to_string(path).unwrap();
+            let production = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+            // `output` and `status` start a process too, with none of it.
+            [".spawn()", ".output()", ".status()"]
+                .iter()
+                .any(|start| production.contains(start))
+        })
+        .map(|path| path.display().to_string())
+        .collect();
+    assert!(spawning.is_empty(), "{spawning:?}");
+}
+
 /// No crate but cuno-toolchain decides anything by naming a compiler kind
 /// (`architecture.md`, "Dependencies between crates"): each asks
 /// cuno-toolchain, where each decision is one match over every kind, so a
