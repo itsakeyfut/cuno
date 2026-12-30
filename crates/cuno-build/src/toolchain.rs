@@ -18,7 +18,6 @@ use cuno_core::{CunoError, Env, Shell, boxed};
 use cuno_manifest::{Lang, LibKind, Profile, ResolvedPackage, Settings};
 use cuno_toolchain::compiler::CompilerKind;
 use cuno_toolchain::flags::{Mode, ToolContext, check_standard};
-use cuno_toolchain::gcc::find_gcc;
 use cuno_toolchain::llvm::{LlvmTool, Tool};
 
 use cuno_toolchain::msvc::Registry;
@@ -233,20 +232,8 @@ pub fn detect(
     needed: &Needed,
 ) -> Detected {
     let explicit = settings.map(Settings::llvm_paths).unwrap_or_default();
-    let mut detected = prepare::detect(env, host, &explicit, needed, runner);
-    if needed.looks_for_gcc() {
-        detected.gcc = Some(match host {
-            // GCC is not available on macOS, where `/usr/bin/gcc` is Apple
-            // Clang's shim, which opens an install dialog on a machine
-            // without Xcode's tools: none is run, and selection reports why
-            // (`docs/en/specs/toolchain.md`, "macOS").
-            HostOs::Macos => Ok(Vec::new()),
-            HostOs::Windows | HostOs::Linux | HostOs::Other(_) => {
-                find_gcc(env, host, settings.and_then(Settings::gcc_path), runner)
-            }
-        });
-    }
-    detected
+    let gcc = settings.and_then(Settings::gcc_path);
+    prepare::detect(env, host, &explicit, gcc, needed, runner)
 }
 
 /// What a command that selects a compiler from each of `choices` looks
@@ -671,15 +658,7 @@ pub fn steps(
     // below.
     let wanted = choices.kind(host).ok().map(|(kind, _)| kind);
     let detected = detect(settings, env, host, runner, &ready_for.needs(wanted));
-    if let Err(error) = &detected.installs
-        && wanted.is_none_or(|kind| kind.uses_msvc_toolset(host))
-    {
-        report(sink, boxed(error.clone()))?;
-    }
-    if let Err(error) = &detected.llvm {
-        report(sink, boxed(error.clone()))?;
-    }
-    if let Some(Err(error)) = &detected.gcc {
+    for error in detected.search_errors(wanted, host) {
         report(sink, boxed(error.clone()))?;
     }
 

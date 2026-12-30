@@ -304,6 +304,40 @@ impl FromIterator<Sanitizer> for Sanitizers {
     }
 }
 
+/// The oldest cl whose MSVC STL has the hardening `hardening = "standard"`
+/// turns on: Visual Studio 2022 17.14's (`docs/en/specs/build.md`,
+/// "Hardening").
+const STL_HARDENING_CL: crate::Version = crate::Version {
+    major: 19,
+    minor: 44,
+    patch: 0,
+};
+
+/// The cl version whose MSVC STL is too old for `hardening`, when
+/// `selected` builds for `target` with one: the standard library would
+/// ignore the setting and the build would succeed without the checks. A
+/// compiler that borrows no MSVC toolset has no MSVC STL to refuse.
+pub fn hardening_refusal(
+    selected: &crate::select::Selected,
+    target: crate::Target,
+    hardening: Hardening,
+) -> Option<crate::Version> {
+    let wants = match hardening {
+        Hardening::None => false,
+        Hardening::Standard => true,
+    };
+    match &selected.msvc {
+        Some(toolset)
+            if wants
+                && selected.kind.uses_msvc_stl(target)
+                && toolset.cl_version < STL_HARDENING_CL =>
+        {
+            Some(toolset.cl_version)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
