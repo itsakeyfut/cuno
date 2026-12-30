@@ -72,9 +72,10 @@ mod tests {
         ]
     }
 
+    /// `[build]`'s defaults (`docs/en/specs/manifest.md`, "`[build]`").
     fn build() -> BuildSettings {
         BuildSettings {
-            warnings: Warnings::Default,
+            warnings: Warnings::All,
             warnings_as_errors: false,
             hardening: Hardening::None,
             defines: vec![],
@@ -173,7 +174,10 @@ mod tests {
                 cxx: true,
                 lto_object: Path::new("obj/app.lto.o"),
                 run_dirs: &[],
-                sanitizer_dir: None,
+                // Where the build finds the sanitizer runtime it links
+                // (`SanitizerSetup::driver_link_dir`): only the links that
+                // read it (Windows clang's, Linux clang's) change with it.
+                sanitizer_dir: Some(Path::new("sanitizer")),
                 coverage: false,
             };
             let link = shown(link_args(
@@ -249,23 +253,34 @@ mod tests {
     /// - give `_FORTIFY_SOURCE` at `-O0`
     /// - link MSVC incrementally under AddressSanitizer
     /// - drop `-fstack-protector-strong` from Linux clang
+    /// - drop `-shared-libsan` from Linux clang's sanitizer link
+    /// - write a cell twice in the file
     #[test]
     fn the_flags_of_every_cell_are_as_written() {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/flags/matrix.txt");
         let computed = cells();
-        if std::env::var_os("CUNO_BLESS").is_some() {
-            std::fs::write(&file, computed.concat()).unwrap();
+        let written = computed.concat();
+        if std::env::var_os("CUNO_BLESS").is_some_and(|v| v == "1") {
+            std::fs::write(&file, &written).unwrap();
             return;
         }
         let expected = std::fs::read_to_string(&file).unwrap_or_default();
-        let found = differences(&expected, &computed);
-        assert!(
-            found.is_empty(),
-            "{} cells differ from {}:\n\n{}",
-            found.len(),
-            file.display(),
-            found.join("\n\n")
-        );
+        // The file as a whole, so a cell written twice, out of order or
+        // with lines added passes no more than a changed one; the cells
+        // that differ name what moved.
+        if expected != written {
+            let found = differences(&expected, &computed);
+            panic!(
+                "{} differs from the flags computed now; {} cells differ:\n\n{}",
+                file.display(),
+                found.len(),
+                if found.is_empty() {
+                    "(each cell is as written; the file's order or spacing is not)".to_owned()
+                } else {
+                    found.join("\n\n")
+                }
+            );
+        }
     }
 
     /// Every cell that differs is named, a changed one, a new one and one
