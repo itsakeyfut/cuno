@@ -316,6 +316,29 @@ pub struct UpToDate {
     pub printed: bool,
 }
 
+/// Why a step is not up to date: the first difference from its record that
+/// [`Records::check`] meets, which is the reason it runs
+/// (`docs/en/specs/build.md`, "Deciding what changed").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stale {
+    /// It has no record that can be read: it never ran, ran and failed, or
+    /// was left unrecorded.
+    NoRecord,
+    /// Its command, or the environment it is given, differs from the
+    /// recorded one.
+    CommandChanged,
+    /// Its output, or a file it makes with it, is not there.
+    Missing(PathBuf),
+    /// An input it read holds other content than when it last ran.
+    Changed(PathBuf),
+    /// An input it read before cannot be read now.
+    Unreadable(PathBuf),
+    /// A file appeared where it is found before the one the step read (a
+    /// header of the same name earlier on the include path, a library
+    /// earlier in `lib-dirs`).
+    Appeared(PathBuf),
+}
+
 /// The records of one build: what besides a step's own arguments
 /// identifies its command, and the content hashes already taken, since
 /// many compiles read the same headers.
@@ -447,12 +470,12 @@ impl Records {
     /// unchanged. An input whose time or size moved but whose content did
     /// not counts as unchanged, and its record is brought up to date.
     pub fn up_to_date(&self, step: &Step) -> bool {
-        self.check(step).is_some()
+        self.check(step).is_ok()
     }
 
     /// [`Records::up_to_date`], rewriting a record in the same way, with
-    /// whether output was saved for the step: `None` when it must run.
-    pub fn check(&self, step: &Step) -> Option<UpToDate> {
+    /// whether output was saved for the step; when it must run, why.
+    pub fn check(&self, step: &Step) -> Result<UpToDate, Stale> {
         // With the memory, the record's stat is taken before anything is
         // read from it or from the memory: a record rewritten after this
         // stat then looks newer than the entry kept from it.
@@ -466,9 +489,10 @@ impl Records {
         let record = match remembered {
             Some((record, _)) => record,
             None => {
-                let text = fs::read_to_string(state_path(&step.output)).ok()?;
+                let text =
+                    fs::read_to_string(state_path(&step.output)).map_err(|_| Stale::NoRecord)?;
                 let mut paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
-                parse(&text, &mut |path| paths.id(Path::new(path)))?
+                parse(&text, &mut |path| paths.id(Path::new(path))).ok_or(Stale::NoRecord)?
             }
         };
         {
@@ -482,15 +506,14 @@ impl Records {
         }
         // A DLL's import library too (`docs/en/specs/build.md`, "Building a
         // library").
-        if record.command != self.command(step)
-            || !cuno_core::stat::is_file(&step.output)
-            || step
-                .kind
-                .also_required()
-                .iter()
-                .any(|f| !cuno_core::stat::is_file(f))
-        {
-            return None;
+        if record.command != self.command(step) {
+            return Err(Stale::CommandChanged);
+        }
+        if !cuno_core::stat::is_file(&step.output) {
+            return Err(Stale::Missing(step.output.clone()));
+        }
+        if let Some(f) = (step.kind.also_required().iter()).find(|f| !cuno_core::stat::is_file(f)) {
+            return Err(Stale::Missing(f.clone()));
         }
         let mut moved = false;
         // Most inputs were seen by an earlier check of this build and are
@@ -506,7 +529,7 @@ impl Records {
                         if now.modified == meta.modified && now.size == meta.size =>
                     {
                         if now.hash != recorded.hash {
-                            return None;
+                            return Err(Stale::Changed(self.path_of(id).to_path_buf()));
                         }
                         moved |= now != recorded;
                     }
@@ -515,17 +538,20 @@ impl Records {
             }
         }
         for (id, recorded) in rest {
-            let Ok(now) = self.stamp_of(id, &self.path_of(id)) else {
-                return None;
+            let path = self.path_of(id);
+            let Ok(now) = self.stamp_of(id, &path) else {
+                return Err(Stale::Unreadable(path.to_path_buf()));
             };
             if now.hash != recorded.hash {
-                return None;
+                return Err(Stale::Changed(path.to_path_buf()));
             }
             moved |= now != recorded;
         }
         let read: Vec<PathId> = record.inputs.iter().map(|&(id, _)| id).collect();
-        if !self.found_of(step, &read).is_subset(&record.present) {
-            return None;
+        if let Some(appeared) =
+            (self.found_of(step, &read).into_iter()).find(|found| !record.present.contains(found))
+        {
+            return Err(Stale::Appeared(appeared));
         }
         if moved {
             let inputs: Vec<(PathBuf, Read)> = (read.iter())
@@ -542,7 +568,7 @@ impl Records {
             (Some(memory), Some(witness)) => memory.keep(&step.output, record, witness, read_at),
             _ => {}
         }
-        Some(UpToDate { printed })
+        Ok(UpToDate { printed })
     }
 
     /// The inputs of `step`'s record whose content is no longer what was
@@ -1512,12 +1538,12 @@ mod tests {
     #[test]
     fn a_record_says_whether_its_step_printed() {
         let (case, _) = recorded();
-        assert_eq!(fresh().check(&case.step), Some(UpToDate { printed: false }));
+        assert_eq!(fresh().check(&case.step), Ok(UpToDate { printed: false }));
 
         let records = fresh();
         records.save_output(&case.step, b"a.cpp(1): warning C4101\n");
         (records.record(&case.step, std::slice::from_ref(&case.input), &[], later())).unwrap();
-        assert_eq!(fresh().check(&case.step), Some(UpToDate { printed: true }));
+        assert_eq!(fresh().check(&case.step), Ok(UpToDate { printed: true }));
 
         records.forget(&case.step);
         (records.record(&case.step, std::slice::from_ref(&case.input), &[], later())).unwrap();
@@ -1525,7 +1551,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("\nno-output\n"), "{text}");
         fs::write(&path, text.replace("\nno-output\n", "\n")).unwrap();
-        assert_eq!(fresh().check(&case.step), Some(UpToDate { printed: true }));
+        assert_eq!(fresh().check(&case.step), Ok(UpToDate { printed: true }));
     }
 
     /// A check that rewrites a record, because an input's time moved but
@@ -1545,12 +1571,12 @@ mod tests {
             }
             let before = fs::read_to_string(state_path(&case.step.output)).unwrap();
             set_time(&case.input, 2_000);
-            assert_eq!(fresh().check(&case.step), Some(UpToDate { printed }));
+            assert_eq!(fresh().check(&case.step), Ok(UpToDate { printed }));
             let after = fs::read_to_string(state_path(&case.step.output)).unwrap();
             assert_ne!(before, after, "{printed}: the record was rewritten");
             assert_eq!(
                 fresh().check(&case.step),
-                Some(UpToDate { printed }),
+                Ok(UpToDate { printed }),
                 "{printed}"
             );
         }
@@ -2963,6 +2989,64 @@ mod tests {
             whole_machine: None,
             incremental: None,
         }
+    }
+
+    /// Each way a step's record no longer holds is named for what it is:
+    /// the reason `-v` shows (`docs/en/specs/build.md`, "Deciding what
+    /// changed").
+    ///
+    /// Mutation: return another reason from any branch of `check`; this
+    /// test fails.
+    #[test]
+    fn each_reason_a_step_runs_is_named() {
+        let (case, records) = recorded();
+        records.forget(&case.step);
+        assert_eq!(fresh().check(&case.step), Err(Stale::NoRecord));
+
+        let (case, _) = recorded();
+        let mut other = case.step.clone();
+        other.args.push("/O2".into());
+        assert_eq!(fresh().check(&other), Err(Stale::CommandChanged));
+
+        let (case, _) = recorded();
+        fs::remove_file(&case.step.output).unwrap();
+        assert_eq!(
+            fresh().check(&case.step),
+            Err(Stale::Missing(case.step.output.clone()))
+        );
+
+        let (case, _) = recorded();
+        fs::write(&case.input, "int b;").unwrap();
+        assert_eq!(
+            fresh().check(&case.step),
+            Err(Stale::Changed(case.input.clone()))
+        );
+
+        let (case, _) = recorded();
+        fs::remove_file(&case.input).unwrap();
+        assert_eq!(
+            fresh().check(&case.step),
+            Err(Stale::Unreadable(case.input.clone()))
+        );
+
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let mut step = searching(
+            StepKind::Link { bin: "app".into() },
+            root,
+            &["second/x.lib"],
+            &["first", "second"],
+        );
+        step.reads = vec![root.join("second/x.lib")];
+        step.looked_for = vec!["x.lib".into()];
+        fresh()
+            .record(&step, &[root.join("second/x.lib")], &[], later())
+            .unwrap();
+        fs::write(root.join("first/x.lib"), "new").unwrap();
+        assert_eq!(
+            fresh().check(&step),
+            Err(Stale::Appeared(root.join("first/x.lib")))
+        );
     }
 
     /// A library created in an earlier `lib-dirs` directory than the one

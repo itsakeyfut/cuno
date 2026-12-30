@@ -663,7 +663,7 @@ impl PackageLines {
 
     fn show(&mut self, event: Event<'_>, shell: &mut Shell) {
         match event {
-            Event::Started(step) => {
+            Event::Started(step, stale) => {
                 let owner = &step.package;
                 if self.announced.insert(owner.clone()) {
                     // Every planner names a package of the graph, so the
@@ -679,6 +679,18 @@ impl PackageLines {
                     }
                 }
                 if shell.verbose() {
+                    if let Some(why) = stale {
+                        let shown = |path: &Path| {
+                            cuno_core::paths::relative(path, &self.root, self.case)
+                                .unwrap_or_else(|| cuno_core::paths::lexical(path))
+                                .display()
+                                .to_string()
+                        };
+                        shell.status(
+                            "Dirty",
+                            format!("{}: {}", shown(&step.output), stale_reason(why, &shown)),
+                        );
+                    }
                     for command in step_commands(step, self.jobs) {
                         shell.status("Running", format!("`{command}`"));
                     }
@@ -2167,6 +2179,25 @@ fn choose<'a>(
     }
 }
 
+/// Why a step runs, as `-v` says it on its `Dirty` line
+/// (`docs/en/specs/build.md`, "Deciding what changed"), each path shown by
+/// `shown`. A match, so a new reason cannot be left without words.
+fn stale_reason(why: &crate::state::Stale, shown: &dyn Fn(&Path) -> String) -> String {
+    use crate::state::Stale;
+    match why {
+        Stale::NoRecord => "no record of an earlier build".to_owned(),
+        Stale::CommandChanged => {
+            "the command changed (its arguments or the environment it is given)".to_owned()
+        }
+        Stale::Missing(path) => format!("`{}` is missing", shown(path)),
+        Stale::Changed(path) => format!("`{}` changed", shown(path)),
+        Stale::Unreadable(path) => format!("`{}` cannot be read", shown(path)),
+        Stale::Appeared(path) => {
+            format!("`{}` appeared before the file that was read", shown(path))
+        }
+    }
+}
+
 /// The commands `step` runs, as `-v` shows them: its own, and a rule's
 /// later commands after it, each as it will run.
 fn step_commands(step: &Step, jobs: usize) -> Vec<String> {
@@ -2459,7 +2490,7 @@ pub(crate) mod tests {
             args: vec!["--build".into(), "b".into()],
             ..step_of("app")
         };
-        lines.show(Event::Started(&whole), &mut shell);
+        lines.show(Event::Started(&whole, None), &mut shell);
         let out = screen_text(&screen);
         assert!(out.contains("--build b --parallel 3`"), "{out}");
     }
@@ -2478,9 +2509,9 @@ pub(crate) mod tests {
         let other = step_of("other");
         lines.show(Event::Replayed(&app, b"app's warning\n"), &mut shell);
         lines.show(Event::Replayed(&other, b"other's warning\n"), &mut shell);
-        lines.show(Event::Started(&lib), &mut shell);
+        lines.show(Event::Started(&lib, None), &mut shell);
         lines.show(Event::Replayed(&lib, b"lib's warning\n"), &mut shell);
-        lines.show(Event::Started(&app), &mut shell);
+        lines.show(Event::Started(&app, None), &mut shell);
         lines.finish(&mut shell);
         assert_eq!(
             screen_text(&screen),
@@ -2683,7 +2714,7 @@ pub(crate) mod tests {
         let mut asked = step_of("app");
         asked.color = vec!["-fcolor-diagnostics".into()];
         // Its line out first, so what is replayed is shown at once.
-        lines.show(Event::Started(&step_of("app")), &mut shell);
+        lines.show(Event::Started(&step_of("app"), None), &mut shell);
         lines.show(Event::Replayed(&asked, red), &mut shell);
         assert!(screen_text(&screen).contains("\x1b[31mred"));
         let before = screen_text(&screen).len();
@@ -4220,7 +4251,7 @@ pub(crate) mod tests {
     }
 
     /// Without `-q`, a build reports what it builds with, each command
-    /// under `-v`, and how long the whole command took; with `-q` it reports
+    /// under `-v` after why it runs, and how long the whole command took; with `-q` it reports
     /// none of it, `-v` or not (`commands.md`, "Output").
     ///
     /// Mutation: drop or change the first status line, show `Running` under
@@ -4239,7 +4270,13 @@ pub(crate) mod tests {
         result.unwrap();
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines[0], "   Compiling app v0.1.0 (clang 22.1.8)", "{out}");
-        assert!(lines[1].starts_with("     Running `clang.exe "), "{out}");
+        assert_eq!(
+            lines[1],
+            "       Dirty target\\debug\\obj\\app\\src\\main.cpp.obj: no record of an earlier build"
+                .replace('\\', std::path::MAIN_SEPARATOR_STR),
+            "{out}"
+        );
+        assert!(lines[2].starts_with("     Running `clang.exe "), "{out}");
         let finished = lines.last().unwrap();
         assert!(
             finished.starts_with("    Finished `dev` profile [unoptimized + debuginfo] in 90."),

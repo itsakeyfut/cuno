@@ -205,7 +205,7 @@ pub(crate) fn recipe_stage(progress: &mut cuno_core::progress::Progress, event: 
     // A configure that succeeded changes nothing: its recipe stays
     // `[configure]` until its build starts.
     match event {
-        Event::Started(step) => {
+        Event::Started(step, _) => {
             if let Some(s) = shown(step) {
                 let stage = match s.stage {
                     RecipeStage::Configure => "configure",
@@ -858,7 +858,7 @@ mod tests {
         };
         let line = |s: &str| Some(s.to_owned());
         assert_eq!(
-            last(Event::Started(&configure), &mut progress),
+            last(Event::Started(&configure, None), &mut progress),
             line("    Building sdl3 [configure]")
         );
         // A configure's own lines are not Ninja's.
@@ -871,7 +871,7 @@ mod tests {
             line("    Building sdl3 [configure]")
         );
         assert_eq!(
-            last(Event::Started(&build), &mut progress),
+            last(Event::Started(&build, None), &mut progress),
             line("    Building sdl3 [build]")
         );
         assert_eq!(
@@ -879,7 +879,7 @@ mod tests {
             line("    Building sdl3 [build 120/340]")
         );
         assert_eq!(
-            last(Event::Started(&other), &mut progress),
+            last(Event::Started(&other, None), &mut progress),
             line("    Building sdl3 [build 120/340], glfw [configure]")
         );
         assert_eq!(

@@ -222,8 +222,10 @@ impl Spawner for SystemSpawner {
 /// What happens while a graph runs, in the order it happens.
 #[derive(Debug)]
 pub enum Event<'a> {
-    /// A step is about to start. A step that is up to date never starts.
-    Started(&'a Step),
+    /// A step is about to start, with why its record did not let it be
+    /// skipped (`None` when no records are kept, or its check failed). A
+    /// step that is up to date never starts.
+    Started(&'a Step, Option<&'a crate::state::Stale>),
     /// A step was found up to date and does not run.
     UpToDate(&'a Step),
     /// Steps are running and none has reported for [`TICK`], so a display
@@ -311,6 +313,8 @@ pub fn execute(
 ) -> Result<(), Failed> {
     let jobs = jobs.max(1);
     let mut state = vec![State::Waiting; graph.steps.len()];
+    // Why each step that runs was not up to date, for its `Started` event.
+    let mut stale: Vec<Option<crate::state::Stale>> = vec![None; graph.steps.len()];
     let mut failed = Vec::new();
     let mut running = 0;
     // Whether a step that takes every slot is running.
@@ -346,18 +350,20 @@ pub fn execute(
                     // lookups, and checks on many threads contend on the file
                     // system and the records' locks (#868). A check that
                     // panics runs the step, as a check that fails would.
-                    if let Some(records) = records
-                        && let Some(up_to_date) =
-                            std::panic::catch_unwind(AssertUnwindSafe(|| records.check(step)))
-                                .unwrap_or(None)
-                    {
-                        state[i] = State::Done;
-                        on(Event::UpToDate(step));
-                        if up_to_date.printed {
-                            replay(step, records.saved_output(step), on);
+                    if let Some(records) = records {
+                        match std::panic::catch_unwind(AssertUnwindSafe(|| records.check(step))) {
+                            Ok(Ok(up_to_date)) => {
+                                state[i] = State::Done;
+                                on(Event::UpToDate(step));
+                                if up_to_date.printed {
+                                    replay(step, records.saved_output(step), on);
+                                }
+                                checked = true;
+                                continue;
+                            }
+                            Ok(Err(why)) => stale[i] = Some(why),
+                            Err(_) => {}
                         }
-                        checked = true;
-                        continue;
                     }
                     // A step that takes every slot waits for the others to
                     // end, and nothing after it starts in the meantime: the
@@ -466,7 +472,7 @@ pub fn execute(
             };
             let step = &graph.steps[i];
             match report {
-                Report::Starting => on(Event::Started(step)),
+                Report::Starting => on(Event::Started(step, stale[i].as_ref())),
                 Report::Line(line) => on(Event::Line(step, &line)),
                 Report::Ran(output, ahead, command) => {
                     running -= 1;
@@ -1598,7 +1604,7 @@ mod tests {
             fake,
             None,
             &mut |event| match event {
-                Event::Started(s) => seen.push(format!("start {}", s.program.display())),
+                Event::Started(s, _) => seen.push(format!("start {}", s.program.display())),
                 Event::Finished(s, out) => seen.push(format!(
                     "end {} {}",
                     s.program.display(),
@@ -2090,7 +2096,7 @@ mod tests {
                 &spawner,
                 Some(&records),
                 &mut |event| match event {
-                    Event::Started(s) => seen.push(format!("start {}", s.output.display())),
+                    Event::Started(s, _) => seen.push(format!("start {}", s.output.display())),
                     Event::UpToDate(s) => seen.push(format!("up to date {}", s.output.display())),
                     _ => {}
                 },
