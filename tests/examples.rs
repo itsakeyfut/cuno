@@ -809,6 +809,20 @@ fn link_targets(text: &str) -> Vec<&str> {
     out
 }
 
+/// The headings of a Markdown `text`, without their `#`s: a `#` line
+/// inside a fenced code block is code, not a heading.
+fn headings(text: &str) -> impl Iterator<Item = &str> {
+    let mut fenced = false;
+    text.lines().filter_map(move |line| {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            return None;
+        }
+        let rest = line.strip_prefix('#')?.trim_start_matches('#');
+        (!fenced).then_some(rest.strip_prefix(' ')?)
+    })
+}
+
 /// The anchor GitHub gives a heading: lower case, spaces as `-`, and every
 /// other character but letters, digits, `-` and `_` left out.
 fn heading_anchor(heading: &str) -> String {
@@ -848,8 +862,9 @@ fn the_index_lists_every_example_once() {
 /// Every example's README links the guide section it shows: a file under
 /// `docs/en/guides/` that is there, and a heading in it with that anchor.
 ///
-/// Mutation: point one README at `docs/en/guides/nope.md`, or at an anchor
-/// no heading has, or leave the link out; this test fails.
+/// Mutation: point one README at `docs/en/guides/nope.md`, at an anchor no
+/// heading has, or at one only a `#` comment in a code block would give, or
+/// leave the link out; this test fails.
 #[test]
 fn every_example_readme_links_its_guide() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -870,13 +885,7 @@ fn every_example_readme_links_its_guide() {
                 wrong.push(format!("{example}: {file} is not there"));
                 continue;
             };
-            let headed = (guide.lines())
-                .filter_map(|l| {
-                    l.trim_start_matches('#')
-                        .strip_prefix(' ')
-                        .filter(|_| l.starts_with('#'))
-                })
-                .any(|h| heading_anchor(h) == anchor);
+            let headed = headings(&guide).any(|h| heading_anchor(h) == anchor);
             if !anchor.is_empty() && !headed {
                 wrong.push(format!("{example}: {file} has no heading #{anchor}"));
             }

@@ -1,6 +1,6 @@
 # Examples
 
-One small project per feature. Each builds, runs and is tested on every compiler of each OS by the repository's tests, and its `README.md` says what it shows and links the guide that explains it. Open one and run `cuno build` and `cuno run` in it.
+One small project per feature. Each `README.md` says what the example shows, gives the commands to try in it, and links the guide that explains it. The repository's tests build and run each example on every compiler, except those whose README says they fetch a dependency, which are run by hand, and `c/system-library`, which is Windows' alone.
 
 ## Building and running
 

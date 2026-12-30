@@ -10,4 +10,4 @@ cuno run
 
 What each executable prints is in `expected/`, which the repository's tests compare against.
 
-See [Building and running](../../../docs/en/guides/build-and-run.md#building).
+See [Getting started](../../../docs/en/guides/getting-started.md#your-first-program).

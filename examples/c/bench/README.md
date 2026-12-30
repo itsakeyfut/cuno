@@ -12,7 +12,7 @@ Only the inside of `cuno_bench_loop` is measured: setting up before it and clean
 bench sum of 1000 ... 1,234 ns/iter (+/- 56)
 ```
 
-The times differ from machine to machine. See the [Testing guide](https://itsakeyfut.github.io/cuno/guides/testing.html#measuring-benchmarks).
+The times differ from machine to machine.
 
 What the program prints is in `expected/`, and `expected/bench.txt` holds the `bench result:` line without its time; the repository's tests compare against both.
 

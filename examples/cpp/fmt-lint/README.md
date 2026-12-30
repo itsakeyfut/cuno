@@ -10,4 +10,4 @@ cuno run
 
 What each executable prints is in `expected/`, which the repository's tests compare against.
 
-See [Formatting and static analysis](../../../docs/en/guides/fmt-and-lint.md#formatting-style).
+See [Formatting and static analysis](../../../docs/en/guides/fmt-and-lint.md).
