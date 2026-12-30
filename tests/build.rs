@@ -414,6 +414,53 @@ fn a_reason_names_the_path_as_the_step_read_it() {
     );
 }
 
+/// A junction made in an earlier include directory to a later one is a
+/// new place the compiler now reads first, though it leads to a file that
+/// was already there: the compile runs again and the program has the new
+/// header's value (`build.md`, "Deciding what changed"; #1085).
+///
+/// Mutation: compare a record's present places by the file they lead to;
+/// this test fails, the build reporting the old value as up to date.
+#[test]
+#[cfg(windows)]
+fn a_junction_made_ahead_on_the_include_path_rebuilds() {
+    let Some((name, _)) = COMPILERS.into_iter().find(|(_, c)| here(*c)) else {
+        return;
+    };
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            &format!("{MANIFEST}\n[build]\ninclude-dirs = [\"early\", \"mid\", \"late\"]\n"),
+        )
+        .file("mid/x.h", "#define V 1\n")
+        .file("late/x.h", "#define V 2\n")
+        .file(
+            "src/main.cpp",
+            "#include <cstdio>\n#include <x.h>\nint main() { std::printf(\"V=%d\\n\", V); }\n",
+        );
+    std::fs::create_dir_all(project.path().join("early")).unwrap();
+    let run = project.cuno(&["run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "V=1", "{}", run.stderr);
+    std::fs::remove_dir(project.path().join("early")).unwrap();
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J", "early", "late"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let run = project.cuno(&["-v", "run", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout.trim(), "V=2", "{}", run.stderr);
+    assert!(
+        dirty(&run).iter().any(
+            |(_, why)| why == "`early/x.h` appeared where a file the step read is searched for"
+        ),
+        "{}",
+        run.stderr
+    );
+}
+
 /// With `-v`, each step's command is shown before it runs.
 ///
 /// Mutation: show nothing, or only the links; this test fails.
