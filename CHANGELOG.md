@@ -7,6 +7,71 @@ release notes on GitHub.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
+The checks the toolchains already have can be set from `Cuno.toml` and
+fail CI when they fail: run-time hardening, ThreadSanitizer next to the
+address and undefined-behaviour sanitizers, and lint rules named for
+what they forbid. The [safety guide](https://itsakeyfut.github.io/cuno/guides/safety.html)
+says what each check catches and what it does not; cuno promises no
+more than the tools verify.
+
+### Added
+
+- `[build] hardening = "standard"` turns on the checks at run time
+  that each compiler and standard library offer: the MSVC STL's,
+  libstdc++'s and libc++'s hardened modes, `_FORTIFY_SOURCE=3` on an
+  optimized build, and stack protection on the GNU-style drivers. An
+  MSVC STL too old to have them is an error rather than a build
+  without them.
+- `sanitize = ["thread"]` builds with ThreadSanitizer on clang and
+  GCC on Linux and macOS.
+- `[lint] rules`: coding rules by name (`no-unsafe-functions`,
+  `no-c-casts`, `no-unsafe-buffers` and others) that make `cuno lint`
+  fail, beside the `recommended` and `strict` presets.
+- With `-v`, each step that runs is preceded by why it runs: no record
+  of an earlier build, the command changed, a file missing, an input
+  changed or unreadable, or a same-named file appearing where the
+  search looks.
+- A failed compile or link is followed by the command of each step
+  that failed, so it is read without a second run under `-v`; a
+  response file is named by its path, and only the command of a rule
+  that failed is shown.
+- `examples/` has an index linking each example to its guide, and an
+  example of a custom build rule.
+
+### Changed
+
+- UndefinedBehaviorSanitizer stops the program at its first report, so
+  a test with undefined behaviour fails.
+- A C++20 module interface among a package's sources is refused, in the
+  build and in what editors and `cuno lint` read, rather than skipped.
+- `cuno lint` writes the editors' files and runs the custom rules for
+  every chosen package, checks or not, as the build does.
+- On macOS, `cuno lint` analyses with `_FORTIFY_SOURCE` off, where it
+  hid calls such as `strcpy` from the checks.
+
+### Fixed
+
+- A build ended by closing its window or by Task Manager on Windows
+  left its compiles running; they now end with cuno. On Linux and
+  macOS, `SIGTERM` and `SIGHUP` sent to cuno reach its steps.
+- A misspelt key in a workspace member's `Cuno.toml` stopped the build
+  but not `cuno fmt` or `cuno clean --profile` run from the root.
+- `cuno lint --fix` reported success when clang-tidy could not write a
+  fix (a read-only source on Windows).
+- A step's inputs are read again when it is recorded, so an edit made
+  while it ran is not recorded as built.
+- A record's same-named files are compared as places in the search, so
+  a library or header spelled two ways is one, and a junction made
+  ahead on the include path is a new place.
+- `cuno test --junit` joined a path that depends on the current
+  drive's directory (`C:report.xml`) to the current directory; it is
+  now refused, as every other path argument is.
+- `cuno metadata`, `cuno ide vs` and `cuno ide vscode` read a package
+  through the same checks as the build, and trust the same tool paths
+  as `cuno fmt`.
+
 ## [0.8.0] - 2026-12-27
 
 Builds are as fast as Ninja running the same commands. A build that
