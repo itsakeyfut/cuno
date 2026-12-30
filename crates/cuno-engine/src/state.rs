@@ -324,8 +324,9 @@ pub enum Stale {
     /// It has no record that can be read: it never ran, ran and failed, or
     /// was left unrecorded.
     NoRecord,
-    /// Its command, or the environment it is given, differs from the
-    /// recorded one.
+    /// Its command differs from the recorded one: the compiler (its
+    /// location, version and what else identifies it), its arguments or
+    /// the environment it is given.
     CommandChanged,
     /// Its output, or a file it makes with it, is not there.
     Missing(PathBuf),
@@ -333,9 +334,11 @@ pub enum Stale {
     Changed(PathBuf),
     /// An input it read before cannot be read now.
     Unreadable(PathBuf),
-    /// A file appeared where it is found before the one the step read (a
-    /// header of the same name earlier on the include path, a library
-    /// earlier in `lib-dirs`).
+    /// A file of the name of one the step read appeared in a place its
+    /// search looks (a header of that name in another include directory, a
+    /// library in another of `lib-dirs`), before or after the one read: the
+    /// search order is not reproduced (`docs/en/specs/build.md`, "Deciding
+    /// what changed").
     Appeared(PathBuf),
 }
 
@@ -540,7 +543,13 @@ impl Records {
         for (id, recorded) in rest {
             let path = self.path_of(id);
             let Ok(now) = self.stamp_of(id, &path) else {
-                return Err(Stale::Unreadable(path.to_path_buf()));
+                // A file that is there but changed after this build first
+                // saw it is a change, not a file that cannot be read.
+                return Err(if cuno_core::stat::is_file(&path) {
+                    Stale::Changed(path.to_path_buf())
+                } else {
+                    Stale::Unreadable(path.to_path_buf())
+                });
             };
             if now.hash != recorded.hash {
                 return Err(Stale::Changed(path.to_path_buf()));
@@ -2995,7 +3004,8 @@ mod tests {
     /// the reason `-v` shows (`docs/en/specs/build.md`, "Deciding what
     /// changed").
     ///
-    /// Mutation: return another reason from any branch of `check`; this
+    /// Mutation: return another reason from any branch of `check`, or call
+    /// a file that is there but changed during the build unreadable; this
     /// test fails.
     #[test]
     fn each_reason_a_step_runs_is_named() {
@@ -3027,6 +3037,18 @@ mod tests {
         assert_eq!(
             fresh().check(&case.step),
             Err(Stale::Unreadable(case.input.clone()))
+        );
+
+        // A file that changed after this build first saw it is there to be
+        // read: a change, not a file that cannot be read.
+        let (case, _) = recorded();
+        let records = fresh();
+        set_time(&case.input, 2_000);
+        records.meta(&case.input).unwrap();
+        fs::write(&case.input, "int b; // longer").unwrap();
+        assert_eq!(
+            records.check(&case.step),
+            Err(Stale::Changed(case.input.clone()))
         );
 
         let root = tempfile::tempdir().unwrap();

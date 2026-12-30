@@ -180,16 +180,16 @@ The records are kept inside the output directory (`target/<profile name>/`). The
 - Reason (2 seconds): on a file system with a coarse clock (FAT32 counts in 2-second ticks), a record rewritten within the same tick keeps the same modification time. If the stamp is at least 2 seconds old when the record is read, any later rewrite falls into a different tick. The time it was read is measured as the start time of the build that read it, not the time it was written, because a slow build running at the same time can later write contents it read before the record was rewritten within the tick. Until 2 seconds after a build that ran steps, a build with nothing to do also reads the per-step records and does not write the collected file (it would gain nothing usable). The first build after that writes it, and after that it settles.
 - What this misses: a file system whose modification times are coarser than 2 seconds; several machines building the same tree over a shared folder without a shared cache of file state; and a clock set back. On a file system whose modification times do not move at all, the stamp is never earlier than the time it was read, so the collected file is not used.
 
-With `-v`, for each step that runs, the first point where it differs from its record is shown before its `Running` line, as a status line `Dirty <output>: <reason>` (`<output>` is the path of the step's output, relative to where the build runs). Nothing is shown for a step decided up to date. The reason is the very branch at which the decision found the step not up to date, and is one of the following.
+With `-v`, for each step that runs, the first point where it differs from its record is shown before its `Running` line, as a status line `Dirty <output>: <reason>` (`<output>` is the path of the step's output, relative to where the build runs; paths are shown as the step read them, not replaced by where a link leads). Nothing is shown for a step decided up to date. The reason is the very branch at which the decision found the step not up to date, and is one of the following.
 
 | Reason | Shown as |
 |---|---|
-| No record that can be read (a first build, a failure last time, a record not kept because of a file dated in the future) | `no record of an earlier build` |
-| The command line, or the environment that affects the compiler, differs | `the command changed (its arguments or the environment it is given)` |
+| No record that can be read (a first build, a failure last time, an input rewritten while the step ran, a record not kept because of a file dated in the future) | `no record of an earlier build` |
+| The command line (the compiler's location and version included), or the environment that affects the compiler, differs | `the command changed (the compiler, its arguments or its environment)` |
 | The output, or a file made with it, is missing | `` `<path>` is missing `` |
 | An input that was read has other contents | `` `<path>` changed `` |
 | An input read before cannot be read | `` `<path>` cannot be read `` |
-| A file of the same name appeared where it is found before the file that was read | `` `<path>` appeared before the file that was read `` |
+| A file of the same name appeared in a place searched for a file that was read (earlier or later in the search; "Same-named files appearing") | `` `<path>` appeared where a file the step read is searched for `` |
 
 - Reason: when more, or less, is rebuilt than expected, the user has no other way to find out why than to delete `target/`. A reason worked out apart from the decision could disagree with it, so the value the decision returns is shown as it is.
 

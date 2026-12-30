@@ -368,8 +368,49 @@ fn verbose_says_why_each_step_runs() {
     let define = dirty(&build(true));
     assert!(
         define.iter().any(|(out, why)| out.starts_with("main.cpp.")
-            && why == "the command changed (its arguments or the environment it is given)"),
+            && why == "the command changed (the compiler, its arguments or its environment)"),
         "{define:?}"
+    );
+}
+
+/// A header read through a junction is named by the junction when it
+/// changes, not by the directory the junction now points to, which did not
+/// change (`build.md`, "Deciding what changed").
+///
+/// Mutation: show the path the file system resolves; this test fails.
+#[test]
+#[cfg(windows)]
+fn a_reason_names_the_path_as_the_step_read_it() {
+    let Some((name, _)) = COMPILERS.into_iter().find(|(_, c)| here(*c)) else {
+        return;
+    };
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            &format!("{MANIFEST}\n[build]\ninclude-dirs = [\"inc\"]\n"),
+        )
+        .file("v1/x.h", "#define X 1\n")
+        .file("v2/x.h", "#define X 2\n")
+        .file("src/main.cpp", "#include <x.h>\nint main() { return X; }\n");
+    let junction = |to: &str| {
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J", "inc", to])
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    };
+    junction("v1");
+    let first = project.cuno(&["-v", "build", "--compiler", name]);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
+    std::fs::remove_dir(project.path().join("inc")).unwrap();
+    junction("v2");
+    let second = project.cuno(&["-v", "build", "--compiler", name]);
+    assert_eq!(second.code, Some(0), "{}", second.stderr);
+    let reasons = dirty(&second);
+    assert!(
+        reasons.iter().any(|(_, why)| why == "`inc/x.h` changed"),
+        "{reasons:?}"
     );
 }
 

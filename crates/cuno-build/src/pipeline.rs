@@ -681,10 +681,7 @@ impl PackageLines {
                 if shell.verbose() {
                     if let Some(why) = stale {
                         let shown = |path: &Path| {
-                            cuno_core::paths::relative(path, &self.root, self.case)
-                                .unwrap_or_else(|| cuno_core::paths::lexical(path))
-                                .display()
-                                .to_string()
+                            as_read(path, &self.root, self.case).display().to_string()
                         };
                         shell.status(
                             "Dirty",
@@ -2187,15 +2184,41 @@ fn stale_reason(why: &crate::state::Stale, shown: &dyn Fn(&Path) -> String) -> S
     match why {
         Stale::NoRecord => "no record of an earlier build".to_owned(),
         Stale::CommandChanged => {
-            "the command changed (its arguments or the environment it is given)".to_owned()
+            "the command changed (the compiler, its arguments or its environment)".to_owned()
         }
         Stale::Missing(path) => format!("`{}` is missing", shown(path)),
         Stale::Changed(path) => format!("`{}` changed", shown(path)),
         Stale::Unreadable(path) => format!("`{}` cannot be read", shown(path)),
         Stale::Appeared(path) => {
-            format!("`{}` appeared before the file that was read", shown(path))
+            format!(
+                "`{}` appeared where a file the step read is searched for",
+                shown(path)
+            )
         }
     }
+}
+
+/// `path` as the step read it, from `root` when it lies there: compared by
+/// its parts as written, with `case`'s rule, and not through the links it
+/// passes, so a file read through a junction is named by the junction and
+/// not by where it now points.
+fn as_read(path: &Path, root: &Path, case: NameCase) -> PathBuf {
+    let path = cuno_core::paths::lexical(path);
+    let root = cuno_core::paths::lexical(root);
+    let same = |a: &OsStr, b: &OsStr| match case {
+        NameCase::Sensitive => a == b,
+        NameCase::Insensitive => {
+            a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+        }
+    };
+    let mut rest = path.components();
+    for part in root.components() {
+        match rest.next() {
+            Some(next) if same(next.as_os_str(), part.as_os_str()) => {}
+            _ => return path,
+        }
+    }
+    rest.as_path().to_path_buf()
 }
 
 /// The commands `step` runs, as `-v` shows them: its own, and a rule's
