@@ -62,40 +62,18 @@ pub(crate) fn preflight(
     })
 }
 
-/// The oldest cl whose MSVC STL has the hardening `hardening = "standard"`
-/// turns on: Visual Studio 2022 17.14's (`docs/en/specs/build.md`,
-/// "Hardening").
-const STL_HARDENING_CL: cuno_toolchain::Version = cuno_toolchain::Version {
-    major: 19,
-    minor: 44,
-    patch: 0,
-};
-
-/// Refuses `hardening` where the standard library would ignore it: an
-/// MSVC STL older than [`STL_HARDENING_CL`], whose build would succeed
-/// without the checks. A compiler that borrows no MSVC toolset has no MSVC
-/// STL to refuse. The root's value is its dependencies' too, so checking
-/// the root checks every package of the program.
+/// Refuses `hardening` where the standard library would ignore it
+/// (`cuno_toolchain::flags::hardening_refusal`). The root's value is its
+/// dependencies' too, so checking the root checks every package of the
+/// program.
 fn hardening_available(
     selected: &Selected,
     target: Target,
     hardening: Hardening,
 ) -> Result<(), BuildError> {
-    let wants = match hardening {
-        Hardening::None => false,
-        Hardening::Standard => true,
-    };
-    match &selected.msvc {
-        Some(toolset)
-            if wants
-                && selected.kind.uses_msvc_stl(target)
-                && toolset.cl_version < STL_HARDENING_CL =>
-        {
-            Err(BuildError::HardeningNeedsNewerStl {
-                cl: toolset.cl_version,
-            })
-        }
-        _ => Ok(()),
+    match cuno_toolchain::flags::hardening_refusal(selected, target, hardening) {
+        Some(cl) => Err(BuildError::HardeningNeedsNewerStl { cl }),
+        None => Ok(()),
     }
 }
 

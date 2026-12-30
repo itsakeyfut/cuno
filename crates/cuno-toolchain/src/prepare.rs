@@ -145,7 +145,7 @@ pub struct Detected {
     pub llvm: Result<Vec<LlvmTool>, ToolchainError>,
     /// Every GCC, or `None` when it was not looked for: GCC is searched
     /// only when it is wanted, or by `cuno doctor` (`toolchain.md`, "MinGW
-    /// (GCC)"). [`detect`] leaves it `None`.
+    /// (GCC)").
     pub gcc: Option<Result<Vec<Gcc>, ToolchainError>>,
     /// What was looked for.
     pub needed: Needed,
@@ -163,6 +163,29 @@ impl Detected {
             }
             CompilerKind::Gcc => self.gcc.as_ref().and_then(|g| g.as_ref().err()),
         }
+    }
+
+    /// The search errors a command reports before it selects, each once,
+    /// in [`CompilerKind::ALL`]'s order: Visual Studio's only when `wanted`
+    /// is not known or uses an MSVC toolset, since a compiler with none
+    /// builds without Visual Studio.
+    pub fn search_errors(
+        &self,
+        wanted: Option<CompilerKind>,
+        host: HostOs,
+    ) -> Vec<&ToolchainError> {
+        let mut errors: Vec<&ToolchainError> = Vec::new();
+        for kind in CompilerKind::ALL {
+            if kind == CompilerKind::Msvc && !wanted.is_none_or(|w| w.uses_msvc_toolset(host)) {
+                continue;
+            }
+            if let Some(error) = self.search_error(kind)
+                && !errors.iter().any(|e| std::ptr::eq(*e, error))
+            {
+                errors.push(error);
+            }
+        }
+        errors
     }
 
     /// What selection chooses from: each part found, empty where its
@@ -198,14 +221,15 @@ impl Detected {
     }
 }
 
-/// Finds what `needed` names of Visual Studio (on Windows) and the LLVM
-/// tools, the copies `explicit` names first. LLVM is searched even when
-/// Visual Studio is not found, since its bundled LLVM is only one of the
-/// places looked in.
+/// Finds what `needed` names of Visual Studio (on Windows), the LLVM tools
+/// and GCC, the copies `explicit` and `gcc` name first. LLVM is searched
+/// even when Visual Studio is not found, since its bundled LLVM is only one
+/// of the places looked in.
 pub fn detect(
     env: &Env,
     host: HostOs,
     explicit: &ExplicitPaths,
+    gcc: Option<&Path>,
     needed: &Needed,
     run: &dyn Runner,
 ) -> Detected {
@@ -231,10 +255,20 @@ pub fn detect(
         found,
         run,
     );
+    let gcc = needed.looks_for_gcc().then(|| match host {
+        // GCC is not available on macOS, where `/usr/bin/gcc` is Apple
+        // Clang's shim, which opens an install dialog on a machine without
+        // Xcode's tools: none is run, and selection reports why
+        // (`docs/en/specs/toolchain.md`, "macOS").
+        HostOs::Macos => Ok(Vec::new()),
+        HostOs::Windows | HostOs::Linux | HostOs::Other(_) => {
+            crate::gcc::find_gcc(env, host, gcc, run)
+        }
+    });
     Detected {
         installs,
         llvm,
-        gcc: None,
+        gcc,
         needed: needed.clone(),
     }
 }
@@ -1615,6 +1649,7 @@ End of search list.
             &env(),
             HostOs::Linux,
             &ExplicitPaths::default(),
+            None,
             &Needed::every(),
             &Nothing,
         );
@@ -1694,6 +1729,7 @@ End of search list.
             &env,
             HostOs::Windows,
             &ExplicitPaths::default(),
+            None,
             &Needed::every(),
             &run,
         );
@@ -1782,6 +1818,7 @@ End of search list.
     /// - look for every LLVM tool whatever is wanted
     /// - look for Visual Studio whatever is wanted
     /// - look for Visual Studio only for a compiler that uses its toolset
+    /// - search GCC on macOS, never, or when it is not wanted
     ///
     /// Each makes this test fail.
     #[test]
@@ -1793,6 +1830,7 @@ End of search list.
                 &env,
                 HostOs::Windows,
                 &ExplicitPaths::default(),
+                None,
                 &needed,
                 &run,
             );
@@ -1808,8 +1846,36 @@ End of search list.
             ran(Needed::compilers([CompilerKind::Clang])),
             ["cl.exe", "clang.exe", "vswhere.exe"]
         );
-        // GCC is found by the build crate; nothing here runs for it.
-        assert!(ran(Needed::compilers([CompilerKind::Gcc])).is_empty());
+        // GCC, wanted, is searched: its configured copy is asked for its
+        // version. On macOS nothing is run for it, since `/usr/bin/gcc` is
+        // Apple Clang's shim and opens a dialog (`toolchain.md`, "macOS").
+        let gcc = _root.path().join("gcc-configured.exe");
+        std::fs::write(&gcc, "").unwrap();
+        let ran_gcc = |host: HostOs, needed: Needed| {
+            let run = Noting(&canned, std::sync::Mutex::new(Vec::new()));
+            detect(
+                &env,
+                host,
+                &ExplicitPaths::default(),
+                Some(&gcc),
+                &needed,
+                &run,
+            );
+            run.1.into_inner().unwrap()
+        };
+        for host in [HostOs::Windows, HostOs::Linux] {
+            let ran = ran_gcc(host, Needed::compilers([CompilerKind::Gcc]));
+            assert!(
+                ran.iter().any(|p| p == "gcc-configured.exe"),
+                "{host:?}: {ran:?}"
+            );
+        }
+        assert!(ran_gcc(HostOs::Macos, Needed::compilers([CompilerKind::Gcc])).is_empty());
+        assert!(
+            !ran_gcc(HostOs::Linux, Needed::compilers([CompilerKind::Clang]))
+                .iter()
+                .any(|p| p == "gcc-configured.exe")
+        );
         // Visual Studio too, for the clang-format it bundles.
         assert_eq!(
             ran(Needed::only_tool(Tool::ClangFormat)),
@@ -1819,8 +1885,13 @@ End of search list.
             ran(Needed::compilers([CompilerKind::Msvc]).with_tool(Tool::ClangTidy)),
             ["cl.exe", "clang-tidy.exe", "vswhere.exe"]
         );
+        // Whether GCC is found on this test's `PATH` depends on the OS
+        // the test runs on; its search is held by the configured copy
+        // above.
+        let mut every = ran(Needed::every());
+        every.retain(|p| p != "gcc.exe");
         assert_eq!(
-            ran(Needed::every()),
+            every,
             [
                 "cl.exe",
                 "clang-format.exe",
@@ -1859,6 +1930,7 @@ End of search list.
             &Env::from_pairs([], NameCase::Insensitive),
             HostOs::Linux,
             &ExplicitPaths::default(),
+            None,
             &Needed::compilers([CompilerKind::Gcc]),
             &Nothing,
         );
@@ -1879,7 +1951,8 @@ End of search list.
             clang_tidy: Some(root.path().join("missing").join("clang-tidy.exe")),
             ..ExplicitPaths::default()
         };
-        let llvm = |needed: Needed| detect(&env, HostOs::Windows, &explicit, &needed, &canned).llvm;
+        let llvm =
+            |needed: Needed| detect(&env, HostOs::Windows, &explicit, None, &needed, &canned).llvm;
         assert!(llvm(Needed::compilers([CompilerKind::Msvc])).is_ok());
         assert!(matches!(
             llvm(Needed::compilers([CompilerKind::Msvc]).with_tool(Tool::ClangTidy)),
@@ -2315,5 +2388,39 @@ End of search list.
             linker_description("mold", path, &env, &Fails),
             "mold (/usr/bin/ld.lld)"
         );
+    }
+
+    /// The errors a command reports before selecting: each failed search
+    /// once, Visual Studio's, then LLVM's, then GCC's, and Visual Studio's
+    /// only for a compiler that uses its toolset or none named.
+    ///
+    /// Mutation: report Visual Studio's whatever is wanted, report LLVM's
+    /// once for each LLVM kind, or leave out GCC's; this test fails.
+    #[test]
+    fn each_failed_search_is_reported_once_in_order() {
+        let missing = |setting: &str| ToolchainError::ConfiguredToolMissing {
+            setting: setting.to_owned(),
+            path: PathBuf::from("nope"),
+        };
+        let detected = Detected {
+            installs: Err(ToolchainError::NoVisualStudio),
+            llvm: Err(missing("clang")),
+            gcc: Some(Err(missing("gcc"))),
+            needed: Needed::every(),
+        };
+        let shown = |wanted| -> Vec<String> {
+            (detected.search_errors(wanted, HostOs::Windows).into_iter())
+                .map(ToString::to_string)
+                .collect()
+        };
+        let all = shown(None);
+        assert_eq!(all.len(), 3, "{all:?}");
+        assert_eq!(all[0], ToolchainError::NoVisualStudio.to_string());
+        assert!(
+            all[1].contains("clang") && all[2].contains("gcc"),
+            "{all:?}"
+        );
+        assert_eq!(shown(Some(CompilerKind::Msvc)), all);
+        assert_eq!(shown(Some(CompilerKind::Gcc)), all[1..]);
     }
 }

@@ -27,5 +27,5 @@ pub use sanitize::{SanitizerRefusal, SanitizerSetup, SharedSanitizerRuntime, san
 
 pub use settings::{
     BuildSettings, Hardening, Lang, Linker, OptLevel, ProfileSettings, Runtime, Sanitizer,
-    Sanitizers, Standard, Subsystem, Warnings,
+    Sanitizers, Standard, Subsystem, Warnings, hardening_refusal,
 };
