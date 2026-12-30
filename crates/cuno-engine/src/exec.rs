@@ -2188,8 +2188,8 @@ mod tests {
     /// normal for `Low`, normal for `Normal` (`docs/en/specs/build.md`,
     /// "Parallelism and priority").
     ///
-    /// Mutation: leave the priority off the command in `run`; this test
-    /// fails.
+    /// Mutation: leave the priority off the command in
+    /// `cuno_core::program::start`; this test fails.
     #[test]
     fn the_system_spawner_starts_a_step_at_its_priority() {
         #[cfg(windows)]

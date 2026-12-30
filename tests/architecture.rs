@@ -509,11 +509,11 @@ fn only_cuno_core_lists_what_a_child_is_not_given() {
 /// Build steps and tools start through `cuno_core::program::start`, which
 /// sets their priority, environment, standard streams and tie to cuno in
 /// one place (`architecture.md`, "What goes in `cuno-core`"): the production
-/// code of cuno-engine and cuno-toolchain, where they are started, calls no
-/// `spawn` of its own.
+/// code of cuno-engine and cuno-toolchain, where they are started, starts
+/// no process of its own, by `spawn`, `output` or `status`.
 ///
-/// Mutation: call `.spawn()` in `cuno-toolchain/src/run.rs` again; this
-/// test fails.
+/// Mutation: call `.spawn()` or `.output()` in `cuno-toolchain/src/run.rs`
+/// again; this test fails.
 #[test]
 fn steps_and_tools_start_through_one_function() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
@@ -526,7 +526,10 @@ fn steps_and_tools_start_through_one_function() {
         .filter(|path| {
             let text = std::fs::read_to_string(path).unwrap();
             let production = text.split("#[cfg(test)]\nmod tests").next().unwrap();
-            production.contains(".spawn()")
+            // `output` and `status` start a process too, with none of it.
+            [".spawn()", ".output()", ".status()"]
+                .iter()
+                .any(|start| production.contains(start))
         })
         .map(|path| path.display().to_string())
         .collect();

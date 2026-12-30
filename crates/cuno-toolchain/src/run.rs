@@ -234,8 +234,8 @@ mod tests {
     /// `cuno lint` is started (`docs/en/specs/build.md`, "Parallelism and
     /// priority"); a runner made without it starts them at normal.
     ///
-    /// Mutation: leave the priority off the command in `wait`; this test
-    /// fails.
+    /// Mutation: leave the priority off the command in
+    /// `cuno_core::program::start`; this test fails.
     #[test]
     #[cfg(windows)]
     fn a_runner_starts_its_tools_at_its_priority() {
@@ -298,8 +298,8 @@ mod tests {
     /// started it is killed (`docs/en/specs/build.md`, "Parallelism and
     /// priority"; #1122).
     ///
-    /// Mutation: leave out `EndsWithCuno` in `SystemRunner::wait`; this
-    /// test fails.
+    /// Mutation: drop the `EndsWithCuno` that `cuno_core::program::start`
+    /// returns at once in `SystemRunner::wait`; this test fails.
     #[test]
     #[cfg(windows)]
     fn a_tool_ends_when_its_runner_is_killed() {
