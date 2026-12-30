@@ -321,8 +321,8 @@ fn fix_fixes_the_source() {
 /// run with `could not lint`, whichever stream clang-tidy reported it on;
 /// it is not counted as linted (`commands.md`, "`cuno lint`").
 ///
-/// Mutation: look for the failed write in standard error only; this test
-/// fails, lint exiting 0.
+/// Mutation: look for the failed write in standard error only, or take
+/// any line holding the words for one; this test fails.
 // Windows only: on Linux and macOS clang-tidy replaces the file through
 // its directory, which a read-only file does not stop, so the fix is
 // written there.
@@ -350,6 +350,16 @@ fn a_fix_that_cannot_be_written_fails() {
     );
     let kept = std::fs::read_to_string(&main).unwrap();
     assert!(kept.contains("int* p = 0;"), "{kept}");
+    // A source line that holds the words is not a failed write, with or
+    // without `--fix`.
+    let worded = package("preset = \"none\"\nwarn = [\"modernize-use-nullptr\"]\n").file(
+        "src/main.cpp",
+        "int main() {\n    int* p = 0; // unable to overwrite file\n    return p == 0 ? 0 : 1;\n}\n",
+    );
+    let run = worded.cuno(&["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+    let run = worded.cuno(&["lint", "--fix", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
 }
 
 /// `--fix` never rewrites a file outside the package: a source whose fix
