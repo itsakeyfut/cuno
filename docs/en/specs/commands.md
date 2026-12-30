@@ -43,7 +43,7 @@ This page defines cuno's commands, their common and per-command options, the out
 
 | Option | Description |
 |---|---|
-| `-v, --verbose` | Verbose output. For build commands, also prints the compiler commands that were run |
+| `-v, --verbose` | Verbose output. For build commands, also prints the compiler commands that were run, and why each step ran ([Build specification](build.md#deciding-what-changed)) |
 | `-q, --quiet` | Minimal output |
 | `--color <when>` | Coloring (auto / always / never) |
 

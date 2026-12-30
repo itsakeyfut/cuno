@@ -52,7 +52,7 @@ impl BuildProgress {
     pub(crate) fn on(&mut self, event: &Event<'_>, now: Instant, shell: &mut Shell) {
         recipe_stage(&mut self.line, event);
         match event {
-            Event::Started(step) => {
+            Event::Started(step, _) => {
                 *self.running.entry(step.package.clone()).or_default() += 1;
                 self.line.package_started(&step.package);
             }
@@ -181,9 +181,9 @@ mod tests {
         let (a1, a2, b, fresh) = (step("app"), step("app"), step("sdl3"), step("glm"));
         progress.on(&Event::UpToDate(&fresh), at, &mut shell);
         progress.on(&Event::Replayed(&fresh, b"warning\n"), at, &mut shell);
-        progress.on(&Event::Started(&a2), at, &mut shell);
-        progress.on(&Event::Started(&b), at, &mut shell);
-        progress.on(&Event::Started(&a1), at, &mut shell);
+        progress.on(&Event::Started(&a2, None), at, &mut shell);
+        progress.on(&Event::Started(&b, None), at, &mut shell);
+        progress.on(&Event::Started(&a1, None), at, &mut shell);
         let line = progress.current(200).unwrap();
         assert!(line.contains("] 1/5: "), "{line}");
         assert_eq!(names(&line), "app, sdl3");
@@ -216,7 +216,7 @@ mod tests {
             },
             ..step("sdl3")
         };
-        progress.on(&Event::Started(&build), at, &mut shell);
+        progress.on(&Event::Started(&build, None), at, &mut shell);
         progress.on(&Event::Line(&build, b"[120/340] cc x\n"), at, &mut shell);
         assert_eq!(
             names(&progress.current(200).unwrap()),

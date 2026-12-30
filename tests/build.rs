@@ -293,6 +293,127 @@ fn what_cannot_be_built_exits_3() {
     );
 }
 
+/// The `Dirty` lines a run printed: each step that ran, by its output's
+/// file name, with its reason.
+fn dirty(run: &Run) -> Vec<(String, String)> {
+    (run.stderr.lines())
+        .filter_map(|l| l.trim_start().strip_prefix("Dirty "))
+        .filter_map(|l| l.split_once(": "))
+        .map(|(output, why)| {
+            let name = output.rsplit(['/', '\\']).next().unwrap_or(output);
+            (name.to_owned(), why.replace('\\', "/"))
+        })
+        .collect()
+}
+
+/// With `-v`, each step that runs says why before its command: no record
+/// on a first build, nothing on a build with nothing to do, the header
+/// that changed, and a command that changed with a define; without `-v`
+/// it says nothing (`build.md`, "Deciding what changed").
+///
+/// Mutation: show the line without `-v`, for a step that is up to date, or
+/// with another reason; this test fails.
+#[test]
+#[cfg(windows)]
+fn verbose_says_why_each_step_runs() {
+    let Some((name, _)) = COMPILERS.into_iter().find(|(_, c)| here(*c)) else {
+        return;
+    };
+    let project = package("");
+    let build = |verbose: bool| {
+        let mut args = vec!["build", "--compiler", name];
+        if verbose {
+            args.insert(0, "-v");
+        }
+        let run = project.cuno(&args);
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        run
+    };
+    let first = dirty(&build(true));
+    assert!(
+        !first.is_empty()
+            && first
+                .iter()
+                .all(|(_, why)| why == "no record of an earlier build"),
+        "{first:?}"
+    );
+    assert!(dirty(&build(true)).is_empty());
+
+    std::fs::write(
+        project.path().join("src/util.h"),
+        "#pragma once\n#ifdef __cplusplus\nextern \"C\"\n#endif\nint add(int, int); // edited\n",
+    )
+    .unwrap();
+    assert!(dirty(&build(false)).is_empty(), "shown without -v");
+    std::fs::write(
+        project.path().join("src/util.h"),
+        "#pragma once\n#ifdef __cplusplus\nextern \"C\"\n#endif\nint add(int, int); // again\n",
+    )
+    .unwrap();
+    let header = dirty(&build(true));
+    assert!(
+        header
+            .iter()
+            .any(|(out, why)| out.starts_with("util.cpp.") && why == "`src/util.h` changed"),
+        "{header:?}"
+    );
+
+    let manifest = project.path().join("Cuno.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        format!("{text}\n[build]\ndefines = [\"EXTRA\"]\n"),
+    )
+    .unwrap();
+    let define = dirty(&build(true));
+    assert!(
+        define.iter().any(|(out, why)| out.starts_with("main.cpp.")
+            && why == "the command changed (the compiler, its arguments or its environment)"),
+        "{define:?}"
+    );
+}
+
+/// A header read through a junction is named by the junction when it
+/// changes, not by the directory the junction now points to, which did not
+/// change (`build.md`, "Deciding what changed").
+///
+/// Mutation: show the path the file system resolves; this test fails.
+#[test]
+#[cfg(windows)]
+fn a_reason_names_the_path_as_the_step_read_it() {
+    let Some((name, _)) = COMPILERS.into_iter().find(|(_, c)| here(*c)) else {
+        return;
+    };
+    let project = Project::new()
+        .file(
+            "Cuno.toml",
+            &format!("{MANIFEST}\n[build]\ninclude-dirs = [\"inc\"]\n"),
+        )
+        .file("v1/x.h", "#define X 1\n")
+        .file("v2/x.h", "#define X 2\n")
+        .file("src/main.cpp", "#include <x.h>\nint main() { return X; }\n");
+    let junction = |to: &str| {
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J", "inc", to])
+            .current_dir(project.path())
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    };
+    junction("v1");
+    let first = project.cuno(&["-v", "build", "--compiler", name]);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
+    std::fs::remove_dir(project.path().join("inc")).unwrap();
+    junction("v2");
+    let second = project.cuno(&["-v", "build", "--compiler", name]);
+    assert_eq!(second.code, Some(0), "{}", second.stderr);
+    let reasons = dirty(&second);
+    assert!(
+        reasons.iter().any(|(_, why)| why == "`inc/x.h` changed"),
+        "{reasons:?}"
+    );
+}
+
 /// With `-v`, each step's command is shown before it runs.
 ///
 /// Mutation: show nothing, or only the links; this test fails.
