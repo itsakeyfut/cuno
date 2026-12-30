@@ -10,3 +10,5 @@ cuno tree
 ```
 
 What the executable prints is in `expected/`, which the repository's tests compare against.
+
+See [Building a library](../../../docs/en/guides/libraries.md#choosing-a-kind).

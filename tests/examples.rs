@@ -765,7 +765,8 @@ const FUTURE_WORDS: [&str; 11] = [
 
 /// No example's README speaks of the future: a feature that has shipped is
 /// not called planned, and none is worked around until it comes (#1001).
-/// Every line of every `README.md` under `examples/` is read, code included.
+/// Every line of every `README.md` under `examples/`, the index included, is
+/// read, code included.
 ///
 /// Mutation: write "Running this with cuno test is planned." into an
 /// example's README, or drop "planned" from `FUTURE_WORDS` and keep that
@@ -774,18 +775,17 @@ const FUTURE_WORDS: [&str; 11] = [
 fn no_example_readme_speaks_of_the_future() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let mut found = Vec::new();
-    for example in examples() {
-        let readme = root.join(&example).join("README.md");
-        let Ok(text) = std::fs::read_to_string(&readme) else {
+    let readmes = (examples().into_iter())
+        .map(|example| format!("{example}/README.md"))
+        .chain(["README.md".to_owned()]);
+    for readme in readmes {
+        let Ok(text) = std::fs::read_to_string(root.join(&readme)) else {
             continue;
         };
         for (n, line) in text.lines().enumerate() {
             let lower = line.to_lowercase();
             if let Some(word) = FUTURE_WORDS.iter().find(|w| lower.contains(*w)) {
-                found.push(format!(
-                    "examples/{example}/README.md:{}: `{word}`: {line}",
-                    n + 1
-                ));
+                found.push(format!("examples/{readme}:{}: `{word}`: {line}", n + 1));
             }
         }
     }
@@ -793,6 +793,121 @@ fn no_example_readme_speaks_of_the_future() {
         found.is_empty(),
         "an example's README speaks of the future:\n{}",
         found.join("\n")
+    );
+}
+
+/// The `(target)` of every Markdown link `[text](target)` in `text`.
+fn link_targets(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("](") {
+        let after = &rest[at + 2..];
+        let Some(end) = after.find(')') else { break };
+        out.push(&after[..end]);
+        rest = &after[end..];
+    }
+    out
+}
+
+/// The headings of a Markdown `text`, without their `#`s: a `#` line
+/// inside a fenced code block is code, not a heading.
+fn headings(text: &str) -> impl Iterator<Item = &str> {
+    let mut fenced = false;
+    text.lines().filter_map(move |line| {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            return None;
+        }
+        let rest = line.strip_prefix('#')?.trim_start_matches('#');
+        (!fenced).then_some(rest.strip_prefix(' ')?)
+    })
+}
+
+/// The anchor GitHub gives a heading: lower case, spaces as `-`, and every
+/// other character but letters, digits, `-` and `_` left out.
+fn heading_anchor(heading: &str) -> String {
+    (heading.trim().to_lowercase().chars())
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `examples/README.md` links every example once, and every example it
+/// links is one (`examples()` finds them, so one put in the wrong place is
+/// named too).
+///
+/// Mutation: remove one example's line from the index, list one twice, or
+/// add a line for a directory that does not exist; this test fails.
+#[test]
+fn the_index_lists_every_example_once() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let index = std::fs::read_to_string(root.join("README.md")).expect("examples/README.md");
+    let mut linked: Vec<String> = (link_targets(&index).into_iter())
+        .map(|t| t.trim_end_matches('/').to_owned())
+        .collect();
+    linked.sort();
+    let mut twice = linked.clone();
+    twice.dedup();
+    assert_eq!(twice.len(), linked.len(), "listed twice: {linked:?}");
+    assert_eq!(
+        linked,
+        examples(),
+        "examples/README.md and the directories differ"
+    );
+}
+
+/// Every example's README links the guide section it shows: a file under
+/// `docs/en/guides/` that is there, and a heading in it with that anchor.
+///
+/// Mutation: point one README at `docs/en/guides/nope.md`, at an anchor no
+/// heading has, or at one only a `#` comment in a code block would give, or
+/// leave the link out; this test fails.
+#[test]
+fn every_example_readme_links_its_guide() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut wrong = Vec::new();
+    for example in examples() {
+        let readme = repo.join("examples").join(&example).join("README.md");
+        let text = std::fs::read_to_string(&readme).unwrap_or_default();
+        let guides: Vec<&str> = (link_targets(&text).into_iter())
+            .filter(|t| t.starts_with("../../../docs/en/guides/"))
+            .collect();
+        if guides.is_empty() {
+            wrong.push(format!("{example}: no link to a guide"));
+        }
+        for target in guides {
+            let (file, anchor) = target.split_once('#').unwrap_or((target, ""));
+            let path = readme.parent().unwrap().join(file);
+            let Ok(guide) = std::fs::read_to_string(&path) else {
+                wrong.push(format!("{example}: {file} is not there"));
+                continue;
+            };
+            let headed = headings(&guide).any(|h| heading_anchor(h) == anchor);
+            if !anchor.is_empty() && !headed {
+                wrong.push(format!("{example}: {file} has no heading #{anchor}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The anchor is GitHub's: case and punctuation go, spaces become `-`.
+///
+/// Mutation: keep the backticks or brackets, or keep the case; this test
+/// fails.
+#[test]
+fn a_heading_anchor_is_github_s() {
+    assert_eq!(heading_anchor("`Cuno.toml` basics"), "cunotoml-basics");
+    assert_eq!(
+        heading_anchor("Using an installed library (Vulkan SDK and the like)"),
+        "using-an-installed-library-vulkan-sdk-and-the-like"
+    );
+    assert_eq!(
+        heading_anchor("Rules per OS or profile"),
+        "rules-per-os-or-profile"
     );
 }
 

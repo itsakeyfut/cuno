@@ -7,6 +7,8 @@ cuno run
 cuno test
 ```
 
-Every test runs in its own process, so the stop ends that test alone, and the line shows how it stopped: `ok (exit code 3)` on Windows, `ok (killed by signal 6, SIGABRT)` on Linux. See the [Testing guide](https://itsakeyfut.github.io/cuno/guides/testing.html#checking-that-code-stops).
+Every test runs in its own process, so the stop ends that test alone, and the line shows how it stopped: `ok (exit code 3)` on Windows, `ok (killed by signal 6, SIGABRT)` on Linux.
 
 What each executable prints is in `expected/`, and `expected/test.txt` holds the `test result:` line of each test executable without its time; the repository's tests compare against both.
+
+See [Testing](../../../docs/en/guides/testing.md#checking-that-code-stops).

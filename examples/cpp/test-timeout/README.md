@@ -20,6 +20,8 @@ the test did not finish within 10 seconds and was stopped
 help: raise `timeout` in [test] of Cuno.toml, or pass --timeout <seconds>
 ```
 
-`0` turns the limit off. The tests here finish at once: `retry`'s loop is bounded by `max_attempts`, and a loop that is not is what the limit catches. See the [Testing guide](https://itsakeyfut.github.io/cuno/guides/testing.html#time-limit).
+`0` turns the limit off. The tests here finish at once: `retry`'s loop is bounded by `max_attempts`, and a loop that is not is what the limit catches.
 
 What each executable prints is in `expected/`, and `expected/test.txt` holds the `test result:` line of each test executable without its time; the repository's tests compare against both.
+
+See [Testing](../../../docs/en/guides/testing.md#time-limit).

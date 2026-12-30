@@ -16,3 +16,5 @@ cuno run
 tinygltf v3 is C and has no build of its own: cuno compiles its source into a static library with the package's compiler and settings. It reads the scene and leaves images to the program, so stb decodes them beside it, and the two link together.
 
 What the program prints is in `expected/`, which the repository's tests compare against. They fetch tinygltf and stb, so they are not run with the others; `cargo test --test examples gltf -- --ignored` runs them.
+
+See [Dependencies and recipes](../../../docs/en/guides/dependencies.md#using-an-existing-library-through-a-recipe).
