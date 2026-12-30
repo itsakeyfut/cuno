@@ -11,9 +11,11 @@ use cuno_toolchain::select::Selected;
 
 use cuno_manifest::{Profile, ResolvedPackage};
 
+use cuno_manifest::Manifest;
+use cuno_toolchain::TargetOs;
+use cuno_toolchain::flags::Runtime;
+
 use crate::BuildError;
-use crate::pipeline::{precompiled_header, refuse_sanitizers};
-use crate::recipe::static_runtime_available;
 
 /// What a package's settings allow for a profile. It is made only by
 /// [`preflight`], in this module, so the plan of a package (`plan`,
@@ -95,6 +97,97 @@ fn hardening_available(
             })
         }
         _ => Ok(()),
+    }
+}
+
+/// An error when `manifest`'s `profile` enables a sanitizer that `kind`
+/// cannot provide for a program built for `target` (`docs/en/specs/build.md`,
+/// "Sanitizers"): every command that compiles with the profile refuses it
+/// alike, the editors' files included.
+pub(crate) fn refuse_sanitizers(
+    kind: cuno_toolchain::select::CompilerKind,
+    target: Target,
+    package: &ResolvedPackage,
+    profile: Profile,
+) -> Result<(), BuildError> {
+    use cuno_toolchain::flags::SanitizerRefusal;
+    match sanitizer_refusal_of(kind, target, package, profile) {
+        None => Ok(()),
+        Some(SanitizerRefusal::Incompatible(a, b)) => Err(BuildError::SanitizersIncompatible {
+            sanitizers: [a, b],
+            profile: profile.as_str().to_owned(),
+        }),
+        Some(SanitizerRefusal::Unsupported(sanitizer)) => Err(BuildError::SanitizerNotSupported {
+            compiler: kind.name(),
+            sanitizer,
+            profile: profile.as_str().to_owned(),
+        }),
+        Some(SanitizerRefusal::UndefinedNeedsStaticRuntime) => {
+            Err(BuildError::UndefinedNeedsStaticRuntime {
+                compiler: kind.name(),
+                profile: profile.as_str().to_owned(),
+            })
+        }
+    }
+}
+
+/// Why `package`'s `profile` cannot be built by `kind` for `target` with
+/// its sanitizers: `cuno_toolchain::flags::sanitizer_refusal`, given the
+/// package's runtime and whether it or a dependency is C++ (a recipe's is
+/// C++ unless it declares otherwise). The build refuses on it, and `cuno
+/// run` and `cuno test` ask it before looking for a runtime they would not
+/// use.
+pub fn sanitizer_refusal_of(
+    kind: cuno_toolchain::select::CompilerKind,
+    target: Target,
+    package: &ResolvedPackage,
+    profile: Profile,
+) -> Option<cuno_toolchain::flags::SanitizerRefusal> {
+    let manifest = &package.manifest;
+    let runtime = (manifest.build_settings(
+        cuno_manifest::Os::from(target.os()),
+        cuno_manifest::CompilerName::from(kind),
+        profile,
+    ))
+    .runtime;
+    let cxx = manifest.package.lang == cuno_manifest::Lang::Cxx
+        || (package.dependencies_in_build_order().into_iter())
+            .any(|d| d.manifest.package.lang == cuno_manifest::Lang::Cxx);
+    cuno_toolchain::flags::sanitizer_refusal(
+        kind,
+        target,
+        manifest.profile_settings(profile).sanitize,
+        runtime,
+        cxx,
+    )
+}
+
+/// The header `manifest` precompiles for `target` in `profile`, which has
+/// to be there (`docs/en/specs/build.md`, "Build settings").
+pub(crate) fn precompiled_header(
+    manifest: &Manifest,
+    target: Target,
+    profile: Profile,
+) -> Result<Option<PathBuf>, BuildError> {
+    let Some(header) = manifest.precompiled_header(cuno_manifest::Os::from(target.os()), profile)
+    else {
+        return Ok(None);
+    };
+    if !header.is_file() {
+        return Err(BuildError::NoPrecompiledHeader {
+            header: header.display().to_string(),
+        });
+    }
+    Ok(Some(header))
+}
+
+/// Refuses `runtime` for `target` where it is not available: `static` on
+/// macOS, whose C runtime and libc++ are the system's shared libraries
+/// (`docs/en/specs/build.md`, "Linking").
+pub(crate) fn static_runtime_available(target: Target, runtime: Runtime) -> Result<(), BuildError> {
+    match (target.os(), runtime) {
+        (TargetOs::Macos, Runtime::Static) => Err(BuildError::StaticRuntimeOnMacos),
+        (TargetOs::Macos, Runtime::Dynamic) | (TargetOs::Windows | TargetOs::Linux, _) => Ok(()),
     }
 }
 
@@ -193,5 +286,31 @@ mod tests {
             preflight(&old, windows, &release_only, Profile::RELEASE).map(|_| ()),
             Err(BuildError::HardeningNeedsNewerStl { .. })
         ));
+    }
+
+    /// `runtime = "static"` is refused on macOS, in the spec's words
+    /// (`build.md`, "Linking"), and accepted on Windows and Linux.
+    ///
+    /// Mutation: let it through on macOS, or refuse it elsewhere; this
+    /// test fails.
+    #[test]
+    fn a_static_runtime_is_refused_on_macos_only() {
+        use cuno_core::CunoError;
+        let target = |host| Target::native(host).unwrap();
+        let refused = static_runtime_available(target(HostOs::Macos), Runtime::Static).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "`runtime = \"static\"` is not available on macOS"
+        );
+        assert_eq!(
+            refused.help().as_deref(),
+            Some(
+                "set runtime = \"dynamic\" for macOS, in [platform.macos.build] to keep \"static\" elsewhere"
+            )
+        );
+        assert!(static_runtime_available(target(HostOs::Macos), Runtime::Dynamic).is_ok());
+        for host in [HostOs::Windows, HostOs::Linux] {
+            assert!(static_runtime_available(target(host), Runtime::Static).is_ok());
+        }
     }
 }

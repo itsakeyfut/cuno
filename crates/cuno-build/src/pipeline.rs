@@ -146,6 +146,10 @@ fn compile_commands(
     Ok(compdb::write(dir, &editors, context).map(|()| described(&editors)))
 }
 
+/// Why a package's profile cannot be built with its sanitizers, which
+/// `cuno run` and `cuno test` ask before looking for a runtime.
+pub use crate::preflight::sanitizer_refusal_of;
+
 /// Whether cuno compiles the library of a package of `kind` itself, and so
 /// names its files: one from its sources or from the sources its recipe
 /// lists. A recipe's library is built by CMake and named by the recipe; a
@@ -157,68 +161,6 @@ pub fn compiled_by_cuno(kind: &cuno_manifest::PackageKind) -> bool {
         PackageKind::Sources | PackageKind::Listed(_) => true,
         PackageKind::Recipe(_) | PackageKind::HeaderOnly | PackageKind::Installed => false,
     }
-}
-
-/// An error when `manifest`'s `profile` enables a sanitizer that `kind`
-/// cannot provide for a program built for `target` (`docs/en/specs/build.md`,
-/// "Sanitizers"): every command that compiles with the profile refuses it
-/// alike, the editors' files included.
-pub(crate) fn refuse_sanitizers(
-    kind: cuno_toolchain::select::CompilerKind,
-    target: Target,
-    package: &ResolvedPackage,
-    profile: Profile,
-) -> Result<(), BuildError> {
-    use cuno_toolchain::flags::SanitizerRefusal;
-    match sanitizer_refusal_of(kind, target, package, profile) {
-        None => Ok(()),
-        Some(SanitizerRefusal::Incompatible(a, b)) => Err(BuildError::SanitizersIncompatible {
-            sanitizers: [a, b],
-            profile: profile.as_str().to_owned(),
-        }),
-        Some(SanitizerRefusal::Unsupported(sanitizer)) => Err(BuildError::SanitizerNotSupported {
-            compiler: kind.name(),
-            sanitizer,
-            profile: profile.as_str().to_owned(),
-        }),
-        Some(SanitizerRefusal::UndefinedNeedsStaticRuntime) => {
-            Err(BuildError::UndefinedNeedsStaticRuntime {
-                compiler: kind.name(),
-                profile: profile.as_str().to_owned(),
-            })
-        }
-    }
-}
-
-/// Why `package`'s `profile` cannot be built by `kind` for `target` with
-/// its sanitizers: `cuno_toolchain::flags::sanitizer_refusal`, given the
-/// package's runtime and whether it or a dependency is C++ (a recipe's is
-/// C++ unless it declares otherwise). The build refuses on it, and `cuno
-/// run` and `cuno test` ask it before looking for a runtime they would not
-/// use.
-pub fn sanitizer_refusal_of(
-    kind: cuno_toolchain::select::CompilerKind,
-    target: Target,
-    package: &ResolvedPackage,
-    profile: Profile,
-) -> Option<cuno_toolchain::flags::SanitizerRefusal> {
-    let manifest = &package.manifest;
-    let runtime = (manifest.build_settings(
-        cuno_manifest::Os::from(target.os()),
-        cuno_manifest::CompilerName::from(kind),
-        profile,
-    ))
-    .runtime;
-    let cxx = manifest.package.lang == cuno_manifest::Lang::Cxx
-        || (package.dependencies_in_build_order().into_iter())
-            .any(|d| d.manifest.package.lang == cuno_manifest::Lang::Cxx);
-    cuno_toolchain::flags::sanitizer_refusal(
-        kind,
-        target,
-        manifest.profile_settings(profile).sanitize,
-        runtime,
-        cxx,
-    )
 }
 
 /// A package's dev rules as an editor's files describe them, its own and
@@ -1362,25 +1304,6 @@ fn write_before_steps(all: &[BeforeSteps], _claimed: &layout::Claimed) -> Result
     Ok(())
 }
 
-/// The header `manifest` precompiles for `target` in `profile`, which has
-/// to be there (`docs/en/specs/build.md`, "Build settings").
-pub(crate) fn precompiled_header(
-    manifest: &cuno_manifest::Manifest,
-    target: Target,
-    profile: Profile,
-) -> Result<Option<PathBuf>, BuildError> {
-    let Some(header) = manifest.precompiled_header(cuno_manifest::Os::from(target.os()), profile)
-    else {
-        return Ok(None);
-    };
-    if !header.is_file() {
-        return Err(BuildError::NoPrecompiledHeader {
-            header: header.display().to_string(),
-        });
-    }
-    Ok(Some(header))
-}
-
 /// Readies what `plan`'s precompiled header is made from. A step that
 /// made cl's PCH whose `.pch` is gone is made to run again: `/Fp` writes it
 /// beside the step's output, the object, so the record alone would leave
@@ -1610,7 +1533,11 @@ fn plan_dependency(
     // A dependency's precompiled header and unity build are its own, in
     // the root's profile. Its runtime and sanitizers are the root's, which
     // the root's `preflight` checked, so its header is checked here alone.
-    let pch_header = precompiled_header(&dependency.manifest, request.target, request.profile)?;
+    let pch_header = crate::preflight::precompiled_header(
+        &dependency.manifest,
+        request.target,
+        request.profile,
+    )?;
     let unity = dependency.manifest.unity(
         cuno_manifest::Os::from(request.target.os()),
         request.profile,
