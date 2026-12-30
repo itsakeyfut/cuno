@@ -392,11 +392,11 @@ pub fn lint(
         };
         let stderr = String::from_utf8_lossy(&output.stderr);
         // A fix clang-tidy could not write is not a fix.
-        let unwritten = stderr
-            .lines()
-            .find(|line| line.contains("unable to overwrite file"));
-        if let Some(line) = unwritten {
-            linted.failed.push((source.clone(), line.trim().to_owned()));
+        let unwritten = (tool.fix)
+            .then(|| unwritten_fix(&output.stdout, &output.stderr))
+            .flatten();
+        if let Some(line) = &unwritten {
+            linted.failed.push((source.clone(), line.clone()));
         }
         let mut explained = false;
         for finding in findings(&output.stdout) {
@@ -636,6 +636,21 @@ fn summary(line: &str) -> bool {
         || line.starts_with("Use -header-filter")
         || line.starts_with("Found compiler error")
         || line.starts_with("Error while processing")
+}
+
+/// clang-tidy's line saying it could not write a fix, from either of its
+/// streams, since which one it uses is not part of its interface
+/// (clang-tidy 22 writes it to standard output) (`docs/en/specs/commands.md`,
+/// "`cuno lint`"). Only a line that starts with it counts: standard output
+/// also echoes the source under each finding, and a source line holding
+/// the phrase is not a failed write.
+fn unwritten_fix(stdout: &[u8], stderr: &[u8]) -> Option<String> {
+    [stdout, stderr].into_iter().find_map(|stream| {
+        String::from_utf8_lossy(stream)
+            .lines()
+            .find(|line| line.starts_with("error: unable to overwrite file"))
+            .map(|line| line.trim().to_owned())
+    })
 }
 
 #[cfg(test)]
@@ -1297,5 +1312,26 @@ warn = [\"bugprone-easily-swappable-parameters\"]
             )]
         );
         std::fs::remove_dir(&link).unwrap();
+    }
+
+    /// A fix clang-tidy could not write is found in whichever stream it
+    /// reports it in, and nothing else is taken for one: not the source it
+    /// echoes under a finding.
+    ///
+    /// Mutation: read standard error only, or standard output only, or take
+    /// any line holding the phrase; this test fails.
+    #[test]
+    fn an_unwritten_fix_is_found_in_either_stream() {
+        let line = b"error: unable to overwrite file C:\\p\\a.cpp: permission denied\n";
+        assert!(unwritten_fix(line, b"").is_some_and(|l| l.contains("a.cpp")));
+        assert!(unwritten_fix(b"", line).is_some_and(|l| l.contains("a.cpp")));
+        assert_eq!(
+            unwritten_fix(b"a.cpp:1:1: warning: x\n", b"1 warning generated.\n"),
+            None
+        );
+        // The source echoed under a finding, and a finding's message, that
+        // hold the phrase are not a failed write.
+        let echoed = b"a.cpp:2:14: warning: use nullptr [modernize-use-nullptr]\n    2 |     int* p = 0; // unable to overwrite file\n";
+        assert_eq!(unwritten_fix(echoed, b""), None);
     }
 }
