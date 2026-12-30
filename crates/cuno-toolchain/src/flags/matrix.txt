@@ -1,0 +1,728 @@
+== windows msvc executable dev none
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7
+link: /nologo obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE /DEBUG /INCREMENTAL
+incremental: yes
+== windows msvc executable dev hardening
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 /D_MSVC_STL_HARDENING=1
+link: /nologo obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE /DEBUG /INCREMENTAL
+incremental: yes
+== windows msvc executable dev address
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 /fsanitize=address /Oi /wd5072
+link: /nologo obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE /DEBUG /INCREMENTAL:NO
+incremental: no
+== windows msvc executable dev undefined
+refused: Unsupported(Undefined)
+== windows msvc executable dev thread
+refused: Unsupported(Thread)
+== windows msvc executable release none
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG
+link: /nologo obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE
+incremental: no
+== windows msvc executable release hardening
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG /D_MSVC_STL_HARDENING=1
+link: /nologo obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE
+incremental: no
+== windows msvc executable release address
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /fsanitize=address /Oi /wd5072 /DNDEBUG
+link: /nologo obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE
+incremental: no
+== windows msvc executable release undefined
+refused: Unsupported(Undefined)
+== windows msvc executable release thread
+refused: Unsupported(Thread)
+== windows msvc shared dev none
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7
+link: /LD /nologo obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib /PDB:lib/app.pdb /ILK:lib/app.ilk /DEBUG /INCREMENTAL:NO
+incremental: no
+== windows msvc shared dev hardening
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 /D_MSVC_STL_HARDENING=1
+link: /LD /nologo obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib /PDB:lib/app.pdb /ILK:lib/app.ilk /DEBUG /INCREMENTAL:NO
+incremental: no
+== windows msvc shared dev address
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 /fsanitize=address /Oi /wd5072
+link: /LD /nologo obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib /PDB:lib/app.pdb /ILK:lib/app.ilk /DEBUG /INCREMENTAL:NO
+incremental: no
+== windows msvc shared dev undefined
+refused: Unsupported(Undefined)
+== windows msvc shared dev thread
+refused: Unsupported(Thread)
+== windows msvc shared release none
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG
+link: /LD /nologo obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib
+incremental: no
+== windows msvc shared release hardening
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG /D_MSVC_STL_HARDENING=1
+link: /LD /nologo obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib
+incremental: no
+== windows msvc shared release address
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /fsanitize=address /Oi /wd5072 /DNDEBUG
+link: /LD /nologo obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib
+incremental: no
+== windows msvc shared release undefined
+refused: Unsupported(Undefined)
+== windows msvc shared release thread
+refused: Unsupported(Thread)
+== windows msvc static dev none
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7
+== windows msvc static dev hardening
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 /D_MSVC_STL_HARDENING=1
+== windows msvc static dev address
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 /fsanitize=address /Oi /wd5072
+== windows msvc static dev undefined
+refused: Unsupported(Undefined)
+== windows msvc static dev thread
+refused: Unsupported(Thread)
+== windows msvc static release none
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG
+== windows msvc static release hardening
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG /D_MSVC_STL_HARDENING=1
+== windows msvc static release address
+compile: /nologo /utf-8 /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /fsanitize=address /Oi /wd5072 /DNDEBUG
+== windows msvc static release undefined
+refused: Unsupported(Undefined)
+== windows msvc static release thread
+refused: Unsupported(Thread)
+== windows clang-cl executable dev none
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7
+link: /nologo -fuse-ld=lld obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE /DEBUG
+incremental: no
+== windows clang-cl executable dev hardening
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 /D_MSVC_STL_HARDENING=1
+link: /nologo -fuse-ld=lld obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE /DEBUG
+incremental: no
+== windows clang-cl executable dev address
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 -fsanitize=address
+link: /nologo -fuse-ld=lld /MD -fsanitize=address obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE /DEBUG
+incremental: no
+== windows clang-cl executable dev undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang-cl executable dev thread
+refused: Unsupported(Thread)
+== windows clang-cl executable release none
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG
+link: /nologo -fuse-ld=lld obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE
+incremental: no
+== windows clang-cl executable release hardening
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG /D_MSVC_STL_HARDENING=1
+link: /nologo -fuse-ld=lld obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE
+incremental: no
+== windows clang-cl executable release address
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 -fsanitize=address /DNDEBUG
+link: /nologo -fuse-ld=lld /MD -fsanitize=address obj/main.o /Fe:out/app /link /SUBSYSTEM:CONSOLE
+incremental: no
+== windows clang-cl executable release undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang-cl executable release thread
+refused: Unsupported(Thread)
+== windows clang-cl shared dev none
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7
+link: /LD /nologo -fuse-ld=lld obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib /PDB:lib/app.pdb /DEBUG
+incremental: no
+== windows clang-cl shared dev hardening
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 /D_MSVC_STL_HARDENING=1
+link: /LD /nologo -fuse-ld=lld obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib /PDB:lib/app.pdb /DEBUG
+incremental: no
+== windows clang-cl shared dev address
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 -fsanitize=address
+link: /LD /nologo -fuse-ld=lld /MD -fsanitize=address obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib /PDB:lib/app.pdb /DEBUG
+incremental: no
+== windows clang-cl shared dev undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang-cl shared dev thread
+refused: Unsupported(Thread)
+== windows clang-cl shared release none
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG
+link: /LD /nologo -fuse-ld=lld obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib
+incremental: no
+== windows clang-cl shared release hardening
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG /D_MSVC_STL_HARDENING=1
+link: /LD /nologo -fuse-ld=lld obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib
+incremental: no
+== windows clang-cl shared release address
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 -fsanitize=address /DNDEBUG
+link: /LD /nologo -fuse-ld=lld /MD -fsanitize=address obj/main.o /Fe:out/app /link /IMPLIB:lib/app.lib
+incremental: no
+== windows clang-cl shared release undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang-cl shared release thread
+refused: Unsupported(Thread)
+== windows clang-cl static dev none
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7
+== windows clang-cl static dev hardening
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 /D_MSVC_STL_HARDENING=1
+== windows clang-cl static dev address
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /Od /Z7 -fsanitize=address
+== windows clang-cl static dev undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang-cl static dev thread
+refused: Unsupported(Thread)
+== windows clang-cl static release none
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG
+== windows clang-cl static release hardening
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 /DNDEBUG /D_MSVC_STL_HARDENING=1
+== windows clang-cl static release address
+compile: /nologo /utf-8 --target=x86_64-pc-windows-msvc /Zc:__cplusplus /std:c++20 /MD /EHsc /O2 -fsanitize=address /DNDEBUG
+== windows clang-cl static release undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang-cl static release thread
+refused: Unsupported(Thread)
+== windows clang executable dev none
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O0 -g
+link: --target=x86_64-pc-windows-msvc -fuse-ld=lld -g obj/main.o -o out/app -Wl,/subsystem:console
+incremental: no
+== windows clang executable dev hardening
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O0 -g -fstack-protector-strong -D_MSVC_STL_HARDENING=1
+link: --target=x86_64-pc-windows-msvc -fuse-ld=lld -g obj/main.o -o out/app -Wl,/subsystem:console
+incremental: no
+== windows clang executable dev address
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O0 -g -fsanitize=address
+link: -fsanitize=address --target=x86_64-pc-windows-msvc -fuse-ld=lld -g obj/main.o -o out/app -Wl,/subsystem:console
+incremental: no
+== windows clang executable dev undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang executable dev thread
+refused: Unsupported(Thread)
+== windows clang executable release none
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O3 -DNDEBUG
+link: --target=x86_64-pc-windows-msvc -fuse-ld=lld obj/main.o -o out/app -Wl,/subsystem:console
+incremental: no
+== windows clang executable release hardening
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O3 -fstack-protector-strong -DNDEBUG -D_MSVC_STL_HARDENING=1
+link: --target=x86_64-pc-windows-msvc -fuse-ld=lld obj/main.o -o out/app -Wl,/subsystem:console
+incremental: no
+== windows clang executable release address
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O3 -fsanitize=address -DNDEBUG
+link: -fsanitize=address --target=x86_64-pc-windows-msvc -fuse-ld=lld obj/main.o -o out/app -Wl,/subsystem:console
+incremental: no
+== windows clang executable release undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang executable release thread
+refused: Unsupported(Thread)
+== windows clang shared dev none
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O0 -g
+link: -shared --target=x86_64-pc-windows-msvc -fuse-ld=lld -g obj/main.o -o out/app -Xlinker /implib:lib/app.lib -Xlinker /pdb:lib/app.pdb
+incremental: no
+== windows clang shared dev hardening
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O0 -g -fstack-protector-strong -D_MSVC_STL_HARDENING=1
+link: -shared --target=x86_64-pc-windows-msvc -fuse-ld=lld -g obj/main.o -o out/app -Xlinker /implib:lib/app.lib -Xlinker /pdb:lib/app.pdb
+incremental: no
+== windows clang shared dev address
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O0 -g -fsanitize=address
+link: -shared -fsanitize=address --target=x86_64-pc-windows-msvc -fuse-ld=lld -g obj/main.o -o out/app -Xlinker /implib:lib/app.lib -Xlinker /pdb:lib/app.pdb
+incremental: no
+== windows clang shared dev undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang shared dev thread
+refused: Unsupported(Thread)
+== windows clang shared release none
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O3 -DNDEBUG
+link: -shared --target=x86_64-pc-windows-msvc -fuse-ld=lld obj/main.o -o out/app -Xlinker /implib:lib/app.lib
+incremental: no
+== windows clang shared release hardening
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O3 -fstack-protector-strong -DNDEBUG -D_MSVC_STL_HARDENING=1
+link: -shared --target=x86_64-pc-windows-msvc -fuse-ld=lld obj/main.o -o out/app -Xlinker /implib:lib/app.lib
+incremental: no
+== windows clang shared release address
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O3 -fsanitize=address -DNDEBUG
+link: -shared -fsanitize=address --target=x86_64-pc-windows-msvc -fuse-ld=lld obj/main.o -o out/app -Xlinker /implib:lib/app.lib
+incremental: no
+== windows clang shared release undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang shared release thread
+refused: Unsupported(Thread)
+== windows clang static dev none
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O0 -g
+== windows clang static dev hardening
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O0 -g -fstack-protector-strong -D_MSVC_STL_HARDENING=1
+== windows clang static dev address
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O0 -g -fsanitize=address
+== windows clang static dev undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang static dev thread
+refused: Unsupported(Thread)
+== windows clang static release none
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O3 -DNDEBUG
+== windows clang static release hardening
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O3 -fstack-protector-strong -DNDEBUG -D_MSVC_STL_HARDENING=1
+== windows clang static release address
+compile: --target=x86_64-pc-windows-msvc -std=c++20 -fms-runtime-lib=dll -O3 -fsanitize=address -DNDEBUG
+== windows clang static release undefined
+refused: UndefinedNeedsStaticRuntime
+== windows clang static release thread
+refused: Unsupported(Thread)
+== windows gcc executable dev none
+compile: -pipe -std=c++20 -O0 -g
+link: -g obj/main.o -o out/app -mconsole -static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++exp -lstdc++ -lwinpthread -Wl,-Bdynamic
+incremental: no
+== windows gcc executable dev hardening
+compile: -pipe -std=c++20 -O0 -g -fstack-protector-strong -D_GLIBCXX_ASSERTIONS
+link: -g obj/main.o -o out/app -mconsole -static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++exp -lstdc++ -lwinpthread -Wl,-Bdynamic
+incremental: no
+== windows gcc executable dev address
+refused: Unsupported(Address)
+== windows gcc executable dev undefined
+refused: Unsupported(Undefined)
+== windows gcc executable dev thread
+refused: Unsupported(Thread)
+== windows gcc executable release none
+compile: -pipe -std=c++20 -O3 -DNDEBUG
+link: obj/main.o -o out/app -mconsole -static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++exp -lstdc++ -lwinpthread -Wl,-Bdynamic
+incremental: no
+== windows gcc executable release hardening
+compile: -pipe -std=c++20 -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_GLIBCXX_ASSERTIONS -D_FORTIFY_SOURCE=3
+link: obj/main.o -o out/app -mconsole -static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++exp -lstdc++ -lwinpthread -Wl,-Bdynamic
+incremental: no
+== windows gcc executable release address
+refused: Unsupported(Address)
+== windows gcc executable release undefined
+refused: Unsupported(Undefined)
+== windows gcc executable release thread
+refused: Unsupported(Thread)
+== windows gcc shared dev none
+compile: -pipe -std=c++20 -O0 -g
+link: -shared -g obj/main.o -o out/app -Xlinker --out-implib -Xlinker lib/app.lib -static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++exp -lstdc++ -lwinpthread -Wl,-Bdynamic
+incremental: no
+== windows gcc shared dev hardening
+compile: -pipe -std=c++20 -O0 -g -fstack-protector-strong -D_GLIBCXX_ASSERTIONS
+link: -shared -g obj/main.o -o out/app -Xlinker --out-implib -Xlinker lib/app.lib -static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++exp -lstdc++ -lwinpthread -Wl,-Bdynamic
+incremental: no
+== windows gcc shared dev address
+refused: Unsupported(Address)
+== windows gcc shared dev undefined
+refused: Unsupported(Undefined)
+== windows gcc shared dev thread
+refused: Unsupported(Thread)
+== windows gcc shared release none
+compile: -pipe -std=c++20 -O3 -DNDEBUG
+link: -shared obj/main.o -o out/app -Xlinker --out-implib -Xlinker lib/app.lib -static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++exp -lstdc++ -lwinpthread -Wl,-Bdynamic
+incremental: no
+== windows gcc shared release hardening
+compile: -pipe -std=c++20 -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_GLIBCXX_ASSERTIONS -D_FORTIFY_SOURCE=3
+link: -shared obj/main.o -o out/app -Xlinker --out-implib -Xlinker lib/app.lib -static-libgcc -static-libstdc++ -Wl,-Bstatic -lstdc++exp -lstdc++ -lwinpthread -Wl,-Bdynamic
+incremental: no
+== windows gcc shared release address
+refused: Unsupported(Address)
+== windows gcc shared release undefined
+refused: Unsupported(Undefined)
+== windows gcc shared release thread
+refused: Unsupported(Thread)
+== windows gcc static dev none
+compile: -pipe -std=c++20 -O0 -g
+== windows gcc static dev hardening
+compile: -pipe -std=c++20 -O0 -g -fstack-protector-strong -D_GLIBCXX_ASSERTIONS
+== windows gcc static dev address
+refused: Unsupported(Address)
+== windows gcc static dev undefined
+refused: Unsupported(Undefined)
+== windows gcc static dev thread
+refused: Unsupported(Thread)
+== windows gcc static release none
+compile: -pipe -std=c++20 -O3 -DNDEBUG
+== windows gcc static release hardening
+compile: -pipe -std=c++20 -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_GLIBCXX_ASSERTIONS -D_FORTIFY_SOURCE=3
+== windows gcc static release address
+refused: Unsupported(Address)
+== windows gcc static release undefined
+refused: Unsupported(Undefined)
+== windows gcc static release thread
+refused: Unsupported(Thread)
+== linux gcc executable dev none
+compile: -pipe -std=c++20 -O0 -g
+link: -g obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc executable dev hardening
+compile: -pipe -std=c++20 -O0 -g -fstack-protector-strong -D_GLIBCXX_ASSERTIONS
+link: -g obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc executable dev address
+compile: -pipe -std=c++20 -O0 -g -fsanitize=address
+link: -fsanitize=address -g obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc executable dev undefined
+compile: -pipe -std=c++20 -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+link: -fsanitize=undefined -fno-sanitize-recover=undefined -g obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc executable dev thread
+compile: -pipe -std=c++20 -O0 -g -fsanitize=thread
+link: -fsanitize=thread -g obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc executable release none
+compile: -pipe -std=c++20 -O3 -DNDEBUG
+link: obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc executable release hardening
+compile: -pipe -std=c++20 -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_GLIBCXX_ASSERTIONS -D_FORTIFY_SOURCE=3
+link: obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc executable release address
+compile: -pipe -std=c++20 -O3 -fsanitize=address -DNDEBUG
+link: -fsanitize=address obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc executable release undefined
+compile: -pipe -std=c++20 -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+link: -fsanitize=undefined -fno-sanitize-recover=undefined obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc executable release thread
+compile: -pipe -std=c++20 -O3 -fsanitize=thread -DNDEBUG
+link: -fsanitize=thread obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc shared dev none
+compile: -pipe -std=c++20 -fPIC -fvisibility=hidden -O0 -g
+link: -shared -g obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc shared dev hardening
+compile: -pipe -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fstack-protector-strong -D_GLIBCXX_ASSERTIONS
+link: -shared -g obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc shared dev address
+compile: -pipe -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=address
+link: -shared -fsanitize=address -g obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc shared dev undefined
+compile: -pipe -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+link: -shared -fsanitize=undefined -fno-sanitize-recover=undefined -g obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc shared dev thread
+compile: -pipe -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=thread
+link: -shared -fsanitize=thread -g obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc shared release none
+compile: -pipe -std=c++20 -fPIC -fvisibility=hidden -O3 -DNDEBUG
+link: -shared obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc shared release hardening
+compile: -pipe -std=c++20 -fPIC -fvisibility=hidden -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_GLIBCXX_ASSERTIONS -D_FORTIFY_SOURCE=3
+link: -shared obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc shared release address
+compile: -pipe -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=address -DNDEBUG
+link: -shared -fsanitize=address obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc shared release undefined
+compile: -pipe -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+link: -shared -fsanitize=undefined -fno-sanitize-recover=undefined obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc shared release thread
+compile: -pipe -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=thread -DNDEBUG
+link: -shared -fsanitize=thread obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux gcc static dev none
+compile: -pipe -std=c++20 -fPIC -O0 -g
+== linux gcc static dev hardening
+compile: -pipe -std=c++20 -fPIC -O0 -g -fstack-protector-strong -D_GLIBCXX_ASSERTIONS
+== linux gcc static dev address
+compile: -pipe -std=c++20 -fPIC -O0 -g -fsanitize=address
+== linux gcc static dev undefined
+compile: -pipe -std=c++20 -fPIC -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+== linux gcc static dev thread
+compile: -pipe -std=c++20 -fPIC -O0 -g -fsanitize=thread
+== linux gcc static release none
+compile: -pipe -std=c++20 -fPIC -O3 -DNDEBUG
+== linux gcc static release hardening
+compile: -pipe -std=c++20 -fPIC -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_GLIBCXX_ASSERTIONS -D_FORTIFY_SOURCE=3
+== linux gcc static release address
+compile: -pipe -std=c++20 -fPIC -O3 -fsanitize=address -DNDEBUG
+== linux gcc static release undefined
+compile: -pipe -std=c++20 -fPIC -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+== linux gcc static release thread
+compile: -pipe -std=c++20 -fPIC -O3 -fsanitize=thread -DNDEBUG
+== linux clang executable dev none
+compile: -std=c++20 -O0 -g
+link: -g obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang executable dev hardening
+compile: -std=c++20 -O0 -g -fstack-protector-strong -D_GLIBCXX_ASSERTIONS
+link: -g obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang executable dev address
+compile: -std=c++20 -O0 -g -fsanitize=address
+link: -fsanitize=address -g obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang executable dev undefined
+compile: -std=c++20 -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+link: -fsanitize=undefined -fno-sanitize-recover=undefined -g obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang executable dev thread
+compile: -std=c++20 -O0 -g -fsanitize=thread
+link: -fsanitize=thread -g obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang executable release none
+compile: -std=c++20 -O3 -DNDEBUG
+link: obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang executable release hardening
+compile: -std=c++20 -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_GLIBCXX_ASSERTIONS -D_FORTIFY_SOURCE=3
+link: obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang executable release address
+compile: -std=c++20 -O3 -fsanitize=address -DNDEBUG
+link: -fsanitize=address obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang executable release undefined
+compile: -std=c++20 -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+link: -fsanitize=undefined -fno-sanitize-recover=undefined obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang executable release thread
+compile: -std=c++20 -O3 -fsanitize=thread -DNDEBUG
+link: -fsanitize=thread obj/main.o -o out/app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang shared dev none
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g
+link: -shared -g obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang shared dev hardening
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fstack-protector-strong -D_GLIBCXX_ASSERTIONS
+link: -shared -g obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang shared dev address
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=address
+link: -shared -fsanitize=address -g obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang shared dev undefined
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+link: -shared -fsanitize=undefined -fno-sanitize-recover=undefined -g obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang shared dev thread
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=thread
+link: -shared -fsanitize=thread -g obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang shared release none
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -DNDEBUG
+link: -shared obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang shared release hardening
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_GLIBCXX_ASSERTIONS -D_FORTIFY_SOURCE=3
+link: -shared obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang shared release address
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=address -DNDEBUG
+link: -shared -fsanitize=address obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang shared release undefined
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+link: -shared -fsanitize=undefined -fno-sanitize-recover=undefined obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang shared release thread
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=thread -DNDEBUG
+link: -shared -fsanitize=thread obj/main.o -o out/app -Wl,-soname,app -Wl,-rpath,$ORIGIN -Wl,--enable-new-dtags
+incremental: no
+== linux clang static dev none
+compile: -std=c++20 -fPIC -O0 -g
+== linux clang static dev hardening
+compile: -std=c++20 -fPIC -O0 -g -fstack-protector-strong -D_GLIBCXX_ASSERTIONS
+== linux clang static dev address
+compile: -std=c++20 -fPIC -O0 -g -fsanitize=address
+== linux clang static dev undefined
+compile: -std=c++20 -fPIC -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+== linux clang static dev thread
+compile: -std=c++20 -fPIC -O0 -g -fsanitize=thread
+== linux clang static release none
+compile: -std=c++20 -fPIC -O3 -DNDEBUG
+== linux clang static release hardening
+compile: -std=c++20 -fPIC -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_GLIBCXX_ASSERTIONS -D_FORTIFY_SOURCE=3
+== linux clang static release address
+compile: -std=c++20 -fPIC -O3 -fsanitize=address -DNDEBUG
+== linux clang static release undefined
+compile: -std=c++20 -fPIC -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+== linux clang static release thread
+compile: -std=c++20 -fPIC -O3 -fsanitize=thread -DNDEBUG
+== macos apple-clang executable dev none
+compile: -std=c++20 -O0 -g
+link: -g obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos apple-clang executable dev hardening
+compile: -std=c++20 -O0 -g -fstack-protector-strong -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST
+link: -g obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos apple-clang executable dev address
+compile: -std=c++20 -O0 -g -fsanitize=address
+link: -fsanitize=address -g obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos apple-clang executable dev undefined
+compile: -std=c++20 -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+link: -fsanitize=undefined -fno-sanitize-recover=undefined -g obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos apple-clang executable dev thread
+compile: -std=c++20 -O0 -g -fsanitize=thread
+link: -fsanitize=thread -g obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos apple-clang executable release none
+compile: -std=c++20 -O3 -DNDEBUG
+link: obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos apple-clang executable release hardening
+compile: -std=c++20 -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -D_FORTIFY_SOURCE=3
+link: obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos apple-clang executable release address
+compile: -std=c++20 -O3 -fsanitize=address -DNDEBUG
+link: -fsanitize=address obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos apple-clang executable release undefined
+compile: -std=c++20 -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+link: -fsanitize=undefined -fno-sanitize-recover=undefined obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos apple-clang executable release thread
+compile: -std=c++20 -O3 -fsanitize=thread -DNDEBUG
+link: -fsanitize=thread obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos apple-clang shared dev none
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g
+link: -shared -g obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos apple-clang shared dev hardening
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fstack-protector-strong -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST
+link: -shared -g obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos apple-clang shared dev address
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=address
+link: -shared -fsanitize=address -g obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos apple-clang shared dev undefined
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+link: -shared -fsanitize=undefined -fno-sanitize-recover=undefined -g obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos apple-clang shared dev thread
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=thread
+link: -shared -fsanitize=thread -g obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos apple-clang shared release none
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -DNDEBUG
+link: -shared obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos apple-clang shared release hardening
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -D_FORTIFY_SOURCE=3
+link: -shared obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos apple-clang shared release address
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=address -DNDEBUG
+link: -shared -fsanitize=address obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos apple-clang shared release undefined
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+link: -shared -fsanitize=undefined -fno-sanitize-recover=undefined obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos apple-clang shared release thread
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=thread -DNDEBUG
+link: -shared -fsanitize=thread obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos apple-clang static dev none
+compile: -std=c++20 -fPIC -O0 -g
+== macos apple-clang static dev hardening
+compile: -std=c++20 -fPIC -O0 -g -fstack-protector-strong -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST
+== macos apple-clang static dev address
+compile: -std=c++20 -fPIC -O0 -g -fsanitize=address
+== macos apple-clang static dev undefined
+compile: -std=c++20 -fPIC -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+== macos apple-clang static dev thread
+compile: -std=c++20 -fPIC -O0 -g -fsanitize=thread
+== macos apple-clang static release none
+compile: -std=c++20 -fPIC -O3 -DNDEBUG
+== macos apple-clang static release hardening
+compile: -std=c++20 -fPIC -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -D_FORTIFY_SOURCE=3
+== macos apple-clang static release address
+compile: -std=c++20 -fPIC -O3 -fsanitize=address -DNDEBUG
+== macos apple-clang static release undefined
+compile: -std=c++20 -fPIC -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+== macos apple-clang static release thread
+compile: -std=c++20 -fPIC -O3 -fsanitize=thread -DNDEBUG
+== macos clang executable dev none
+compile: -std=c++20 -O0 -g
+link: -g obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos clang executable dev hardening
+compile: -std=c++20 -O0 -g -fstack-protector-strong -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST
+link: -g obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos clang executable dev address
+compile: -std=c++20 -O0 -g -fsanitize=address
+link: -fsanitize=address -g obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos clang executable dev undefined
+compile: -std=c++20 -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+link: -fsanitize=undefined -fno-sanitize-recover=undefined -g obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos clang executable dev thread
+compile: -std=c++20 -O0 -g -fsanitize=thread
+link: -fsanitize=thread -g obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos clang executable release none
+compile: -std=c++20 -O3 -DNDEBUG
+link: obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos clang executable release hardening
+compile: -std=c++20 -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -D_FORTIFY_SOURCE=3
+link: obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos clang executable release address
+compile: -std=c++20 -O3 -fsanitize=address -DNDEBUG
+link: -fsanitize=address obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos clang executable release undefined
+compile: -std=c++20 -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+link: -fsanitize=undefined -fno-sanitize-recover=undefined obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos clang executable release thread
+compile: -std=c++20 -O3 -fsanitize=thread -DNDEBUG
+link: -fsanitize=thread obj/main.o -o out/app -Wl,-rpath,@executable_path
+incremental: no
+== macos clang shared dev none
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g
+link: -shared -g obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos clang shared dev hardening
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fstack-protector-strong -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST
+link: -shared -g obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos clang shared dev address
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=address
+link: -shared -fsanitize=address -g obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos clang shared dev undefined
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+link: -shared -fsanitize=undefined -fno-sanitize-recover=undefined -g obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos clang shared dev thread
+compile: -std=c++20 -fPIC -fvisibility=hidden -O0 -g -fsanitize=thread
+link: -shared -fsanitize=thread -g obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos clang shared release none
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -DNDEBUG
+link: -shared obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos clang shared release hardening
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -D_FORTIFY_SOURCE=3
+link: -shared obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos clang shared release address
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=address -DNDEBUG
+link: -shared -fsanitize=address obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos clang shared release undefined
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+link: -shared -fsanitize=undefined -fno-sanitize-recover=undefined obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos clang shared release thread
+compile: -std=c++20 -fPIC -fvisibility=hidden -O3 -fsanitize=thread -DNDEBUG
+link: -shared -fsanitize=thread obj/main.o -o out/app -Wl,-install_name,@rpath/app -Wl,-rpath,@loader_path
+incremental: no
+== macos clang static dev none
+compile: -std=c++20 -fPIC -O0 -g
+== macos clang static dev hardening
+compile: -std=c++20 -fPIC -O0 -g -fstack-protector-strong -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST
+== macos clang static dev address
+compile: -std=c++20 -fPIC -O0 -g -fsanitize=address
+== macos clang static dev undefined
+compile: -std=c++20 -fPIC -O0 -g -fsanitize=undefined -fno-sanitize-recover=undefined
+== macos clang static dev thread
+compile: -std=c++20 -fPIC -O0 -g -fsanitize=thread
+== macos clang static release none
+compile: -std=c++20 -fPIC -O3 -DNDEBUG
+== macos clang static release hardening
+compile: -std=c++20 -fPIC -O3 -U_FORTIFY_SOURCE -fstack-protector-strong -DNDEBUG -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST -D_FORTIFY_SOURCE=3
+== macos clang static release address
+compile: -std=c++20 -fPIC -O3 -fsanitize=address -DNDEBUG
+== macos clang static release undefined
+compile: -std=c++20 -fPIC -O3 -fsanitize=undefined -fno-sanitize-recover=undefined -DNDEBUG
+== macos clang static release thread
+compile: -std=c++20 -fPIC -O3 -fsanitize=thread -DNDEBUG
