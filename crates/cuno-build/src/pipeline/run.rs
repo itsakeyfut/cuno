@@ -353,8 +353,6 @@ fn step_commands(step: &Step, jobs: usize) -> Vec<String> {
     out
 }
 
-/// A step's command as `-v` shows it: the program and its arguments,
-/// each quoted when it holds a space.
 /// The command of `step` that failed, `command` as [`exec::FailedStep`]
 /// numbers it, as a failure names it (`docs/en/specs/commands.md`, "`cuno
 /// build` / `cuno check`"): as `-v` shows it, except that a response file
@@ -380,6 +378,8 @@ fn failed_command(step: &Step, command: usize, run: &GraphRun<'_, '_>) -> String
     command_line(&listed)
 }
 
+/// A step's command as `-v` shows it: the program and its arguments,
+/// each quoted when it holds a space.
 fn command_line(step: &Step) -> String {
     // Quoted as the Windows command line reads it back: an argument with a
     // space, a tab or a quote, or an empty one, in quotes, with each quote

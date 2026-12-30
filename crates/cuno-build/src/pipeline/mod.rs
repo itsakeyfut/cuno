@@ -2025,7 +2025,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A step of `package`, for what [`PackageLines`] shows of it.
+    /// A step of `package`, for what `run`'s `PackageLines` shows of it.
     pub(crate) fn step_of(package: &str) -> Step {
         Step {
             package: package.to_owned(),
