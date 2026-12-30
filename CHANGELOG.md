@@ -7,7 +7,7 @@ release notes on GitHub.
 
 ## [Unreleased]
 
-## [0.9.0-rc.1] - 2026-12-30
+## [0.9.0] - 2026-12-31
 
 The checks the toolchains already have can be set from `Cuno.toml` and
 fail CI when they fail: run-time hardening, ThreadSanitizer next to the
