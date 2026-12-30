@@ -536,6 +536,42 @@ fn layered_settings_errors_on_warnings_in_release_only() {
     }
 }
 
+/// `custom-rule`'s rule runs on the first build, not on a second one with
+/// nothing changed, and again once its input changes, whose new version
+/// the program then prints (the custom rules guide, under "Running only
+/// on change").
+///
+/// Mutation: make the rule's command differ on each run, or keep the old
+/// header after the input changed; this test fails.
+#[test]
+fn custom_rule_runs_only_when_its_input_changes() {
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/c/custom-rule");
+    let Some(&(name, _)) = COMPILERS.iter().find(|(_, c)| here(*c)) else {
+        return;
+    };
+    let project = copied(&example);
+    let rule_ran = |stderr: &str| {
+        stderr
+            .lines()
+            .any(|l| l.contains("Running") && l.contains("config/version.h.in"))
+    };
+    let first = project.cuno(&["build", "-v", "--compiler", name]);
+    assert_eq!(first.code, Some(0), "{}", first.stderr);
+    assert!(rule_ran(&first.stderr), "{}", first.stderr);
+    let second = project.cuno(&["build", "-v", "--compiler", name]);
+    assert_eq!(second.code, Some(0), "{}", second.stderr);
+    assert!(!rule_ran(&second.stderr), "{}", second.stderr);
+    std::fs::write(
+        project.path().join("config/version.h.in"),
+        "#define APP_VERSION \"2.0.0\"\n",
+    )
+    .unwrap();
+    let run = project.cuno(&["run", "-v", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(rule_ran(&run.stderr), "{}", run.stderr);
+    assert_eq!(run.stdout.replace("\r\n", "\n"), "custom-rule 2.0.0\n");
+}
+
 /// `fmt-lint`'s settings take effect: with its `exclude`s removed, `cuno
 /// fmt --check` names the vendored file, and `cuno lint` reports its two
 /// `modernize-use-nullptr` findings as errors, which `deny` makes them
@@ -662,6 +698,7 @@ examples! {
     cpp_test_timeout = "cpp/test-timeout",
     // Fetches doctest: run by hand with --ignored.
     cpp_doctest = "cpp/doctest" ignore "fetches doctest; run with --ignored",
+    c_custom_rule = "c/custom-rule",
     c_hello = "c/hello",
     c_multi_file = "c/multi-file",
     c_system_library = "c/system-library" windows_only "links shlwapi, a Windows library",
