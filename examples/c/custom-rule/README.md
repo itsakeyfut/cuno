@@ -8,3 +8,5 @@ cuno run
 ```
 
 What each executable prints is in `expected/`, which the repository's tests compare against.
+
+See [Custom build rules](../../../docs/en/guides/custom-rules.md#rules-per-os-or-profile).
