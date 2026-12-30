@@ -317,6 +317,41 @@ fn fix_fixes_the_source() {
     assert!(fixed.contains("int* p = nullptr;"), "{fixed}");
 }
 
+/// A fix clang-tidy could not write, the source being read-only, fails the
+/// run with `could not lint`, whichever stream clang-tidy reported it on;
+/// it is not counted as linted (`commands.md`, "`cuno lint`").
+///
+/// Mutation: look for the failed write in standard error only; this test
+/// fails, lint exiting 0.
+// Windows only: on Linux and macOS clang-tidy replaces the file through
+// its directory, which a read-only file does not stop, so the fix is
+// written there.
+#[cfg(windows)]
+#[test]
+fn a_fix_that_cannot_be_written_fails() {
+    let Some(name) = compilers().first().copied() else {
+        return;
+    };
+    let project = package("preset = \"none\"\nwarn = [\"modernize-use-nullptr\"]\n");
+    let main = project.path().join("src/main.cpp");
+    let mut permissions = std::fs::metadata(&main).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&main, permissions).unwrap();
+    let run = project.cuno(&["lint", "--fix", "--compiler", name]);
+    let mut permissions = std::fs::metadata(&main).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&main, permissions).unwrap();
+    assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
+    assert!(
+        run.stderr.contains("could not lint `src/main.cpp`"),
+        "{name}: {}",
+        run.stderr
+    );
+    let kept = std::fs::read_to_string(&main).unwrap();
+    assert!(kept.contains("int* p = 0;"), "{kept}");
+}
+
 /// `--fix` never rewrites a file outside the package: a source whose fix
 /// would also change a declaration in an `include-dirs` header is left
 /// unfixed and reported as unfixed; a compile error in such a header is shown and
