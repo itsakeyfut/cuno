@@ -576,6 +576,9 @@ fn run_graph(run: &GraphRun<'_, '_>, graph: &Graph, shell: &mut Shell) -> Result
             |step| step.package.clone(),
         ),
         link,
+        commands: (failed.0.iter())
+            .flat_map(|&i| step_commands(&graph.steps[i], run.jobs))
+            .collect(),
     })
 }
 
@@ -676,21 +679,8 @@ impl PackageLines {
                     }
                 }
                 if shell.verbose() {
-                    let ran = step.as_run(self.jobs);
-                    shell.status("Running", format!("`{}`", command_line(&ran)));
-                    // A rule's later commands, each as it will run.
-                    if let StepKind::Rule { then, .. } = &step.kind {
-                        for (program, args) in then {
-                            let next = Step {
-                                program: program.clone(),
-                                args: args.clone(),
-                                color: Vec::new(),
-                                dependency: Vec::new(),
-                                response: None,
-                                ..step.clone()
-                            };
-                            shell.status("Running", format!("`{}`", command_line(&next)));
-                        }
+                    for command in step_commands(step, self.jobs) {
+                        shell.status("Running", format!("`{command}`"));
                     }
                 }
             }
@@ -2179,6 +2169,26 @@ fn choose<'a>(
 
 /// A step's command as `-v` shows it: the program and its arguments,
 /// each quoted when it holds a space.
+/// The commands `step` runs, as `-v` shows them and a failure names them:
+/// its own, and a rule's later commands after it, each as it will run.
+fn step_commands(step: &Step, jobs: usize) -> Vec<String> {
+    let mut out = vec![command_line(&step.as_run(jobs))];
+    if let StepKind::Rule { then, .. } = &step.kind {
+        for (program, args) in then {
+            let next = Step {
+                program: program.clone(),
+                args: args.clone(),
+                color: Vec::new(),
+                dependency: Vec::new(),
+                response: None,
+                ..step.clone()
+            };
+            out.push(command_line(&next));
+        }
+    }
+    out
+}
+
 fn command_line(step: &Step) -> String {
     // Quoted as the Windows command line reads it back: an argument with a
     // space, a tab or a quote, or an empty one, in quotes, with each quote

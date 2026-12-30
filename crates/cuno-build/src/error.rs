@@ -243,6 +243,9 @@ pub enum BuildError {
         package: String,
         /// Whether the first failure was a link.
         link: bool,
+        /// The commands of the steps that failed, in the order they failed,
+        /// as `-v` shows them (`commands.md`, "`cuno build` / `cuno check`").
+        commands: Vec<String>,
     },
     /// A path a compiler's tools would be given that is not ASCII, which
     /// they cannot open (`toolchain.md`, "MinGW (GCC)").
@@ -444,7 +447,7 @@ impl fmt::Display for BuildError {
                 f.write_str("several executables can be run; choose one with --bin")
             }
             BuildError::NoSuchBin { name, .. } => write!(f, "no executable named `{name}`"),
-            BuildError::Failed { package, link } => {
+            BuildError::Failed { package, link, .. } => {
                 let what = if *link { "link" } else { "compile" };
                 write!(f, "could not {what} `{package}`")
             }
@@ -543,6 +546,12 @@ impl CunoError for BuildError {
     fn detail(&self) -> Vec<String> {
         match self {
             BuildError::Rule(error) => error.detail(),
+            // Each failed step's command, so a failure is read without a
+            // second run under `-v` (`commands.md`, "`cuno build` / `cuno
+            // check`").
+            BuildError::Failed { commands, .. } => {
+                commands.iter().map(|c| format!(" --> `{c}`")).collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -779,6 +788,7 @@ mod tests {
                 BuildError::Failed {
                     package: "app".into(),
                     link: false,
+                    commands: Vec::new(),
                 },
                 "could not compile `app`",
                 None,
@@ -788,6 +798,7 @@ mod tests {
                 BuildError::Failed {
                     package: "app".into(),
                     link: true,
+                    commands: Vec::new(),
                 },
                 "could not link `app`",
                 None,
@@ -883,6 +894,24 @@ mod tests {
         assert_eq!(
             two_files.help().as_deref(),
             Some("rename one of the files in tests/")
+        );
+    }
+
+    /// A failure is followed by each failed step's command, in the order
+    /// given, after ` --> ` (`commands.md`, "`cuno build` / `cuno check`").
+    ///
+    /// Mutation: show the first command only, or none; this test fails.
+    #[test]
+    fn a_failure_names_each_failed_command() {
+        use cuno_core::CunoError;
+        let failed = BuildError::Failed {
+            package: "app".into(),
+            link: false,
+            commands: vec!["cl /c a.cpp".into(), "cl /c b.cpp".into()],
+        };
+        assert_eq!(
+            failed.detail(),
+            [" --> `cl /c a.cpp`", " --> `cl /c b.cpp`"]
         );
     }
 }

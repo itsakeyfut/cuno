@@ -180,11 +180,31 @@ fn a_build_remembers_cl_in_its_output_directory() {
     assert!(!unclaimed.path().join("target").join(".cuno-msvc").exists());
 }
 
-/// A compile error shows the compiler's message, then `could not compile`,
-/// and exits 1; a missing definition fails the link, `could not link`.
+/// The commands that follow `error: could not <what>` at the end of
+/// `stderr`, one per ` --> ` line (`docs/en/specs/commands.md`, "`cuno build`
+/// / `cuno check`"); empty when the error is not the last thing, or a line
+/// after it is not a command.
+fn failed_commands(stderr: &str, what: &str) -> Vec<String> {
+    let Some((_, after)) = stderr.rsplit_once(&format!("error: could not {what}\n")) else {
+        return Vec::new();
+    };
+    let commands: Option<Vec<String>> = (after.lines())
+        .map(|l| {
+            l.strip_prefix(" --> `")
+                .and_then(|c| c.strip_suffix('`'))
+                .map(str::to_owned)
+        })
+        .collect();
+    commands.unwrap_or_default()
+}
+
+/// A compile error shows the compiler's message, then `could not compile`
+/// and the command that failed, and exits 1; a missing definition fails
+/// the link, `could not link`, followed by the link's command.
 ///
 /// Mutation: hide the compiler's output, report a link failure as a
-/// compile failure, or exit with another code; this test fails.
+/// compile failure, exit with another code, or name no command after the
+/// error; this test fails.
 #[test]
 #[cfg(windows)]
 fn failures_show_the_compiler_and_exit_1() {
@@ -198,8 +218,9 @@ fn failures_show_the_compiler_and_exit_1() {
             .cuno(&["build", "--compiler", name]);
         assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
         assert!(run.stderr.contains("undeclared"), "{name}: {}", run.stderr);
+        let commands = failed_commands(&run.stderr, "compile `app`");
         assert!(
-            run.stderr.ends_with("error: could not compile `app`\n"),
+            commands.len() == 1 && commands[0].contains("main.cpp"),
             "{name}: {}",
             run.stderr
         );
@@ -212,11 +233,30 @@ fn failures_show_the_compiler_and_exit_1() {
             )
             .cuno(&["build", "--compiler", name]);
         assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
+        let commands = failed_commands(&run.stderr, "link `app`");
         assert!(
-            run.stderr.ends_with("error: could not link `app`\n"),
+            commands.len() == 1 && commands[0].contains("main.cpp."),
             "{name}: {}",
             run.stderr
         );
+
+        // Two sources that fail together: each one's command, once.
+        let run = Project::new()
+            .file("Cuno.toml", MANIFEST)
+            .file("src/main.cpp", "int main() { return 0; }\n")
+            .file("src/a.cpp", "int a() { return undeclared_a; }\n")
+            .file("src/b.cpp", "int b() { return undeclared_b; }\n")
+            .cuno(&["build", "-j", "3", "--compiler", name]);
+        assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
+        let commands = failed_commands(&run.stderr, "compile `app`");
+        for source in ["a.cpp", "b.cpp"] {
+            assert_eq!(
+                (commands.iter()).filter(|c| c.contains(source)).count(),
+                1,
+                "{name} {source}: {}",
+                run.stderr
+            );
+        }
     }
 }
 
@@ -564,7 +604,7 @@ fn quiet_still_shows_a_failure() {
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert!(run.stderr.contains("undeclared"), "{}", run.stderr);
     assert!(
-        run.stderr.ends_with("error: could not compile `app`\n"),
+        !failed_commands(&run.stderr, "compile `app`").is_empty(),
         "{}",
         run.stderr
     );
@@ -844,7 +884,7 @@ fn check_writes_no_object_and_checks_only_what_changed() {
         assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
         assert!(run.stderr.contains("undeclared"), "{name}: {}", run.stderr);
         assert!(
-            run.stderr.ends_with("error: could not compile `app`\n"),
+            !failed_commands(&run.stderr, "compile `app`").is_empty(),
             "{name}: {}",
             run.stderr
         );
@@ -1814,7 +1854,7 @@ fn an_msvc_check_fails_where_the_build_does() {
             let run = project.cuno(&[command, "--compiler", "msvc"]);
             assert_eq!(run.code, Some(1), "{command} {extra:?}: {}", run.stderr);
             assert!(
-                run.stderr.ends_with("error: could not compile `app`\n"),
+                !failed_commands(&run.stderr, "compile `app`").is_empty(),
                 "{command} {extra:?}: {}",
                 run.stderr
             );

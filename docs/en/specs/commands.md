@@ -667,6 +667,15 @@ With `-q`, only errors, warnings and the compilers' output are shown.
 
 When a compile or a link fails, the compiler's output is followed by an `error: could not compile` line (`could not link` for a link; both followed by the package's name), exit code 1. After the first failure no new step starts; the steps running are waited for and their output shown too.
 
+After the error line, the command of each step that failed follows, one line each after ` --> `, in the order they failed. It is in the same form as the `Running` line of `-v` (a response file's contents expanded; for a custom rule, its later commands too). It is part of the error, so it is shown with `-q` too.
+
+- Reason: without knowing which flags, defines and include directories a step failed with, a user cannot tell a mistake in their code from a mistake in what `Cuno.toml` was turned into. Running again with `-v` buries the command among every step's, and a failure that came from the state of the moment (a file being written, a step run in parallel) may not happen again.
+
+```text
+error: could not compile `app`
+ --> `cl.exe /c /nologo /utf-8 ... /TP src\main.cpp /Fo...`
+```
+
 The output of steps run in parallel is shown step by step, each when it finishes, so their lines do not mix.
 
 `--target` is reserved for cross-compiling; giving it is an error (exit code 3).
