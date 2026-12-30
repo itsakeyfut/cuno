@@ -9,7 +9,7 @@ use std::io::{self, Read};
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -112,15 +112,7 @@ impl SystemRunner {
     /// it, stopping it once the limit has passed.
     fn wait(&self, command: &mut Command, env: &Env) -> io::Result<Output> {
         let limit = self.limit;
-        self.priority.apply(command);
-        let mut child = command
-            .env_clear()
-            .envs(env.vars())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let _tied = cuno_core::program::EndsWithCuno::of(&child);
+        let (mut child, _tied) = cuno_core::program::start(command, env, self.priority)?;
         let timed_out = || {
             io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -184,6 +176,7 @@ mod tests {
     use super::*;
     #[cfg(windows)]
     use cuno_core::NameCase;
+    use std::process::Stdio;
 
     /// Mutation: drop `env_clear`, or the `envs` call; this test fails (the
     /// child would see the test process's environment, or not the given one).
