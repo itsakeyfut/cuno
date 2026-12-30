@@ -10,7 +10,6 @@ use crate::layout::Layout;
 use crate::toolchain::Toolchain;
 use cuno_core::Shell;
 use cuno_manifest::{LibKind, Profile, RecipeBuild, ResolvedPackage};
-use cuno_toolchain::flags::Runtime;
 use cuno_toolchain::flags::{
     SanitizerSetup, Sanitizers, cmake_compiler, library_files, shared_library_files,
     static_library_file,
@@ -231,16 +230,6 @@ pub(crate) fn recipe_stage(progress: &mut cuno_core::progress::Progress, event: 
             }
         }
         Event::Replayed(..) | Event::DatedAhead(_) | Event::UpToDate(_) | Event::Tick => {}
-    }
-}
-
-/// Refuses `runtime` for `target` where it is not available: `static` on
-/// macOS, whose C runtime and libc++ are the system's shared libraries
-/// (`docs/en/specs/build.md`, "Linking").
-pub(crate) fn static_runtime_available(target: Target, runtime: Runtime) -> Result<(), BuildError> {
-    match (target.os(), runtime) {
-        (TargetOs::Macos, Runtime::Static) => Err(BuildError::StaticRuntimeOnMacos),
-        (TargetOs::Macos, Runtime::Dynamic) | (TargetOs::Windows | TargetOs::Linux, _) => Ok(()),
     }
 }
 
@@ -1644,31 +1633,5 @@ mod tests {
             text_of(&with_sdk("/sdk/a"), macos, manifest("")),
             text_of(&with_sdk("/sdk/b"), macos, manifest(""))
         );
-    }
-
-    /// `runtime = "static"` is refused on macOS, in the spec's words
-    /// (`build.md`, "Linking"), and accepted on Windows and Linux.
-    ///
-    /// Mutation: let it through on macOS, or refuse it elsewhere; this
-    /// test fails.
-    #[test]
-    fn a_static_runtime_is_refused_on_macos_only() {
-        use cuno_core::CunoError;
-        let target = |host| Target::native(host).unwrap();
-        let refused = static_runtime_available(target(HostOs::Macos), Runtime::Static).unwrap_err();
-        assert_eq!(
-            refused.to_string(),
-            "`runtime = \"static\"` is not available on macOS"
-        );
-        assert_eq!(
-            refused.help().as_deref(),
-            Some(
-                "set runtime = \"dynamic\" for macOS, in [platform.macos.build] to keep \"static\" elsewhere"
-            )
-        );
-        assert!(static_runtime_available(target(HostOs::Macos), Runtime::Dynamic).is_ok());
-        for host in [HostOs::Windows, HostOs::Linux] {
-            assert!(static_runtime_available(target(host), Runtime::Static).is_ok());
-        }
     }
 }
