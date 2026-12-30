@@ -17,3 +17,5 @@ After the test results, cuno prints the share of lines run, per file, and writes
 cuno picks each compiler's tools: `llvm-cov` for clang and clang-cl, `gcov` for GCC, and Visual Studio's `Microsoft.CodeCoverage.Console` for MSVC, which counts a line as run or not rather than how often. A compiler whose tools are missing stops before building, with an error saying which. See the [Testing guide](https://itsakeyfut.github.io/cuno/guides/testing.html#measuring-coverage).
 
 What each executable prints is in `expected/`, and `expected/test.txt` holds the `test result:` line of each test executable without its time; the repository's tests compare against both. `expected/test.cov.txt` holds the results under the `cov` profile, and `expected/coverage.cov.txt` the report's lines (with a `.<compiler>` variant where a compiler counts differently).
+
+See [Testing](../../../docs/en/guides/testing.md#measuring-coverage).

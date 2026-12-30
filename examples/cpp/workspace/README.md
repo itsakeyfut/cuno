@@ -10,3 +10,5 @@ cd editor && cuno run   # inside a member, that member
 ```
 
 What each program prints is in `expected/`, which the repository's tests compare against.
+
+See [Workspaces](../../../docs/en/guides/workspaces.md#creating-a-workspace).

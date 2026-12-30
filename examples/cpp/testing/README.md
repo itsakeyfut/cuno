@@ -10,3 +10,5 @@ cuno test
 ```
 
 What each executable prints is in `expected/`, and `expected/test.txt` holds the `test result:` line of each test executable without its time; the repository's tests compare against both.
+
+See [Testing](../../../docs/en/guides/testing.md#writing-tests-in-the-same-file-as-the-code).

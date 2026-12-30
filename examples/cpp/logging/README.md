@@ -15,3 +15,5 @@ cuno run
 spdlog is used header-only, with the copy of fmt it carries: cuno fetches its source on the first build and puts its headers on the include path, and nothing is built from it.
 
 What the program prints is in `expected/`, which the repository's tests compare against. They fetch spdlog's source, so they are not run with the others; `cargo test --test examples logging -- --ignored` runs them.
+
+See [Dependencies and recipes](../../../docs/en/guides/dependencies.md#using-an-existing-library-through-a-recipe).

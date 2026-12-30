@@ -9,3 +9,5 @@ cuno run --release
 ```
 
 What each executable prints is in `expected/`, which the repository's tests compare against; `expected/layered-settings.pe.txt` says what its executable shows: a console program that needs no runtime DLL shipped beside it.
+
+See [Configuration](../../../docs/en/guides/configuration.md#adding-settings-per-condition).
