@@ -9,9 +9,8 @@ use cuno_toolchain::Target;
 use cuno_toolchain::flags::Hardening;
 use cuno_toolchain::select::Selected;
 
-use cuno_manifest::{Profile, ResolvedPackage};
+use cuno_manifest::{Manifest, Profile, ResolvedPackage};
 
-use cuno_manifest::Manifest;
 use cuno_toolchain::TargetOs;
 use cuno_toolchain::flags::Runtime;
 

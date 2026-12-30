@@ -146,8 +146,6 @@ fn compile_commands(
     Ok(compdb::write(dir, &editors, context).map(|()| described(&editors)))
 }
 
-/// Why a package's profile cannot be built with its sanitizers, which
-/// `cuno run` and `cuno test` ask before looking for a runtime.
 pub use crate::preflight::sanitizer_refusal_of;
 
 /// Whether cuno compiles the library of a package of `kind` itself, and so
