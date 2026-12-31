@@ -410,7 +410,10 @@ pub fn resolve(inputs: Inputs<'_>) -> Result<Loaded<Settings>, ConfigError> {
         cores,
         bases,
     } = inputs;
-    let case = env.case();
+    // Paths compare as this host's file systems compare names, not as its
+    // environment's variable names do (`docs/en/specs/manifest.md`, "File
+    // layout").
+    let case = host.name_case();
     let home = home_dir(env, host)?;
     let mut warnings: Vec<ConfigWarning> = Vec::new();
 
@@ -1342,6 +1345,56 @@ mod tests {
             })
             .unwrap()
         }
+    }
+
+    /// A directory holding only `cuno.toml` is the project on Windows and
+    /// macOS, whose file systems open it as `Cuno.toml`, and a manifest in
+    /// the wrong case on Linux, for `resolve` and for the commands' choice
+    /// of the project alike (`docs/en/specs/manifest.md`, "File layout";
+    /// #1207). The Windows and macOS rows run only on a file system that
+    /// ignores case, which is the only kind they describe.
+    ///
+    /// Mutations:
+    /// - compute `resolve`'s `case` from `env.case()`
+    /// - have `in_project_or_workspace` find the project with
+    ///   `NameCase::Sensitive`
+    ///
+    /// Each makes this test fail on Windows.
+    #[test]
+    fn a_lowercase_manifest_is_the_project_where_names_ignore_case() {
+        let f = Fixture::new();
+        f.write("lower/cuno.toml", MANIFEST);
+        let lower = f.root.parent().unwrap().join("lower");
+        let ignores_case = lower.join("Cuno.toml").is_file();
+        // The process environment of a host whose variable names keep case.
+        let env = Env::from_pairs(
+            [("CUNO_HOME".into(), f.home.clone().into_os_string())],
+            NameCase::Sensitive,
+        );
+        let cli = CliSettings::default();
+        let resolved = |host: HostOs| {
+            resolve(Inputs {
+                cwd: &lower,
+                env: &env,
+                host,
+                cli: &cli,
+                cores: CORES,
+                bases: &crate::NoBases,
+            })
+            .map(|loaded| loaded.value)
+        };
+        if ignores_case {
+            for host in [HostOs::Windows, HostOs::Macos] {
+                let settings = resolved(host).unwrap_or_else(|e| panic!("{host:?}: {e}"));
+                assert!(settings.project.is_some(), "{host:?}");
+                crate::choose::in_project_or_workspace(Ok(settings), &lower, host)
+                    .unwrap_or_else(|e| panic!("{host:?}: {e}"));
+            }
+        }
+        let refused = resolved(HostOs::Linux).unwrap_err();
+        assert!(refused.to_string().contains("cuno.toml"), "{refused}");
+        let chosen = crate::choose::in_project_or_workspace(Err(refused), &lower, HostOs::Linux);
+        assert!(chosen.is_err());
     }
 
     /// In a workspace, a member and the root both read the root's

@@ -8,7 +8,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use cuno_core::{CunoError, ExitClass, NameCase};
+use cuno_core::{CunoError, ExitClass, HostOs};
 
 use crate::{ConfigError, Profile, ResolvedPackage, Settings};
 
@@ -135,9 +135,11 @@ impl CunoError for ChoiceError {
 pub fn in_project(
     resolved: Result<Settings, ConfigError>,
     cwd: &Path,
-    case: NameCase,
+    host: HostOs,
 ) -> Result<Settings, Box<dyn CunoError>> {
-    match crate::find_project(cwd, case) {
+    // Found as `resolve` finds it: by how this host's file systems compare
+    // names (`docs/en/specs/manifest.md`, "File layout").
+    match crate::find_project(cwd, host.name_case()) {
         Ok(Some(_)) => {
             let settings = resolved.map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
             // A workspace's root holds no package for these commands to
@@ -166,9 +168,11 @@ pub fn in_project(
 pub fn in_project_or_workspace(
     resolved: Result<Settings, ConfigError>,
     cwd: &Path,
-    case: NameCase,
+    host: HostOs,
 ) -> Result<Settings, Box<dyn CunoError>> {
-    match crate::find_project(cwd, case) {
+    // Found as `resolve` finds it: by how this host's file systems compare
+    // names (`docs/en/specs/manifest.md`, "File layout").
+    match crate::find_project(cwd, host.name_case()) {
         Ok(Some(_)) => resolved.map_err(|e| Box::new(e) as Box<dyn CunoError>),
         Ok(None) => Err(Box::new(ChoiceError::NoProject {
             cwd: cwd.to_owned(),

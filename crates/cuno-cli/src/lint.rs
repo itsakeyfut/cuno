@@ -41,7 +41,7 @@ pub fn lint(
     temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project_or_workspace(resolved, cwd, cuno_core::NameCase::host())?;
+    let settings = in_project_or_workspace(resolved, cwd, host)?;
     let chosen = chosen_members(&settings, packages)?;
     let checked: Vec<&ResolvedPackage> = (chosen.iter().copied())
         .filter(|p| tidy::any_check(&tidy::clang_tidy_config(&p.manifest.lint)))

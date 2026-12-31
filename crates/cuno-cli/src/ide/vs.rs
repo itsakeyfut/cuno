@@ -392,7 +392,7 @@ pub(crate) fn vs(
     // The project and its settings are read first, so that every command
     // reports the same error outside a project or for a bad setting
     // (tests/rules.rs).
-    let settings = in_project_or_workspace(settings, cwd, cuno_core::NameCase::host())?;
+    let settings = in_project_or_workspace(settings, cwd, host)?;
     if host != HostOs::Windows {
         return Err(Box::new(IdeError::NotWindows));
     }

@@ -202,7 +202,7 @@ pub(crate) fn vscode(
     temp: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project_or_workspace(settings, cwd, cuno_core::NameCase::host())?;
+    let settings = in_project_or_workspace(settings, cwd, host)?;
     let settings = crate::with_dependencies(
         settings,
         fetching,

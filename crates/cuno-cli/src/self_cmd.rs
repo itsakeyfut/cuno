@@ -28,7 +28,12 @@ fn current() -> Version {
 fn method_of(exe: &Path, env: &Env, host: HostOs) -> Result<Method, Box<dyn CunoError>> {
     let home = cuno_core::cuno_home(env, host).map_err(|e| Box::new(e) as Box<dyn CunoError>)?;
     let cargo = install::cargo_home(env, host);
-    Ok(install::method(exe, &home, cargo.as_deref(), env.case()))
+    Ok(install::method(
+        exe,
+        &home,
+        cargo.as_deref(),
+        host.name_case(),
+    ))
 }
 
 /// Refuses `cuno self update` on a host cuno publishes no release for (exit
@@ -177,7 +182,7 @@ fn uninstall_with(
         ));
         return Ok(0);
     }
-    uninstall::guard(&home, env).map_err(boxed)?;
+    uninstall::guard(&home, env, host.name_case()).map_err(boxed)?;
     if !yes {
         if !input.is_terminal {
             return Err(boxed(SelfError::NoAnswer));
@@ -203,7 +208,7 @@ fn uninstall_with(
         }
     }
     let report =
-        uninstall::uninstall(&home, &exe, method, host, path, env.case()).map_err(boxed)?;
+        uninstall::uninstall(&home, &exe, method, host, path, host.name_case()).map_err(boxed)?;
     for item in &report.removed {
         shell.status("Removed", item);
     }

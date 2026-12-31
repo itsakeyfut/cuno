@@ -170,7 +170,7 @@ pub fn build(
     refuse_target(args.target.as_deref())?;
     let goal = junit_resolved(goal, cwd)?;
     let profile = profile_named(args.release, args.profile.as_deref());
-    let settings = in_project_or_workspace(settings, cwd, cuno_core::NameCase::host())?;
+    let settings = in_project_or_workspace(settings, cwd, host)?;
     let settings = crate::with_dependencies(
         settings,
         args.fetching,

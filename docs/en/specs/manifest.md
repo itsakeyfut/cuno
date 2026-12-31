@@ -33,7 +33,7 @@ The same judgement is used elsewhere too.
 - Telling another package's boundary while gathering sources also uses the same judgement.
 
 > [!NOTE]
-> On Windows the file system opens `cuno.toml` as `Cuno.toml`, so a lowercase one is still read.
+> On Windows and macOS the default file system (NTFS, APFS) opens `cuno.toml` as `Cuno.toml`, so a lowercase one is still read. cuno treats the file systems of these two systems as not telling names apart by case. Finding the project, `cuno init` checking for a package, and the check for package boundaries among the sources all treat them the same way.
 
 ## Cuno.toml at a glance
 
