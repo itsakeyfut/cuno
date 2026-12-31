@@ -502,6 +502,29 @@ fn no_checks_and_an_unwritable_compile_commands_warns() {
     );
 }
 
+/// With a check enabled, clang-tidy reads compile_commands.json, so a file
+/// that cannot be written stops lint with exit code 3
+/// (`docs/en/specs/commands.md`, "`cuno lint`"; #1206).
+///
+/// Mutation: choose `CompdbFor::LintNothing` whatever the checks; this test
+/// fails.
+#[test]
+fn checks_and_an_unwritable_compile_commands_stops() {
+    let Some(name) = compilers().into_iter().next() else {
+        return;
+    };
+    let project = package("preset = \"recommended\"\n");
+    std::fs::create_dir(project.path().join("compile_commands.json")).unwrap();
+    let run = project.cuno(&["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("error: could not write compile_commands.json: "),
+        "{}",
+        run.stderr
+    );
+}
+
 /// With no check enabled, clang-tidy is not looked for, so a
 /// `[toolchain.paths] clang-tidy` that names nothing is no error; the
 /// package's rules run all the same, as the dev build runs them, since

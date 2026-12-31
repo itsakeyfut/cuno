@@ -92,6 +92,12 @@ pub fn lint(
         .as_ref()
         .map_or_else(|| chosen[0].root().to_owned(), |w| w.root.clone());
     let described_packages = pipeline::described_members(&settings, &chosen);
+    // Whether clang-tidy reads the file decides whether a failure to write
+    // it stops lint.
+    let compdb_for = match checked.is_empty() {
+        true => pipeline::CompdbFor::LintNothing,
+        false => pipeline::CompdbFor::Lint,
+    };
     // Written before the rules run, so a rule that fails leaves editors the
     // file all the same (`docs/en/specs/build.md`, "Output").
     let described = pipeline::write_compile_commands(
@@ -103,20 +109,10 @@ pub fn lint(
         target,
         &compiler,
         &bundled,
+        compdb_for,
         shell,
     )
     .map_err(boxed)?;
-    // clang-tidy reads the file, so a lint that analyses stops when it
-    // cannot be written; with nothing to analyse, nothing reads it, and it
-    // is a warning as for the build (`docs/en/specs/build.md`, "Output").
-    let described = match described {
-        Ok(described) => described,
-        Err(e) if checked.is_empty() => {
-            shell.warning(CompdbError(e.to_string()).to_string());
-            Vec::new()
-        }
-        Err(e) => return Err(boxed(CompdbError(e.to_string()))),
-    };
     // What the packages' rules make, for every chosen package, as the dev
     // build makes it: a source may include it, and editors read it
     // (`docs/en/specs/build.md`, "Custom rules" and "Output").
@@ -395,25 +391,6 @@ impl std::fmt::Display for ScratchError {
 impl std::error::Error for ScratchError {}
 
 impl CunoError for ScratchError {
-    fn exit_class(&self) -> ExitClass {
-        ExitClass::Setup
-    }
-}
-
-/// compile_commands.json, which clang-tidy reads the commands from, could
-/// not be written: lint cannot go on without it.
-#[derive(Debug)]
-struct CompdbError(String);
-
-impl std::fmt::Display for CompdbError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "could not write compile_commands.json: {}", self.0)
-    }
-}
-
-impl std::error::Error for CompdbError {}
-
-impl CunoError for CompdbError {
     fn exit_class(&self) -> ExitClass {
         ExitClass::Setup
     }
