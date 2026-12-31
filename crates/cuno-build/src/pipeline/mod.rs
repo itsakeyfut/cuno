@@ -54,9 +54,10 @@ pub fn described_members<'a>(
 /// holds commands for, each path once, in the plans' order: what `cuno
 /// lint` analyses (`docs/en/specs/dev-tools.md`), so lint can never analyse
 /// fewer sources than the file describes. `members` are the workspace's members, by
-/// directory, whose rules run without `allow-build`. What a failure to
-/// write the file means is `for_`'s ([`CompdbFor`]); a
-/// failure that is a warning returns no sources.
+/// directory, whose rules run without `allow-build`. What a failure means
+/// is `compdb_for`'s ([`CompdbFor`]); a failure that is a warning returns
+/// no sources, and so does [`CompdbFor::Build`] always, whose caller does
+/// not analyse them.
 // The host and the target are separate parameters (`cuno_toolchain::Target`).
 #[allow(clippy::too_many_arguments)]
 pub fn write_compile_commands(
@@ -68,7 +69,7 @@ pub fn write_compile_commands(
     target: Target,
     tool: &Toolchain<'_>,
     bundled: &Path,
-    for_: CompdbFor<'_>,
+    compdb_for: CompdbFor,
     shell: &mut Shell,
 ) -> Result<Vec<PathBuf>, BuildError> {
     let mut warnings = Vec::new();
@@ -82,34 +83,35 @@ pub fn write_compile_commands(
         bundled,
         &mut |warning| warnings.push(warning),
     );
-    settle_compile_commands((written, warnings), None, for_, shell)
+    settle_compile_commands((written, warnings), None, compdb_for, shell)
 }
 
 /// The command that wrote compile_commands.json, which decides what a
 /// failure to write it is.
 #[derive(Clone, Copy, Debug)]
-pub enum CompdbFor<'a> {
-    /// A build: its own plan has already stopped on its packages' errors,
-    /// and the file is the editors', so any failure is a warning
-    /// (`docs/en/specs/build.md`, "Output").
+pub enum CompdbFor {
+    /// A build command (`build`, `check`, `run`, `test`, `bench`): the file
+    /// is the editors', so any failure is a warning, and the build's own
+    /// plan stops on its packages' errors (`docs/en/specs/build.md`,
+    /// "Output").
     Build,
-    /// A lint with no check enabled: nothing analyses the file, so another
-    /// member's failure, or the write's, is a warning as for the build
-    /// (`docs/en/specs/commands.md`, "`cuno lint`"). A package named in
-    /// `chosen` is one lint describes for itself, and its failure stops
-    /// lint (`docs/en/specs/project-layout.md`, "Target files").
-    LintNothing {
-        /// The chosen packages' names.
-        chosen: &'a [&'a str],
-    },
+    /// A lint with no check enabled: a package compile_commands.json cannot
+    /// describe stops lint as it would with checks, and only the write's
+    /// own failure is a warning, since nothing reads the file
+    /// (`docs/en/specs/commands.md`, "`cuno lint`";
+    /// `docs/en/specs/project-layout.md`, "Target files").
+    LintNothing,
     /// A lint that analyses: clang-tidy reads the file, so any failure
-    /// stops lint (`docs/en/specs/project-layout.md`, "Target files").
+    /// stops lint (`docs/en/specs/commands.md`, "`cuno lint`").
     Lint,
 }
 
-/// [`write_compile_commands`], with each warning handed to `warn` rather
-/// than shown, so a build can write the file on a thread of its own and
-/// show the warnings once it joins it.
+/// Writes compile_commands.json as [`write_compile_commands`] does, with
+/// each warning handed to `warn` rather than shown, so a build can write
+/// the file on a thread of its own and show the warnings once it joins
+/// it. The failure is returned for [`settle_compile_commands`] to judge:
+/// the outer error is a problem with a package's layout or a setting the
+/// build refuses (`crate::preflight`), the inner one the write's own.
 #[allow(clippy::too_many_arguments)]
 fn compile_commands(
     packages: &[&ResolvedPackage],
@@ -1461,6 +1463,7 @@ pub fn build_members(
     let plans = match planned {
         Ok(plans) => plans,
         Err(error) => {
+            // A build's failure to write the file is only ever a warning.
             let _ = settle_compile_commands(describe(), Some(&error), CompdbFor::Build, shell);
             return Err(error);
         }
@@ -1591,6 +1594,7 @@ pub fn build_members(
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         (ran, written)
     });
+    // A build's failure to write the file is only ever a warning.
     let _ = settle_compile_commands(written, None, CompdbFor::Build, shell);
     let (members, beside_targets, placements) = ran?;
     // Beside the executables of the profile, where the tests find them
@@ -1662,17 +1666,15 @@ pub fn build_members(
 }
 
 /// Shows what writing compile_commands.json warned of, then settles its
-/// failure as `for_` says: an error to return, or a warning, in which case
-/// no sources are returned. A build's failure for the same reason as
-/// `reported`, the error the build is about to report, is not shown: it
-/// would repeat that error as a warning.
+/// failure as `compdb_for` says: an error to return, or a warning, in
+/// which case no sources are returned.
 fn settle_compile_commands(
     (written, warnings): (
         Result<std::io::Result<Vec<PathBuf>>, BuildError>,
         Vec<String>,
     ),
     reported: Option<&BuildError>,
-    for_: CompdbFor<'_>,
+    compdb_for: CompdbFor,
     shell: &mut Shell,
 ) -> Result<Vec<PathBuf>, BuildError> {
     for warning in warnings {
@@ -1682,38 +1684,25 @@ fn settle_compile_commands(
         file: compdb::FILE.to_owned(),
         reason: e.to_string(),
     };
-    match for_ {
+    match compdb_for {
         CompdbFor::Build => {
             warn_compile_commands(written, reported, shell);
             Ok(Vec::new())
         }
         CompdbFor::Lint => written?.map_err(unwritten),
-        CompdbFor::LintNothing { chosen } => {
-            // Outside a workspace an error is not wrapped, and belongs to
-            // the one package, which is chosen.
-            let lints_own = |error: &BuildError| match error {
-                BuildError::InMember { package, .. } => chosen.contains(&package.as_str()),
-                _ => true,
-            };
-            match written {
-                Ok(Ok(described)) => Ok(described),
-                Err(error) if lints_own(&error) => Err(error),
-                Err(error) => {
-                    shell.warning(format!("could not write {}: {error}", compdb::FILE));
-                    Ok(Vec::new())
-                }
-                Ok(Err(e)) => {
-                    shell.warning(format!("could not write {}: {e}", compdb::FILE));
-                    Ok(Vec::new())
-                }
+        CompdbFor::LintNothing => match written? {
+            Ok(described) => Ok(described),
+            Err(e) => {
+                shell.warning(format!("could not write {}: {e}", compdb::FILE));
+                Ok(Vec::new())
             }
-        }
+        },
     }
 }
 
-/// A build's failure to write compile_commands.json, shown as a warning:
-/// the file is the editors', so a build never stops for it
-/// (`docs/en/specs/build.md`, "Output").
+/// A build's failure to write compile_commands.json, shown as a warning.
+/// A failure for the same reason as `reported`, the error the build is
+/// about to report, is not shown: it would repeat that error as a warning.
 fn warn_compile_commands(
     written: Result<std::io::Result<Vec<PathBuf>>, BuildError>,
     reported: Option<&BuildError>,
@@ -2054,7 +2043,7 @@ pub(crate) mod tests {
     }
     use cuno_core::{Env, Verbosity};
 
-    /// [`write_compile_commands`] for one package, outside a workspace.
+    /// [`compile_commands`] for one package, outside a workspace.
     fn write_compile_commands_of(
         package: &ResolvedPackage,
         target_dir: &cuno_manifest::OutputDir,
@@ -2087,11 +2076,11 @@ pub(crate) mod tests {
             let failed = Err(std::io::Error::other("the disk is full"));
             (Ok(failed), Vec::new())
         };
-        let settle = |for_: CompdbFor<'_>| {
+        let settle = |compdb_for: CompdbFor| {
             let screen = Screen::default();
             let env = Env::from_pairs([], NameCase::Insensitive);
             let mut shell = Shell::new(Box::new(screen.clone()), None, &env, false);
-            let settled = settle_compile_commands(unwritten(), None, for_, &mut shell);
+            let settled = settle_compile_commands(unwritten(), None, compdb_for, &mut shell);
             (settled, screen_text(&screen))
         };
         let (lint, _) = settle(CompdbFor::Lint);
@@ -2104,17 +2093,52 @@ pub(crate) mod tests {
             cuno_core::CunoError::exit_class(&error),
             cuno_core::ExitClass::Setup
         );
-        for for_ in [
-            CompdbFor::LintNothing { chosen: &["app"] },
-            CompdbFor::Build,
-        ] {
-            let (settled, shown) = settle(for_);
-            assert_eq!(settled.unwrap(), Vec::<PathBuf>::new(), "{for_:?}");
+        for compdb_for in [CompdbFor::LintNothing, CompdbFor::Build] {
+            let (settled, shown) = settle(compdb_for);
+            assert_eq!(settled.unwrap(), Vec::<PathBuf>::new(), "{compdb_for:?}");
             assert!(
                 shown.contains("warning: could not write compile_commands.json: the disk is full"),
-                "{for_:?}: {shown}"
+                "{compdb_for:?}: {shown}"
             );
         }
+    }
+
+    /// A package compile_commands.json cannot describe stops either lint,
+    /// with or without checks, and is a warning for a build
+    /// (`docs/en/specs/project-layout.md`, "Target files"; #1206).
+    ///
+    /// Mutation: warn of a package's error for `CompdbFor::LintNothing` as
+    /// for a write that failed; this test fails.
+    #[test]
+    fn a_package_compile_commands_json_cannot_describe_stops_either_lint() {
+        let settle = |compdb_for: CompdbFor| {
+            let refused = BuildError::InMember {
+                package: "b".to_owned(),
+                error: Box::new(BuildError::NoPrecompiledHeader {
+                    header: "nope.h".to_owned(),
+                }),
+            };
+            let screen = Screen::default();
+            let env = Env::from_pairs([], NameCase::Insensitive);
+            let mut shell = Shell::new(Box::new(screen.clone()), None, &env, false);
+            let settled =
+                settle_compile_commands((Err(refused), Vec::new()), None, compdb_for, &mut shell);
+            (settled, screen_text(&screen))
+        };
+        for compdb_for in [CompdbFor::LintNothing, CompdbFor::Lint] {
+            let (settled, _) = settle(compdb_for);
+            assert_eq!(
+                settled.unwrap_err().to_string(),
+                "`b`: the precompiled header nope.h is not a file",
+                "{compdb_for:?}"
+            );
+        }
+        let (settled, shown) = settle(CompdbFor::Build);
+        assert_eq!(settled.unwrap(), Vec::<PathBuf>::new());
+        assert!(
+            shown.contains("warning: could not write compile_commands.json: `b`: the precompiled header nope.h is not a file"),
+            "{shown}"
+        );
     }
 
     /// A writer a test reads back after the shell wrote to it.
@@ -3985,7 +4009,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// `write_compile_commands` alone writes the file a build writes, byte for
+    /// `compile_commands` alone writes the file a build writes, byte for
     /// byte, and a layout the build refuses is its error too.
     ///
     /// Mutation: plan the file with another profile, without the manifest's
@@ -4087,7 +4111,7 @@ defines = [\"X=1\"]
         }
     }
 
-    /// The sources `write_compile_commands` returns are exactly those the
+    /// The sources `compile_commands` returns are exactly those the
     /// file it wrote has entries for: entry files, the body, the tests in
     /// `tests/` and their helpers, so lint analyses no fewer and no more.
     ///

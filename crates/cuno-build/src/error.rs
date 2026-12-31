@@ -204,8 +204,9 @@ pub enum BuildError {
         /// The header, as shown.
         header: String,
     },
-    /// A file cuno writes before its step could not be written: a unity
-    /// build's batch, or the source a precompiled header is made from.
+    /// A file cuno writes could not be written: a unity build's batch or
+    /// the source a precompiled header is made from, before its step, or
+    /// compile_commands.json for a lint that analyses it.
     Unwritten {
         /// The file, as shown.
         file: String,

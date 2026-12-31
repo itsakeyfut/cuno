@@ -92,12 +92,10 @@ pub fn lint(
         .as_ref()
         .map_or_else(|| chosen[0].root().to_owned(), |w| w.root.clone());
     let described_packages = pipeline::described_members(&settings, &chosen);
-    let names: Vec<&str> = (chosen.iter())
-        .map(|p| p.manifest.package.name.as_str())
-        .collect();
-    // Who reads the file decides whether a failure to write it stops lint.
-    let for_ = match checked.is_empty() {
-        true => pipeline::CompdbFor::LintNothing { chosen: &names },
+    // Whether clang-tidy reads the file decides whether a failure to write
+    // it stops lint.
+    let compdb_for = match checked.is_empty() {
+        true => pipeline::CompdbFor::LintNothing,
         false => pipeline::CompdbFor::Lint,
     };
     // Written before the rules run, so a rule that fails leaves editors the
@@ -111,7 +109,7 @@ pub fn lint(
         target,
         &compiler,
         &bundled,
-        for_,
+        compdb_for,
         shell,
     )
     .map_err(boxed)?;
