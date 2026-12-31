@@ -33,7 +33,7 @@ The same judgement is used elsewhere too.
 - Telling another package's boundary while gathering sources also uses the same judgement.
 
 > [!NOTE]
-> On Windows the file system opens `cuno.toml` as `Cuno.toml`, so a lowercase one is still read.
+> On Windows and macOS the default file system (NTFS, APFS) opens `cuno.toml` as `Cuno.toml`, so a lowercase one is still read. On a volume of these systems that tells names apart by case (a case-sensitive APFS volume, for example), it does not open as `Cuno.toml`, and the error above applies.
 
 ## Cuno.toml at a glance
 

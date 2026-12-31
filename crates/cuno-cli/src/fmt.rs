@@ -35,8 +35,7 @@ pub fn fmt(
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
     let (mut settings, dropped) =
-        in_project_or_workspace(resolved, cwd, cuno_core::NameCase::host())?
-            .without_project_tools(host.name_case());
+        in_project_or_workspace(resolved, cwd, host)?.without_project_tools(host.name_case());
     if dropped.contains(&cuno_manifest::Tool::ClangFormat) {
         shell.warning(cuno_manifest::PROJECT_CLANG_FORMAT_IGNORED);
     }

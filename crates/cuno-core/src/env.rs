@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 
-/// How names are compared, variables' and files' alike, which depends on
-/// the operating system they came from.
+/// How names are compared. An `Env`'s says how its variable names
+/// compare; how this host's paths compare is `HostOs::name_case`, which
+/// differs on macOS (`docs/en/specs/manifest.md`, "File layout").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameCase {
     /// `Path` and `PATH` are one name (Windows).
@@ -32,8 +33,9 @@ impl Default for Env {
 }
 
 impl NameCase {
-    /// How the operating system cuno is running on compares names. Used only
-    /// for the process's own environment ([`Env::from_process`]): the host is
+    /// How the operating system cuno is running on compares variable names.
+    /// Used only for the process's own environment ([`Env::from_process`],
+    /// and `Env::default`): the host is
     /// otherwise received as a value (`docs/en/specs/architecture.md`), and
     /// every other `Env` is built with an explicit `NameCase`, so both
     /// behaviours are tested on any system.
@@ -102,8 +104,8 @@ impl Env {
         })
     }
 
-    /// How this environment's names are compared, which is how the system
-    /// it came from compares file names too.
+    /// How this environment's variable names are compared. Paths compare as
+    /// `HostOs::name_case` says, not by this.
     pub fn case(&self) -> NameCase {
         self.case
     }

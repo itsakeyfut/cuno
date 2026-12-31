@@ -256,9 +256,9 @@ fn plain(path: &Path) -> PathBuf {
 
 /// Refuses a cuno home that is not a directory of cuno's own: the root of a
 /// drive or a share, the user's home directory, or one holding it, however
-/// spelled. A mistaken `CUNO_HOME` would otherwise remove the user's files
-/// wholesale.
-pub fn guard(home: &Path, env: &Env) -> Result<(), SelfError> {
+/// spelled, as `case` says this host's file systems compare names. A
+/// mistaken `CUNO_HOME` would otherwise remove the user's files wholesale.
+pub fn guard(home: &Path, env: &Env, case: NameCase) -> Result<(), SelfError> {
     let refuse = || SelfError::NotOwnHome {
         home: home.to_owned(),
     };
@@ -274,7 +274,7 @@ pub fn guard(home: &Path, env: &Env) -> Result<(), SelfError> {
     }
     for name in ["USERPROFILE", "HOME"] {
         if let Some(user) = env.set_value(name)
-            && paths::within(&plain(Path::new(user)), &plain_home, env.case())
+            && paths::within(&plain(Path::new(user)), &plain_home, case)
         {
             return Err(refuse());
         }
@@ -900,14 +900,14 @@ mod tests {
         for home in ["/", "/home/me", "/home", "/home/me/x/..", "/home/me/"] {
             assert!(
                 matches!(
-                    guard(Path::new(home), &env),
+                    guard(Path::new(home), &env, env.case()),
                     Err(SelfError::NotOwnHome { .. })
                 ),
                 "{home}"
             );
         }
-        assert_eq!(guard(Path::new("/home/me/.cuno"), &env), Ok(()));
-        assert_eq!(guard(Path::new("/opt/cuno"), &env), Ok(()));
+        assert_eq!(guard(Path::new("/home/me/.cuno"), &env, env.case()), Ok(()));
+        assert_eq!(guard(Path::new("/opt/cuno"), &env, env.case()), Ok(()));
     }
 
     /// A home, or its `bin`, that is a symbolic link is refused, and a
@@ -983,14 +983,17 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    guard(Path::new(home), &env),
+                    guard(Path::new(home), &env, env.case()),
                     Err(SelfError::NotOwnHome { .. })
                 ),
                 "{home}"
             );
         }
-        assert_eq!(guard(Path::new(r"C:\Users\me\.cuno"), &env), Ok(()));
-        assert_eq!(guard(Path::new(r"E:\cuno"), &env), Ok(()));
+        assert_eq!(
+            guard(Path::new(r"C:\Users\me\.cuno"), &env, env.case()),
+            Ok(())
+        );
+        assert_eq!(guard(Path::new(r"E:\cuno"), &env, env.case()), Ok(()));
     }
 
     /// `PATH` entries are matched as `install.ps1` matches them, and only
@@ -1230,10 +1233,11 @@ mod tests {
 
     /// The root of a share, and the user's home spelled with `\\?\`, are
     /// refused like a drive's root and the plain spelling; case is compared
-    /// as the host compares it.
+    /// as `case` says, whatever the environment's variable names do.
     ///
     /// Mutation: test only for a drive's root, compare the `\\?\` spelling
-    /// as written, or ignore `env.case()`; this test fails.
+    /// as written, or compare by `env.case()` instead of `case`; this test
+    /// fails.
     // Shares and `\\?\` paths exist only on Windows.
     #[cfg(windows)]
     #[test]
@@ -1253,17 +1257,25 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    guard(Path::new(home), &env),
+                    guard(Path::new(home), &env, env.case()),
                     Err(SelfError::NotOwnHome { .. })
                 ),
                 "{home}"
             );
         }
-        assert_eq!(guard(Path::new(r"\\server\share\cuno"), &env), Ok(()));
+        assert_eq!(
+            guard(Path::new(r"\\server\share\cuno"), &env, env.case()),
+            Ok(())
+        );
         // Paths on no drive here, so the file system cannot settle the case.
+        // The environment's variable names keep case, as on macOS; `case` is
+        // what decides.
         let folded = |case| {
-            let env = Env::from_pairs([("USERPROFILE".into(), r"Q:\Users\Me".into())], case);
-            guard(Path::new(r"q:\users\me"), &env)
+            let env = Env::from_pairs(
+                [("USERPROFILE".into(), r"Q:\Users\Me".into())],
+                NameCase::Sensitive,
+            );
+            guard(Path::new(r"q:\users\me"), &env, case)
         };
         assert!(matches!(
             folded(NameCase::Insensitive),

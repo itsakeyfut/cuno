@@ -320,7 +320,7 @@ pub(crate) fn add(
     if name.is_none() && added.git.is_none() && added.url.is_none() && added.path.is_none() {
         return Err(Box::new(AddUsage::NothingToAdd));
     }
-    let mut settings = in_project(settings, cwd, cuno_core::NameCase::host())?;
+    let mut settings = in_project(settings, cwd, host)?;
     // These commands write what a later `cuno vendor` copies, so they fetch
     // whatever `[vendor]` says (`dependencies.md`, "vendor (dependencies
     // kept in the repository)").
@@ -612,7 +612,7 @@ pub(crate) fn remove(
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let mut settings = in_project(settings, cwd, cuno_core::NameCase::host())?;
+    let mut settings = in_project(settings, cwd, host)?;
     // These commands write what a later `cuno vendor` copies, so they fetch
     // whatever `[vendor]` says (`dependencies.md`, "vendor (dependencies
     // kept in the repository)").
@@ -668,7 +668,7 @@ pub(crate) fn update(
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let mut settings = in_project(settings, cwd, cuno_core::NameCase::host())?;
+    let mut settings = in_project(settings, cwd, host)?;
     // These commands write what a later `cuno vendor` copies, so they fetch
     // whatever `[vendor]` says (`dependencies.md`, "vendor (dependencies
     // kept in the repository)").
@@ -717,7 +717,7 @@ pub(crate) fn fetch(
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project(settings, cwd, cuno_core::NameCase::host())?;
+    let settings = in_project(settings, cwd, host)?;
     let (package, _) = project(&settings);
     let resolved = resolve(
         package.clone(),
@@ -762,7 +762,7 @@ pub(crate) fn vendor(
     cwd: &Path,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let mut settings = in_project(settings, cwd, cuno_core::NameCase::host())?;
+    let mut settings = in_project(settings, cwd, host)?;
     // This is what fills vendor/, so it fetches.
     settings.vendor = None;
     let (package, _) = project(&settings);
@@ -858,7 +858,7 @@ pub(crate) fn tree(
     terminal: bool,
     shell: &mut Shell,
 ) -> Result<i32, Box<dyn CunoError>> {
-    let settings = in_project(settings, cwd, cuno_core::NameCase::host())?;
+    let settings = in_project(settings, cwd, host)?;
     let (package, _) = project(&settings);
     let resolved = resolve(
         package.clone(),

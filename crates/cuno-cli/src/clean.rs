@@ -39,7 +39,7 @@ pub fn clean(
         (false, None) => None,
         (release, name) => Some(profile_named(release, name.as_deref())),
     };
-    let settings = in_project_or_workspace(resolved, cwd, cuno_core::NameCase::host())?;
+    let settings = in_project_or_workspace(resolved, cwd, host)?;
     // Any profile a package of the project defines names a directory a
     // build may have created; a workspace's members are read for their
     // profiles.

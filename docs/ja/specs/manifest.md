@@ -33,7 +33,7 @@ help: rename it to Cuno.toml
 - ソースを集めるときに別のパッケージの境界を見分けるのも同じ判定による。
 
 > [!NOTE]
-> Windows ではファイルシステムが `cuno.toml` を `Cuno.toml` として開くため、小文字のままでも読める。
+> Windows と macOS では、既定のファイルシステム（NTFS、APFS）が `cuno.toml` を `Cuno.toml` として開くため、小文字のままでも読める。この 2 つの OS でも、大文字と小文字を区別するボリューム（大文字と小文字を区別する APFS など）では `Cuno.toml` として開けないので、上のとおりエラーにする。
 
 ## Cuno.toml の全体像
 
