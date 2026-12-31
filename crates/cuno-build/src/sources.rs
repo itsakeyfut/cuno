@@ -198,7 +198,7 @@ pub fn code_files(
     // Refused, as classification refuses it: an entry file outside the
     // project would have fmt rewrite files that are not the package's.
     for bin in manifest.bins.iter().flatten() {
-        let (path, place) = checked_bin_path(&root, (&root_place, &src_place), bin, case)?;
+        let (path, place) = checked_bin_path((&root_place, &src_place), bin, case)?;
         if !code_places.iter().any(|dir| place.within(dir))
             && let Some(dir) = path.parent()
         {
@@ -457,7 +457,7 @@ fn classify_as(
         Some(listed) => {
             let mut bins = Vec::new();
             for bin in listed {
-                let (path, place) = checked_bin_path(&root, (&root_place, &src_place), bin, case)?;
+                let (path, place) = checked_bin_path((&root_place, &src_place), bin, case)?;
                 if !path.is_file() {
                     return Err(BuildError::BinPathMissing {
                         name: bin.name.clone(),
@@ -784,7 +784,6 @@ struct Walk<'a> {
 /// holds for the build, fmt and lint alike (`project-layout.md`, "Entry
 /// files and package body").
 fn checked_bin_path(
-    root: &Path,
     places: (&Place, &Place),
     bin: &cuno_manifest::Bin,
     case: NameCase,
@@ -798,11 +797,21 @@ fn checked_bin_path(
             path,
         });
     }
-    if let Some((package, manifest)) = another_package(root, &path, case) {
+    if let Some((package, manifest)) = another_package(root_place, &path, case) {
+        // Relative to the root as the file system names it, so a path that
+        // spells the root in another case reads as one spelled like it.
+        let under = |p: &Path| {
+            shown(
+                Path::new(""),
+                &Place::of(p, case)
+                    .relative(root_place)
+                    .unwrap_or_else(|| p.to_owned()),
+            )
+        };
         return Err(BuildError::InAnotherPackage {
             name: bin.name.clone(),
-            path: shown(root, &path),
-            package: shown(root, &package),
+            path: under(&path),
+            package: under(&package),
             manifest,
         });
     }
@@ -971,10 +980,16 @@ fn manifest_name(dir: &Path, case: NameCase) -> Option<String> {
 /// The directory below `root` holding its own `Cuno.toml` that `path` lies
 /// in (another package), the nearest first, if there is one
 /// (`docs/en/specs/project-layout.md`, "Entry files and package body").
-fn another_package(root: &Path, path: &Path, case: NameCase) -> Option<(PathBuf, String)> {
+/// The walk compares directories as the host's file systems do, as
+/// `checked_bin_path` did to accept `path`, so a path spelling the root in
+/// another case is walked too (`docs/en/specs/manifest.md`, "File layout").
+fn another_package(root: &Place, path: &Path, case: NameCase) -> Option<(PathBuf, String)> {
     path.ancestors()
         .skip(1)
-        .take_while(|dir| *dir != root && dir.starts_with(root))
+        .take_while(|dir| {
+            let place = Place::of(dir, case);
+            !place.same(root) && place.within(root)
+        })
         .find_map(|dir| manifest_name(dir, case).map(|m| (dir.to_owned(), m)))
 }
 
@@ -2712,6 +2727,44 @@ path = \"src/sub/deep/main.cpp\"
             assert_eq!(
                 cuno_core::CunoError::exit_class(&err),
                 cuno_core::ExitClass::Setup
+            );
+        }
+    }
+
+    /// A `[[bin]] path` that spells the project root in another case and
+    /// lies in a nested package is refused as the plain spelling is, with
+    /// the same paths, where the file system ignores case: the walk up
+    /// compares directories as the check that accepted the path did
+    /// (`manifest.md`, "File layout"; #1227). Skipped where the other
+    /// spelling does not open.
+    ///
+    /// Mutation: give `another_package` the root as a `Path` again and walk
+    /// up while `*dir != root && dir.starts_with(root)`, comparing as
+    /// spelled; this test fails.
+    #[test]
+    fn an_entry_file_spelled_in_another_case_in_another_package_is_an_error() {
+        let (_d, root, _) = project("c++", "", &["src/sub/Cuno.toml", "src/sub/deep/main.cpp"]);
+        let other = PathBuf::from(root.to_string_lossy().to_uppercase());
+        if other == root || !other.join("src/sub/deep/main.cpp").is_file() {
+            return;
+        }
+        let entry = other.join("src/sub/deep/main.cpp");
+        let text = format!(
+            "[package]\nname = \"t\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\n\n[[bin]]\nname = \"t\"\npath = {:?}\n",
+            entry.to_string_lossy().replace('\\', "/")
+        );
+        let m = cuno_manifest::parse_manifest(&text, &root.join("Cuno.toml"), &root)
+            .unwrap()
+            .value;
+        let target = cuno_manifest::OutputDir::for_tests(root.join("target"));
+        let errors = [
+            classify(&root, &m, &target, HostOs::Windows).unwrap_err(),
+            code_files(&root, &m, &target, HostOs::Windows).unwrap_err(),
+        ];
+        for err in errors {
+            assert_eq!(
+                err.to_string(),
+                "the entry file of `t` is in another package: src/sub/deep/main.cpp (src/sub has its own Cuno.toml)"
             );
         }
     }
