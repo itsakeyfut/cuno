@@ -33,11 +33,10 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 | M10 | Testing enhancements | v0.7.0 | Later |
 | M11 | Build speed | v0.8.0 | Later |
 | M12 | Safety | v0.9.0 | Later |
-| M13 | Coexistence with game engines | v0.10.0 | Later |
-| M14 | Making games easy to start | v0.11.0 | Later |
-| M15 | General C/C++ development | v0.12.0 | Later |
-| M16 | Developing programming languages | v0.13.0 | Later |
-| M17 | OS and embedded development | v0.14.0 | Later |
+| M13 | Game development | v0.10.0 | Later |
+| M14 | General C/C++ development | v0.11.0 | Later |
+| M15 | Developing programming languages | v0.12.0 | Later |
+| M16 | OS and embedded development | v0.13.0 | Later |
 | — | Future considerations | — | Future |
 
 - M1–M4 make up the MVP. The MVP is split into four parts.
@@ -45,7 +44,7 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 - From M6 onward, items with strong dependencies come first (e.g. dependency management requires library support).
 - Making existing libraries such as SDL3 usable (M7) takes priority over Linux / macOS support (M8).
   - Reason: to establish practical usefulness for game development first.
-- After M10, game development comes first and general C/C++ development second ([concept.md](concept.md#priorities)). Build speed (M11), safety (M12), coexistence with game engines (M13) and making games easy to start (M14) come before the general features (M15), and developing programming languages (M16) and OS and embedded development (M17) come after that.
+- After M10, game development comes first and general C/C++ development second ([concept.md](concept.md#priorities)). Build speed (M11), safety (M12) and game development (M13: coexistence with game engines, and making games easy to start) come before the general features (M14), and developing programming languages (M15) and OS and embedded development (M16) come after that.
 - GCC support (M5) is not urgent, but is placed before dependency management (M6).
   - Reason: adding a third compiler family early lets us check at an early stage that the compiler abstraction is not biased toward MSVC / Clang.
 
@@ -149,7 +148,7 @@ Make existing libraries (SDL3, FFmpeg, etc.) usable with just `cuno add`.
 
 **Completion criteria**: the MVP workflow works on Linux / macOS.
 
-Cross-compilation is taken out of M8 and placed in M15 ([M15](#m15-general-cc-development)).
+Cross-compilation is taken out of M8 and placed in M14 ([M14](#m14-general-cc-development)).
 
 - Reason: the environments cuno runs on (hosts) are limited to three, Windows, Linux and macOS, with game development on Windows at the center. Cross-compilation is needed to ship a game to Android or iOS, but it is not needed now.
 
@@ -176,7 +175,7 @@ Make day-to-day development comfortable.
 - Tests that take every build mode through the same life cycle (a first build, a build with nothing changed, a build with one thing changed, `cuno clean`)
   - Reason: in M9, defects that reported success and were wrong were found by review and experiment, not by tests. The per-feature tests did not go through steps such as `cuno clean` after a first build
 
-Lint rules a team sets and `cuno install` are moved to M15.
+Lint rules a team sets and `cuno install` are moved to M14.
 
 **Completion criteria**: existing test suites using GTest can be run with `cuno test`.
 
@@ -203,25 +202,29 @@ Make C/C++ programs run safely using the checks the toolchain already has (turni
 
 **Completion criteria**: decided when the work starts.
 
-## M13: Coexistence with game engines
+## M13: Game development
 
-Make cuno usable inside a game engine's project without getting in the engine's way. Building and packaging are left to the engine.
+Make cuno usable inside a game engine's project, and let a game without an engine start from a cuno template.
+
+On 2026-12-31, coexistence with game engines (the former M13) and making games easy to start (the former M14) were merged into one. Both had few issues, and both serve game development. The later milestones' numbers and versions each moved up by one.
+
+### Coexistence with game engines
+
+Make cuno usable without getting in the engine's way. Building and packaging are left to the engine.
 
 - Unreal Engine: use UnrealBuildTool's compile commands to make formatting, static analysis and editor completion work. Build ThirdParty libraries with the settings Unreal Engine requires
 - Godot: build GDExtension shared libraries with cuno (godot-cpp, the layout Godot reads)
 - Reason: most games are made on top of an engine. cuno does not replace the engine; it improves the experience of writing C++ inside it
 
-**Completion criteria**: in an Unreal Engine C++ project, cuno's formatting, static analysis and completion can be used without changing the engine's build, and a Godot GDExtension can be built with cuno alone and loaded by Godot.
-
-## M14: Making games easy to start
+### Making games easy to start
 
 - Game templates (`cuno new <name> --template sdl3` and so on; also raylib and Godot's GDExtension)
 - Recipes for libraries commonly used in games (continuing "[Recipe candidates](#recipe-candidates)" below)
 - Swapping game code without restarting (hot reload), and shader builds
 
-**Completion criteria**: a game started from a `cuno new` template can be built, run and debugged without extra configuration.
+**Completion criteria**: in an Unreal Engine C++ project, cuno's formatting, static analysis and completion can be used without changing the engine's build, and a Godot GDExtension can be built with cuno alone and loaded by Godot. A game started from a `cuno new` template can be built, run and debugged without extra configuration.
 
-## M15: General C/C++ development
+## M14: General C/C++ development
 
 Features that make cuno usable for C/C++ development outside games.
 
@@ -236,29 +239,29 @@ Features that make cuno usable for C/C++ development outside games.
 
 **Completion criteria**: decided when the work starts.
 
-## M16: Developing programming languages
+## M15: Developing programming languages
 
 Make it possible to build interpreters and compilers with cuno. The goal is that an implementation of a language like Rust can be developed with cuno.
 
 - Using LLVM as a library (for code generation. Whether cuno fetches it or an installed one is used is decided when this is designed)
-- Building assembly sources (`.s`, `.S`, `.asm`) together with C/C++ sources. Used for a language's runtime library and for M17's kernel
+- Building assembly sources (`.s`, `.S`, `.asm`) together with C/C++ sources. Used for a language's runtime library and for M16's kernel
 - Tests that pass an input file to the language implementation and compare its output with the expected content
 - A guide to using tools that generate lexers and parsers (flex, bison and so on) through custom rules
 - Reason: today's cuno can already build the main part of a language implementation, but there is no LLVM recipe, and assembly sources are not built
 
 **Completion criteria**: a small compiler that outputs executables using LLVM can be built with cuno alone and tested with `cuno test`.
 
-## M17: OS and embedded development
+## M16: OS and embedded development
 
 From `Cuno.toml` alone, build what runs in an environment with no standard library and no OS (freestanding): an OS kernel, a bootloader, microcontroller firmware. The goal is that an OS like Linux or Barrelfish can be developed with cuno.
 
 - Freestanding settings (not linking the standard library and the C runtime, and so on)
 - Link settings (entry point, linker script, output format)
-- Bare-metal targets (which require M15's cross-compilation)
+- Bare-metal targets (which require M14's cross-compilation)
 - `cuno run` starting what was built on QEMU, or writing it to a microcontroller with a flashing tool
 - Testing in an environment without a standard library
 - Guides to OS development and embedded development
-- Reason: it uses cross-compilation (M15) and assembly sources (M16), so it comes after them
+- Reason: it uses cross-compilation (M14) and assembly sources (M15), so it comes after them
 
 **Completion criteria**: a small kernel written in C and assembly can be built with cuno alone and booted on QEMU with `cuno run`.
 
