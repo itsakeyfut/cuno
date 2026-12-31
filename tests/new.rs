@@ -165,7 +165,7 @@ fn a_name_of_cuno_s_directories_is_refused_by_new_and_init() {
 /// named (`project-layout.md`, "Entry files and package body"): a project
 /// that builds on one system builds on the others.
 ///
-/// Mutation: delete the `check_executable_names` call in `pipeline.rs`, or
+/// Mutation: delete the `check_executable_names` call in `sources.rs`, or
 /// refuse the names only on Linux; this test fails.
 #[test]
 fn the_build_refuses_an_executable_named_as_cuno_s_directory() {
