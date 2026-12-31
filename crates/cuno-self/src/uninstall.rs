@@ -1233,10 +1233,11 @@ mod tests {
 
     /// The root of a share, and the user's home spelled with `\\?\`, are
     /// refused like a drive's root and the plain spelling; case is compared
-    /// as the host compares it.
+    /// as `case` says, whatever the environment's variable names do.
     ///
     /// Mutation: test only for a drive's root, compare the `\\?\` spelling
-    /// as written, or ignore `env.case()`; this test fails.
+    /// as written, or compare by `env.case()` instead of `case`; this test
+    /// fails.
     // Shares and `\\?\` paths exist only on Windows.
     #[cfg(windows)]
     #[test]
@@ -1267,9 +1268,14 @@ mod tests {
             Ok(())
         );
         // Paths on no drive here, so the file system cannot settle the case.
+        // The environment's variable names keep case, as on macOS; `case` is
+        // what decides.
         let folded = |case| {
-            let env = Env::from_pairs([("USERPROFILE".into(), r"Q:\Users\Me".into())], case);
-            guard(Path::new(r"q:\users\me"), &env, env.case())
+            let env = Env::from_pairs(
+                [("USERPROFILE".into(), r"Q:\Users\Me".into())],
+                NameCase::Sensitive,
+            );
+            guard(Path::new(r"q:\users\me"), &env, case)
         };
         assert!(matches!(
             folded(NameCase::Insensitive),

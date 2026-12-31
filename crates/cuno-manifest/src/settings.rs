@@ -1356,8 +1356,8 @@ mod tests {
     ///
     /// Mutations:
     /// - compute `resolve`'s `case` from `env.case()`
-    /// - have `in_project_or_workspace` find the project with
-    ///   `NameCase::Sensitive`
+    /// - have `in_project_or_workspace` or `in_project` find the project
+    ///   with `NameCase::Sensitive`, or with `NameCase::Insensitive`
     ///
     /// Each makes this test fail on Windows.
     #[test]
@@ -1387,14 +1387,26 @@ mod tests {
             for host in [HostOs::Windows, HostOs::Macos] {
                 let settings = resolved(host).unwrap_or_else(|e| panic!("{host:?}: {e}"));
                 assert!(settings.project.is_some(), "{host:?}");
-                crate::choose::in_project_or_workspace(Ok(settings), &lower, host)
+                crate::choose::in_project_or_workspace(Ok(settings.clone()), &lower, host)
+                    .unwrap_or_else(|e| panic!("{host:?}: {e}"));
+                crate::choose::in_project(Ok(settings), &lower, host)
                     .unwrap_or_else(|e| panic!("{host:?}: {e}"));
             }
         }
         let refused = resolved(HostOs::Linux).unwrap_err();
         assert!(refused.to_string().contains("cuno.toml"), "{refused}");
-        let chosen = crate::choose::in_project_or_workspace(Err(refused), &lower, HostOs::Linux);
-        assert!(chosen.is_err());
+        // Handed settings that resolved, the choice itself refuses the
+        // directory for Linux.
+        let settings = resolved(HostOs::Windows).ok();
+        if let Some(settings) = settings {
+            for chosen in [
+                crate::choose::in_project_or_workspace(Ok(settings.clone()), &lower, HostOs::Linux),
+                crate::choose::in_project(Ok(settings), &lower, HostOs::Linux),
+            ] {
+                let error = chosen.map(|_| ()).unwrap_err().to_string();
+                assert!(error.starts_with("found cuno.toml in "), "{error}");
+            }
+        }
     }
 
     /// In a workspace, a member and the root both read the root's

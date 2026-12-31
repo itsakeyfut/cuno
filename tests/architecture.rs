@@ -537,17 +537,20 @@ fn steps_and_tools_start_through_one_function() {
 }
 
 /// Paths compare as the host's file systems compare names,
-/// `HostOs::name_case()`; `NameCase::host()` is how the process
-/// environment's variable names compare, and only `Env::from_process` in
-/// `crates/cuno-core/src/env.rs` asks it (`docs/en/specs/manifest.md`,
-/// "File layout"; #1207). Each file is read up to its test module, where
-/// `NameCase::host()` builds fixtures.
+/// `HostOs::name_case()`. `NameCase::host()` and `Env::case()` say how the
+/// process environment's variable names compare, which differs on macOS,
+/// and only `crates/cuno-core/src/env.rs` asks them in production code
+/// (`docs/en/specs/manifest.md`, "File layout"; #1207). Each file is read
+/// up to its test module, where both build fixtures. The commands' choice
+/// of the project takes a `HostOs`, so passing either there does not
+/// compile.
 ///
-/// The commands' choice of the project takes a `HostOs`, so passing the
-/// environment's answer there does not compile.
+/// Mutations:
+/// - pass `cuno_core::NameCase::host()` to `install::method` in
+///   `crates/cuno-cli/src/self_cmd.rs`
+/// - pass `env.case()` there instead
 ///
-/// Mutation: pass `cuno_core::NameCase::host()` to `install::method` in
-/// `crates/cuno-cli/src/self_cmd.rs` again; this test fails.
+/// Each makes this test fail.
 #[test]
 fn paths_compare_by_the_host_s_file_systems() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -563,7 +566,7 @@ fn paths_compare_by_the_host_s_file_systems() {
         .filter(|path| {
             let text = std::fs::read_to_string(path).unwrap();
             let production = text.split("mod tests {").next().unwrap();
-            production.contains("NameCase::host()")
+            production.contains("NameCase::host()") || production.contains(".case()")
         })
         .map(|path| path.display().to_string())
         .collect();

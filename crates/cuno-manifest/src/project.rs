@@ -37,12 +37,16 @@ impl ManifestIn {
     }
 }
 
-/// The manifest in `dir`; `case` says whether its file system tells names
-/// apart by case (`docs/en/specs/manifest.md`, "File layout"). Where it
-/// does, the directory is listed and its names compared exactly, so a name
-/// in another case is told apart from the manifest's even when the file
-/// system at hand would open either. A directory that cannot be listed is
-/// checked for `Cuno.toml` directly.
+/// The manifest in `dir`; `case` says whether this host's file systems
+/// tell names apart by case (`docs/en/specs/manifest.md`, "File layout").
+/// Where they do, the directory is listed and its names compared exactly,
+/// so a name in another case is told apart from the manifest's even when
+/// the file system at hand would open either. Where they do not, a
+/// `Cuno.toml` that opens is the manifest; one that does not open means
+/// this volume tells names apart after all (a case-sensitive APFS or NTFS
+/// directory), and the directory is listed as above, so a `cuno.toml` there
+/// is an error rather than skipped for the project above. A directory that
+/// cannot be listed is checked for `Cuno.toml` directly.
 pub fn manifest_in(dir: &Path, case: NameCase) -> ManifestIn {
     let exact = dir.join(MANIFEST);
     let opened = || {
@@ -52,7 +56,7 @@ pub fn manifest_in(dir: &Path, case: NameCase) -> ManifestIn {
             ManifestIn::None
         }
     };
-    if case == NameCase::Insensitive {
+    if case == NameCase::Insensitive && exact.is_file() {
         return opened();
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -201,11 +205,18 @@ mod tests {
 
     /// Where names differ by case, a lowercase `cuno.toml` stops the search
     /// with an error naming it, even with a project above; where they do not
-    /// (Windows), it is the manifest.
+    /// (Windows), it is the manifest. A host whose file systems ignore case
+    /// still stops at it on a volume that does not (#1207).
     ///
-    /// Mutation: skip a lowercase one and go on up, compare names without
-    /// case where they differ, or refuse it where they do not; this test
-    /// fails.
+    /// Mutations:
+    /// - skip a lowercase one and go on up
+    /// - compare names without case where they differ, or refuse it where
+    ///   they do not
+    /// - on a host that ignores case, take a `Cuno.toml` that does not open
+    ///   as no manifest
+    ///
+    /// Each makes this test fail; the last on a case-sensitive file system,
+    /// such as Linux CI's.
     #[test]
     fn a_lowercase_manifest_stops_the_search_where_case_matters() {
         let root = tempfile::tempdir().unwrap();
@@ -235,6 +246,11 @@ mod tests {
                     .root,
                 inner
             );
+        }
+        // A file system that cannot open `cuno.toml` as `Cuno.toml`.
+        if !inner.join(MANIFEST).is_file() {
+            let err = find_project(&inner, NameCase::Insensitive).unwrap_err();
+            assert!(err.to_string().starts_with("found cuno.toml in "), "{err}");
         }
     }
 
