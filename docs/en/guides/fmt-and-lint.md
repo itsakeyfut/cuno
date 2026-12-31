@@ -172,4 +172,4 @@ To make a check's diagnostics fail CI, write that check in `deny`, or write a ru
 
 ## Planned
 
-- Lint rules a team decides on (style-guide presets, recommendations per C/C++ standard version, banning functions or constructs): Planned (M15, #496).
+- Lint rules a team decides on (style-guide presets, recommendations per C/C++ standard version, banning functions or constructs): Planned (M14, #496).
