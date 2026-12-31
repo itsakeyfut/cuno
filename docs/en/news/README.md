@@ -2,6 +2,8 @@
 
 cuno releases and articles, newest first.
 
+- ![cuno 0.9.0](../../../assets/news/thumbnail.svg) [cuno 0.9.0](cuno-0-9-0.md) 2026-12-31 `Release`\
+  The checks that compilers, standard libraries, sanitizers and clang-tidy already have are now available with one line in `Cuno.toml`. Runtime hardening, ThreadSanitizer and coding rules chosen by name are new. `-v` shows why a step ran, and a failure shows the command that failed.
 - ![cuno 0.8.0](../../../assets/news/thumbnail.svg) [cuno 0.8.0](cuno-0-8-0.md) 2026-12-27 `Release`\
   cuno's builds are now on a par with Ninja. I also explain why cuno does not use Ninja and has its own build engine instead. MSVC's incremental link, a choice of linker on Linux, a build progress display and builds at low priority have arrived too.
 - ![cuno's build engine and Ninja](../../../assets/news/build-engine-and-ninja/engine.svg) [cuno's build engine and Ninja](build-engine-and-ninja.md) 2026-12-25 `Article`\

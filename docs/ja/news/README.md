@@ -2,6 +2,8 @@
 
 cuno のリリースと記事です。新しいものから並べています。
 
+- ![cuno 0.9.0](../../../assets/news/thumbnail.svg) [cuno 0.9.0](cuno-0-9-0.md) 2026-12-31 `リリース`\
+  コンパイラ、標準ライブラリ、サニタイザ、clang-tidy がすでに持っている検査を、`Cuno.toml` の 1 行で使えるようになりました。実行時の強化、ThreadSanitizer、名前で選ぶコーディングルールが加わりました。`-v` で手順を実行した理由がわかり、失敗したときは失敗したコマンドが表示されます。
 - ![cuno 0.8.0](../../../assets/news/thumbnail.svg) [cuno 0.8.0](cuno-0-8-0.md) 2026-12-27 `リリース`\
   cuno のビルドが Ninja に並ぶ速さになりました。なぜ Ninja を使わず、自分のビルドエンジンを持つのかもお話しします。MSVC のインクリメンタルリンク、Linux のリンカの選択、ビルドの進み具合の表示、低い優先度でのビルドも加わりました。
 - ![cuno のビルドエンジンと Ninja](../../../assets/news/build-engine-and-ninja/engine.svg) [cuno のビルドエンジンと Ninja](build-engine-and-ninja.md) 2026-12-25 `記事`\
