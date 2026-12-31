@@ -6,7 +6,7 @@ mod support;
 
 use std::process::Command;
 
-use support::compilers::{Compiler, Language, require};
+use support::compilers::{Compiler, Language, require, require_llvm_tool};
 use support::{Project, Run};
 
 const COMPILERS: &[(&str, Compiler)] = &[
@@ -1768,5 +1768,90 @@ fn a_misspelt_key_is_an_error_in_every_file_read() {
             && err.contains("config.toml:2:1\n")
             && err.contains("did you mean `color`?"),
         "{err}"
+    );
+}
+
+/// A workspace whose member `b` holds a C++20 module interface, which cuno
+/// refuses and which enables no check, beside a member `a` with the given
+/// `[lint]`.
+fn with_unbuildable_member(lint: &str) -> Project {
+    Project::new()
+        .file("Cuno.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n")
+        .file(
+            "a/Cuno.toml",
+            &format!("[package]\nname = \"a\"\nversion = \"0.1.0\"\n\n[lint]\n{lint}\n"),
+        )
+        .file("a/src/main.cpp", "int main() { return 0; }\n")
+        .file(
+            "b/Cuno.toml",
+            "[package]\nname = \"b\"\nversion = \"0.1.0\"\n\n[lint]\npreset = \"none\"\n",
+        )
+        .file("b/src/main.cpp", "int main() { return 0; }\n")
+        .file("b/src/m.ixx", "export module m;\n")
+}
+
+/// With no check enabled, `cuno lint` in member `a` is not stopped by member
+/// `b`, which compile_commands.json cannot describe: as the build, it warns,
+/// writes the editors' files and exits 0 (`docs/en/specs/commands.md`,
+/// "`cuno lint`"; #1206).
+///
+/// Mutation: make `CompdbFor::LintNothing` return every error in
+/// `settle_compile_commands`; this test fails.
+#[test]
+fn lint_with_no_checks_warns_where_an_unchosen_member_cannot_be_described() {
+    let Some(name) = compiler() else { return };
+    let p = with_unbuildable_member("preset = \"none\"");
+    let run = cuno_in(&p, "a", &["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(
+            "warning: could not write compile_commands.json: `b`: `src/m.ixx` in `b` is a C++20 module interface"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(p.path().join("a/.clang-format").is_file(), "{}", run.stderr);
+}
+
+/// With a check enabled, clang-tidy reads compile_commands.json, so member
+/// `b`, which the file cannot describe, stops `cuno lint` in member `a`
+/// with exit code 3 (`docs/en/specs/project-layout.md`, "Target files").
+///
+/// Mutation: make `CompdbFor::Lint` warn as `LintNothing` does for another
+/// member; this test fails.
+#[test]
+fn lint_with_checks_stops_where_an_unchosen_member_cannot_be_described() {
+    let Some(name) = compiler() else { return };
+    if require_llvm_tool("clang-tidy").is_none() {
+        return;
+    }
+    let p = with_unbuildable_member("preset = \"recommended\"");
+    let run = cuno_in(&p, "a", &["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("error: `b`: `src/m.ixx` in `b` is a C++20 module interface"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// With no check enabled, a module interface in the chosen member still
+/// stops `cuno lint` with exit code 3: describing the chosen packages is
+/// lint's own planning (`docs/en/specs/project-layout.md`, "Target files").
+///
+/// Mutation: drop the `chosen` test in `CompdbFor::LintNothing`, so every
+/// member's error is a warning; this test fails.
+#[test]
+fn lint_with_no_checks_stops_on_a_chosen_package_s_module_interface() {
+    let Some(name) = compiler() else { return };
+    let p = with_unbuildable_member("preset = \"none\"");
+    let run = cuno_in(&p, "b", &["lint", "--compiler", name]);
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("error: `b`: `src/m.ixx` in `b` is a C++20 module interface"),
+        "{}",
+        run.stderr
     );
 }
