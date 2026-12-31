@@ -210,11 +210,11 @@ On 2026-12-31, coexistence with game engines (the former M13) and making games e
 
 ### Coexistence with game engines
 
-Make cuno usable without getting in the engine's way. Building and packaging are left to the engine.
+Make cuno usable without getting in the engine's way. The engine's own build and packaging are left to the engine.
 
-- Unreal Engine: use UnrealBuildTool's compile commands to make formatting, static analysis and editor completion work. Build ThirdParty libraries with the settings Unreal Engine requires
 - Godot: build GDExtension shared libraries with cuno (godot-cpp, the layout Godot reads)
 - Reason: most games are made on top of an engine. cuno does not replace the engine; it improves the experience of writing C++ inside it
+- Unreal Engine was taken out of M13 on 2026-12-31 and moved to [Future considerations](#future-considerations)
 
 ### Making games easy to start
 
@@ -222,7 +222,15 @@ Make cuno usable without getting in the engine's way. Building and packaging are
 - Recipes for libraries commonly used in games (continuing "[Recipe candidates](#recipe-candidates)" below)
 - Swapping game code without restarting (hot reload), and shader builds
 
-**Completion criteria**: in an Unreal Engine C++ project, cuno's formatting, static analysis and completion can be used without changing the engine's build, and a Godot GDExtension can be built with cuno alone and loaded by Godot. A game started from a `cuno new` template can be built, run and debugged without extra configuration.
+### Making and shipping a game
+
+- A command that makes a distributable (the executable, DLLs, assets and licenses gathered into one). Its name is decided at design time (`package` is reserved for publishing packages)
+- Windows resources (icon, version information, manifest), written in `.rc` and built into the executable (MSVC's rc.exe, clang's llvm-rc, GCC's windres)
+- A recipe for the Tracy profiler, and a setting that turns profiling on with one line in a profile
+- Builds for the browser (WebAssembly with Emscripten). Only this target is moved earlier from M14's cross-compilation
+- Reason: so that a game can be taken all the way to the people who play it with cuno. Today cuno goes as far as copying DLLs and rules' outputs next to the executable, and gathering them into something to hand out is manual work
+
+**Completion criteria**: a Godot GDExtension can be built with cuno alone and loaded by Godot. A game started from a `cuno new` template can be built, run and debugged without extra configuration, gathered into a distributable with one cuno command, and built for and run in the browser.
 
 ## M14: General C/C++ development
 
@@ -235,7 +243,7 @@ Features that make cuno usable for C/C++ development outside games.
 - Lint rules a team sets (style-guide presets, the best practices of each C/C++ edition, forbidding functions and constructs)
 - `cuno install` (what it installs is decided once the use is clear)
 - Automatic compiler installation (`cuno toolchain install`)
-- Cross-compilation (`--target` and `[target.<target>]`; Android, WebAssembly and so on). Moved earlier if exporting from Godot turns out to need it
+- Cross-compilation (`--target` and `[target.<target>]`; Android and so on; WebAssembly is moved to M13). Moved earlier if exporting from Godot turns out to need it
 
 **Completion criteria**: decided when the work starts.
 
@@ -300,6 +308,8 @@ What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#
 
 ## Future considerations
 
+- Coexistence with Unreal Engine (formatting, static analysis and editor completion over UnrealBuildTool's compile commands, and building ThirdParty libraries with the settings Unreal Engine requires). To be considered once it is clear where C++ remains in Unreal Engine 6
+  - Reason: in Unreal Engine 6, gameplay programming is reported to move from C++ to Verse, with C++ remaining in the engine's lower layers (as of 2026-12-31, not confirmed against Epic's own announcement). The C++ cuno meant to help with was that gameplay C++
 - A custom formatter (replacing clang-format)
 - A public package service (dependency management stage 3, `cuno package` / `publish`)
 - `cuno doc`
