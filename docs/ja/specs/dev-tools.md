@@ -132,7 +132,7 @@ warn = []              # 警告にするチェック
 deny = []              # エラーにするチェック
 exclude = []           # 解析しないファイル
 
-[lint.forbid]          # チームが禁止する関数とヘッダ
+[lint.disallowed]      # チームが禁止する関数とヘッダ
 functions = {}         # 関数の名前と置き換え先（例: { "std::rand" = "engine::random", "malloc" = "" }）
 headers = []           # ヘッダの名前（例: ["iostream", "thread"]）
 
@@ -202,7 +202,7 @@ headers = []           # ヘッダの名前（例: ["iostream", "thread"]）
 | `preset` | `"recommended"` | チェックの基本セット |
 | `guides` | `[]` | preset に重ねるスタイルガイド（下の「guides」） |
 | `rules` | `[]` | 守らせるコーディングルール（下の「rules」） |
-| `forbid` | `{}` | チームが禁止する関数とヘッダ（下の「forbid」） |
+| `disallowed` | `{}` | チームが禁止する関数とヘッダ（下の「disallowed」） |
 | `allow` | `[]` | 無効にするチェック |
 | `warn` | `[]` | 警告にするチェック |
 | `deny` | `[]` | エラーにするチェック |
@@ -213,7 +213,7 @@ headers = []           # ヘッダの名前（例: ["iostream", "thread"]）
 
 | 値 | 意味 |
 |---|---|
-| `none` | チェックなし。`guides`・`rules`・`forbid`・`warn`・`deny` で指定したものだけをチェックする |
+| `none` | チェックなし。`guides`・`rules`・`disallowed`・`warn`・`deny` で指定したものだけをチェックする |
 | `recommended` | バグの可能性（bugprone）、性能（performance）、モダン化（modernize の一部）など、誤検知が少ないもの。既定値 |
 | `strict` | `recommended` に加え、可読性（readability）や C++ Core Guidelines 系など厳しめのもの |
 
@@ -230,7 +230,7 @@ headers = []           # ヘッダの名前（例: ["iostream", "thread"]）
 | `performance-*` | 不要なコピー等 |
 | `modernize-*` の一部 | `use-nullptr`、`use-override`、`make-unique`、`use-emplace` など、意見が分かれないもの |
 | `readability-isolate-declaration` | 1 行に 1 宣言（`int* a, b;` 対策。cuno 既定スタイルの前提） |
-| 規格のバージョンで働く `modernize-*` | `use-starts-ends-with`・`use-std-format`・`use-std-numbers`・`use-integer-sign-comparison` は C++20 から、`use-std-print` は C++23 から働く。ソースをコンパイルする規格のバージョンが、古い書き方を置き換える手段を持つときだけ報告する |
+| 規格のバージョンで働く `modernize-*` | `use-starts-ends-with`・`use-std-numbers`・`use-integer-sign-comparison` は C++20 から、`use-std-print` は C++23 から働く。ソースをコンパイルする規格のバージョンが、古い書き方を置き換える手段を持つときだけ報告する |
 
 除外:
 
@@ -263,8 +263,8 @@ C のプロジェクトでは、C++ 専用のチェックは自動的に対象�
 規格のバージョンで働くチェックを `recommended` に入れる。
 
 - 理由: その規格で古い書き方を置き換えるためにできた書き方で、好みの問題ではない。警告なので、終了コードは変わらない。
-- どの規格のバージョンで報告するかは、clang-tidy が、ソースごとのコンパイルコマンドの規格のバージョンを見て自分で決める。cuno は規格のバージョンを見ない（C++17 では `use-starts-ends-with` も `use-std-print` も報告せず、C++20 では前者だけ、C++23 では両方を報告する。すでに含めている `use-nullptr` も、C では C23 から `NULL` と `0` を報告する。clang-tidy 22 で確認）。
-- 選んだのは、その規格のバージョンから働き、直し方がその規格で足された標準の書き方になるもの。`use-ranges`・`use-constraints`・`use-designated-initializers` は、書き方の好みが分かれるので、`strict` のまま。
+- どの規格のバージョンで報告するかは、clang-tidy が、ソースごとのコンパイルコマンドの規格のバージョンを見て自分で決める。cuno は規格のバージョンを見ない（`std::string` の `find` と `printf` は、C++17 ではどちらも報告せず、C++20 では前者だけ、C++23 では両方を報告する。`starts_with` を持つ自分の型では、`use-starts-ends-with` は C++17 でも報告する。すでに含めている `use-nullptr` も、C では C23 から `NULL` と `0` を報告する。clang-tidy 22 で確認）。
+- 選んだのは、その規格のバージョンから働き、直し方がその規格で足された標準の書き方になるもの。`use-ranges`・`use-constraints`・`use-designated-initializers` は、書き方の好みが分かれるので、`strict` のまま。`use-std-format` は、既定では `absl::StrFormat` だけを置き換え、ふつうのコードには何も報告しないので、選ばない。
 
 #### guides
 
@@ -278,14 +278,12 @@ C のプロジェクトでは、C++ 専用のチェックは自動的に対象�
 | `hicpp` | High Integrity C++ | `hicpp-*` |
 | `llvm` | LLVM Coding Standards | `llvm-*` |
 
-- ガイドのチェックは、preset のチェックと同じ優先度で扱う。`allow` / `warn` / `deny` のワイルドカードと名前が、ガイドのチェックより優先される。選んだ preset の除外（上の「除外」。`strict` の除外は `strict` のときだけ）は、ガイドのチェックにも働く。
+- ガイドのチェックは、preset のチェックと同じ優先度で扱う。`allow` / `warn` / `deny` のワイルドカードと名前が、ガイドのチェックより優先される。選んだ preset の除外（上の「除外」。`strict` の除外は `strict` のときだけ）は、ガイドのチェックにも働く。除外したチェックの別名（`bugprone-throwing-static-initialization` の別名 `cert-err58-cpp` など）も除く。
 - ガイドは `[fmt] style` を変えない。`google` や `llvm` の整形にそろえるときは、`[fmt] style` にも書く。
   - 理由: 整形は `[fmt]`、解析は `[lint]` と、1 つのことを 1 か所で決めるため。
 - ガイドの中で cuno の決まりと両立しないチェックは、ガイドから除き、その理由とともにこの仕様に書く。
 - 知らない名前はエラー（終了コード 3）で、その行と、書けるガイドの一覧を示す。同じ名前を 2 度書いても、1 度と同じ。
-- C のパッケージ（`cxx-std` がなく `c-std` だけ）の `[lint]` には、`cert` だけを書ける。ほかのガイドはエラー（終了コード 3）。
-  - 理由: ほかのガイドのチェックは C++ のもので、C のファイルでは何も確かめないまま通る。
-  - `[workspace.lint]` や `[base]` のファイルから受け継いだ `cert` 以外のガイドは、`rules` と同じくエラーにせず、C のパッケージには当てない。受け継いだ `cert` は当てる。
+- C のパッケージにも、どのガイドも書ける。C のファイルに当てはまるチェック（`cppcoreguidelines-init-variables`・`hicpp-signed-bitwise`・`cert` の C のチェックなど）だけが働く（clang-tidy 22 で確認）。
 - `[workspace.lint]` の `guides` は、メンバーの `guides` に足される。
 
 #### rules
@@ -336,19 +334,19 @@ C のプロジェクトでは、C++ 専用のチェックは自動的に対象�
 - `[workspace.lint]` の `rules` は、`deny` と同じくメンバーの `rules` に足される。
 - 確かめられるのは書き方で、設計ではない。たとえば、型が資源を RAII で持つかどうかは確かめられない。`no-owning-raw-pointers` は、`new` の結果を `gsl::owner` でない生ポインタに入れることを指摘する。
 
-#### forbid
+#### disallowed
 
-`[lint.forbid]` には、チームが禁止する関数とヘッダを書く。使っていれば、その指摘はエラー（`deny` と同じ。終了コード `1`）。
+`[lint.disallowed]` には、チームが禁止する関数とヘッダを書く。使っていれば、その指摘はエラー（`deny` と同じ。終了コード `1`）。
 
 ```toml
-[lint.forbid]
+[lint.disallowed]
 functions = { "std::rand" = "engine::random", "malloc" = "" }
 headers = ["iostream", "thread", "SDL3/SDL_opengl.h"]
 ```
 
 `functions`:
 
-- キーは関数の名前、値は代わりに使うもの（なければ `""`）。指摘は clang-tidy の `bugprone-unsafe-functions` が出す（``function 'rand' is forbidden by Cuno.toml; 'engine::random' should be used instead``。代わりがなければ ``...; it should not be used``）。
+- キーは関数の名前、値は代わりに使うもの（なければ `""`）。指摘は clang-tidy の `bugprone-unsafe-functions` が出す（``function 'rand' is disallowed by Cuno.toml; 'engine::random' should be used instead``。代わりがなければ ``...; it should not be used``）。
 - 名前は、識別子を `::` でつないだもの（先頭の `::` は書ける）。テンプレートの引数や引数の型は書けない。同じ名前のオーバーロードは、すべて指摘する。メンバー関数も `engine::Allocator::raw` のように書ける。
 - 名前は、その名前の関数にだけ一致する。ただし、`std::` で始まる名前と `::` を含まない名前は、グローバルの関数と `std::` の関数の両方に一致する（`"std::rand"` も `"rand"` も、`::rand` と `::std::rand` に一致する）。
   - 理由: 標準ライブラリによっては、`std::rand` の中身はグローバルの `::rand` で（MSVC の標準ライブラリと clang-tidy 22 で確認）、`std::rand` だけに一致させると、使っていても報告されない。
@@ -360,8 +358,8 @@ headers = ["iostream", "thread", "SDL3/SDL_opengl.h"]
 
 `headers`:
 
-- `#include <...>` で読み込むヘッダのうち、標準ライブラリと依存ライブラリ（システムヘッダとして渡すもの）のヘッダを、`#include` に書く名前で書く。`*` で複数のヘッダに一致させられる（`"SDL3/*"`）。指摘は clang-tidy の `portability-restrict-system-includes` が出す（``system include iostream not allowed``）。
-- パッケージ自身のヘッダ（`include-dirs` のものを含む）と、`""` で読み込むヘッダは禁止できない。clang-tidy がシステムヘッダの読み込みだけを調べるため（clang-tidy 22 で確認）。
+- 標準ライブラリと依存ライブラリ（システムヘッダとして渡すもの）のヘッダを、`#include` に書く名前で書く。`*` で複数のヘッダに一致させられる（`"SDL3/*"`）。指摘は clang-tidy の `portability-restrict-system-includes` が出す（``system include iostream not allowed``）。
+- 禁止できるのは、システムヘッダとして見つかるヘッダだけ。`<>` と `""` のどちらで読み込んでも同じ。パッケージ自身のヘッダ（`include-dirs` のものを含む）は禁止できない。clang-tidy が、見つかった場所がシステムヘッダのディレクトリかどうかで決めるため（clang-tidy 22 で確認）。
 - 名前は空にできず、使えるのは英数字と `/` `.` `_` `-` `+` `*` だけ。違えばエラー（終了コード 3）で、その行を示す。
 - 指摘するのは、パッケージのファイルに書いた `#include` だけ。依存ライブラリのヘッダが中で読み込むものは指摘しない。
 
@@ -370,7 +368,7 @@ headers = ["iostream", "thread", "SDL3/SDL_opengl.h"]
 - 禁止の指摘は、ルールと同じく `deny` に名前で書いたのと同じ優先度で扱う。`allow` にそのチェック（`bugprone-unsafe-functions`、`portability-restrict-system-includes`）を書いても外れない。
 - `check-options` に、`bugprone-unsafe-functions` の `CustomFunctions`、または `portability-restrict-system-includes` の `Includes` を書いたパッケージで、対応する `functions` か `headers` を書くとエラー（終了コード 3）。
   - 理由: どちらの設定が使われるかが、`Cuno.toml` から見えないため。
-- `[workspace.lint.forbid]` は、メンバーの `[lint.forbid]` に足される。同じ関数に違う代わりを書いたときは、メンバーのものを使う。
+- `[workspace.lint.disallowed]` は、メンバーの `[lint.disallowed]` に足される。同じ関数に違う代わりを書いたときは、メンバーのものを使う。
 - 生成する `.clang-tidy` にも同じ設定を書くので、エディタの clang-tidy も同じ指摘を出す。
 - C のパッケージでも書ける（どちらのチェックも C のファイルを調べる）。
 
@@ -423,10 +421,10 @@ LineThreshold = 80
 | 状況 | 終了コード |
 |---|---|
 | 指摘なし、または警告（preset のチェック・`warn`）のみ | `0` |
-| `deny` のチェック、`rules` のルール、`forbid` の禁止に該当する指摘がある | `1` |
+| `deny` のチェック、`rules` のルール、`disallowed` の禁止に該当する指摘がある | `1` |
 | clang-tidy 自身のコンパイルエラー（`clang-diagnostic-error`。標準ライブラリとの不一致（STL1000）は解析の前の確認で終了コード 3 になるので、ここには来ない） | `1` |
 
-preset とガイドに含まれるチェックは、`deny` に書くか、`rules` か `forbid` がそのチェックを使わない限り**警告**扱い。
+preset とガイドに含まれるチェックは、`deny` に書くか、`rules` か `disallowed` がそのチェックを使わない限り**警告**扱い。
 
 ## ツールのバージョン
 
@@ -434,7 +432,7 @@ clang-format / clang-tidy の最低バージョンは **17**。clang-tidy は MS
 
 - 理由: バージョンによって整形結果が変わり、手元と CI で `fmt --check` の結果が食い違うのを防ぐため。
 
-`[lint.forbid] functions` を書いたパッケージの `cuno lint` には、clang-tidy 21 以上が要る（上の「forbid」）。
+`[lint.disallowed] functions` を書いたパッケージの `cuno lint` には、clang-tidy 21 以上が要る（上の「disallowed」）。
 
 `cuno doctor` で確認する。
 
