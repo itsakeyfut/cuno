@@ -306,13 +306,15 @@ fn rules_fail_lint_on_every_compiler() {
 /// `double` literal (`no-double-promotion`), a `std::vector` taken by value
 /// (`no-needless-copies`), and `int` put into a `short` and into a
 /// `uint8_t` (`no-narrowing`). A `constexpr` global and a function's local
-/// static are not global constructors, and a flag that turns warnings off
+/// static are not global constructors, nor is the registration of cuno's
+/// own tests and benchmarks, and a flag that turns warnings off
 /// does not hide `no-double-promotion`, written after a rule that needs no
 /// warning (`dev-tools.md`, "rules").
 ///
 /// Mutations, each failing this test:
 /// - leave `-Wglobal-constructors` out of clang-tidy's arguments
 /// - give `no-global-constructors` `-Wexit-time-destructors` as well
+/// - drop the pragmas around `CUNO_TEST_REGISTER` or `CUNO_BENCH_REGISTER`
 /// - leave `-Wimplicit-int-conversion` out of `no-narrowing`
 /// - choose the copy without `-w` and `/w` by `no-unsafe-buffers` alone,
 ///   by the first rule alone, or only when every rule needs a warning
@@ -365,6 +367,23 @@ fn game_rules_fail_lint_on_every_compiler() {
         )
         .cuno(&["lint", "--compiler", name]);
         assert_eq!(constant.code, Some(0), "{name}: {}", constant.stderr);
+        // cuno's own tests and benchmarks register themselves with a
+        // global the rule would report at the user's line.
+        let tested = project(
+            "\"no-global-constructors\"",
+            "",
+            "int main() { return 0; }\n",
+        )
+        .file(
+            "tests/t.cpp",
+            "#include <cuno/test.h>\ncuno_test(\"one\") { cuno_check(true); }\n",
+        )
+        .file(
+            "benches/b.cpp",
+            "#include <cuno/bench.h>\ncuno_bench(\"one\") {}\n",
+        )
+        .cuno(&["lint", "--compiler", name]);
+        assert_eq!(tested.code, Some(0), "{name}: {}", tested.stderr);
         // A flag that turns every warning off stays in the build alone.
         let off = if matches!(name, "msvc" | "clang-cl") {
             "/w"
