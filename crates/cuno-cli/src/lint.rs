@@ -397,7 +397,7 @@ impl CunoError for ScratchError {
 mod tests {
     use super::*;
 
-    /// The copy clang-tidy reads for `no-unsafe-buffers` loses the flags that
+    /// The copy clang-tidy reads for a rule that is a warning loses the flags that
     /// turn every warning off, from every command, and keeps every other
     /// argument and field; text that is not a compile database is kept as
     /// it is (`docs/en/specs/dev-tools.md`, "rules").

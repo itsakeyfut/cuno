@@ -303,19 +303,24 @@ The checks that depend on the standard version are in `recommended`.
 | `modern-syntax` | Use `nullptr`, `override` and `using` | `modernize-use-nullptr`, `modernize-use-override`, `modernize-use-using` | C++ |
 | `no-unsafe-functions` | No unsafe standard functions (`strcpy`, `strcat`, `gets` and the like) | `bugprone-unsafe-functions`, `clang-analyzer-security.insecureAPI.strcpy` | C and C++ |
 | `no-unsafe-buffers` | No subscripts or pointer arithmetic on raw buffers | clang's warning `-Wunsafe-buffer-usage` (`clang-diagnostic-unsafe-buffer-usage`) | C and C++ |
-| `no-global-constructors` | No global variables that run code at start-up or exit (those with a constructor or a destructor) | clang's warnings `-Wglobal-constructors`, `-Wexit-time-destructors` | C++ |
+| `no-global-constructors` | No global variables that run code at start-up or exit (those with a constructor or a destructor, and those initialized by a function call) | clang's warning `-Wglobal-constructors` | C++ |
 | `no-double-promotion` | No implicit promotion of `float` to `double` | clang's warning `-Wdouble-promotion` | C and C++ |
 | `no-needless-copies` | No copies of parameters, loop variables or local variables where a reference would do | `performance-unnecessary-value-param`, `performance-for-range-copy`, `performance-unnecessary-copy-initialization` | C++ |
-| `no-narrowing` | No implicit conversions that may truncate a value | `bugprone-narrowing-conversions` | C and C++ |
+| `no-narrowing` | No implicit conversions that may truncate a value | `bugprone-narrowing-conversions`, clang's warnings `-Wimplicit-int-conversion`, `-Wshorten-64-to-32` | C and C++ |
 
 - `no-c-casts` uses `google-readability-casting`. It does not use `cppcoreguidelines-pro-type-cstyle-cast`.
   - Reason: `cppcoreguidelines-pro-type-cstyle-cast` does not report numeric casts (`(int)d`). With both checks, the same cast gets two overlapping fixes, and `--fix` applies neither (seen with clang-tidy 22).
   - `google-readability-casting` does not report casts to `void` (`(void)x`), casts inside `extern "C"`, or casts written in a macro either. `no-c-arrays` does not report arrays inside `extern "C"` either.
 - `no-unsafe-functions` uses two checks because `bugprone-unsafe-functions` reports `gets` and the like but not `strcpy` and `strcat` (seen with clang-tidy 18 and 22).
-- `no-global-constructors` and `no-double-promotion` are rules for game and engine code.
+- `no-global-constructors`, `no-double-promotion`, `no-needless-copies` and `no-narrowing` are rules for game and engine code.
   - Reason: the constructors of global variables run before `main`, in an order that is not defined across files, and their destructors run at exit. An engine decides the order of initialization and shutdown itself. Games compute in `float`, so an implicit conversion to `double`, as in `v * 1.5`, slows the computation down without anyone noticing.
-  - A global variable initialized to a constant with `constexpr` or `constinit` does not get a `no-global-constructors` finding.
-- Rules are checked only inside `cuno lint` (clang-tidy). Build flags are not changed. The rules that use compiler warnings (`no-unsafe-buffers`, `no-global-constructors`, `no-double-promotion`) too are checked by giving clang-tidy those warnings, so they work for a package built with MSVC or GCC.
+  - A global variable initialized with `constexpr`, and one initialized with `constinit` whose destructor does nothing, do not get a `no-global-constructors` finding. Even with `constinit`, a type whose destructor runs code (such as `std::string`) gets one.
+  - A `static` variable inside a function does not get a finding.
+    - Reason: it is made when its function is first called, so the engine can decide the order things are made in. It is also the usual way to avoid problems with the order of initialization.
+  - `no-needless-copies` reports only types whose copy runs code (such as `std::string` and `std::vector`). A type that is copied as a plain copy of its memory, such as a matrix holding only an array of `float`, is not reported however large it is, because clang-tidy's checks decide so (seen with clang-tidy 22).
+  - `no-narrowing` may report a conversion to a signed type, such as `int` to `short`, twice: from `bugprone-narrowing-conversions` and from clang's warning.
+    - Reason: `bugprone-narrowing-conversions` does not report a conversion to an unsigned type, such as `int` to `uint8_t`. clang's warnings report it (seen with clang-tidy 22).
+- Rules are checked only inside `cuno lint` (clang-tidy). Build flags are not changed. The rules that use compiler warnings (`no-unsafe-buffers`, `no-global-constructors`, `no-double-promotion`, `no-narrowing`) too are checked by giving clang-tidy those warnings, so they work for a package built with MSVC or GCC.
   - Reason: if a lint setting changed the result of a build, the same `Cuno.toml` would build differently per compiler. `warnings` and `warnings-as-errors` stay settings of `[build]`.
   - When a rule that uses compiler warnings is written, the flags that silence every warning (`-w`, `/w`, `/W0`) are removed from the `compile_commands.json` that clang-tidy reads. They are not removed from the build.
     - Reason: with those flags, adding `-Wunsafe-buffer-usage` or the like after them reports nothing, and the rule would pass while checking nothing.

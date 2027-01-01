@@ -303,19 +303,24 @@ C のプロジェクトでは、C++ 専用のチェックは自動的に対象�
 | `modern-syntax` | `nullptr`・`override`・`using` を使う | `modernize-use-nullptr`、`modernize-use-override`、`modernize-use-using` | C++ |
 | `no-unsafe-functions` | 安全でない標準関数（`strcpy`・`strcat`・`gets` など）を使わない | `bugprone-unsafe-functions`、`clang-analyzer-security.insecureAPI.strcpy` | C と C++ |
 | `no-unsafe-buffers` | 生のバッファへの添字やポインタの演算を使わない | clang の警告 `-Wunsafe-buffer-usage`（`clang-diagnostic-unsafe-buffer-usage`） | C と C++ |
-| `no-global-constructors` | 起動時や終了時にコードが走るグローバル変数（コンストラクタかデストラクタを持つもの）を使わない | clang の警告 `-Wglobal-constructors`、`-Wexit-time-destructors` | C++ |
+| `no-global-constructors` | 起動時や終了時にコードが走るグローバル変数（コンストラクタやデストラクタを持つもの、関数の呼び出しで初期化するもの）を使わない | clang の警告 `-Wglobal-constructors` | C++ |
 | `no-double-promotion` | `float` を暗黙に `double` にしない | clang の警告 `-Wdouble-promotion` | C と C++ |
 | `no-needless-copies` | 参照で済む引数・ループ変数・ローカル変数をコピーしない | `performance-unnecessary-value-param`、`performance-for-range-copy`、`performance-unnecessary-copy-initialization` | C++ |
-| `no-narrowing` | 値が切り捨てられうる暗黙の変換をしない | `bugprone-narrowing-conversions` | C と C++ |
+| `no-narrowing` | 値が切り捨てられうる暗黙の変換をしない | `bugprone-narrowing-conversions`、clang の警告 `-Wimplicit-int-conversion`、`-Wshorten-64-to-32` | C と C++ |
 
 - `no-c-casts` は `google-readability-casting` を使う。`cppcoreguidelines-pro-type-cstyle-cast` は使わない。
   - 理由: `cppcoreguidelines-pro-type-cstyle-cast` は数値のキャスト（`(int)d`）を報告しない。両方を使うと、同じキャストに 2 つの直し方が重なり、`--fix` がどちらも直さない（clang-tidy 22 で確認）。
   - `google-readability-casting` も、`void` へのキャスト（`(void)x`）、`extern "C"` の中、マクロで書いたキャストは報告しない。`no-c-arrays` も `extern "C"` の中の配列は報告しない。
 - `no-unsafe-functions` に 2 つのチェックを使うのは、`bugprone-unsafe-functions` が `gets` などを報告し、`strcpy` と `strcat` を報告しないため（clang-tidy 18 と 22 で確認）。
-- `no-global-constructors` と `no-double-promotion` は、ゲームとエンジンのコード向けのルール。
+- `no-global-constructors`・`no-double-promotion`・`no-needless-copies`・`no-narrowing` は、ゲームとエンジンのコード向けのルール。
   - 理由: グローバル変数のコンストラクタは `main` の前に、ファイルをまたいで決まらない順で走り、デストラクタは終了時に走る。エンジンは、初期化と終了の順を自分で決める。ゲームは `float` で計算するので、`v * 1.5` のような暗黙の `double` への変換は、気づかないまま計算を遅くする。
-  - `constexpr` や `constinit` で定数に初期化されるグローバル変数は、`no-global-constructors` の指摘を受けない。
-- ルールは `cuno lint`（clang-tidy）の中だけで確かめる。ビルドのフラグは変えない。コンパイラの警告を使うルール（`no-unsafe-buffers`・`no-global-constructors`・`no-double-promotion`）も、clang-tidy にその警告を渡して確かめるので、MSVC や GCC でビルドするパッケージでも効く。
+  - `constexpr` で初期化されるグローバル変数と、`constinit` で初期化され、何もしないデストラクタを持つグローバル変数は、`no-global-constructors` の指摘を受けない。`constinit` でも、デストラクタがコードを実行する型（`std::string` など）は指摘を受ける。
+  - 関数の中の `static` 変数は指摘を受けない。
+    - 理由: 関数が初めて呼ばれたときに作られるので、作られる順番をエンジンが決められる。初期化の順番の問題を避けるための、普通の書き方でもある。
+  - `no-needless-copies` が指摘するのは、コピーにコードが走る型（`std::string`・`std::vector` など）だけ。`float` の配列だけを持つ行列のように、メモリの写しだけでコピーできる型は、大きくても指摘しない。clang-tidy のチェックがそう決めているため（clang-tidy 22 で確認）。
+  - `no-narrowing` は、`int` から `short` のように符号付きの型への変換を、`bugprone-narrowing-conversions` と clang の警告の 2 つから指摘することがある。
+    - 理由: `bugprone-narrowing-conversions` は、`int` から `uint8_t` のような符号なしの型への変換を指摘しない。clang の警告がそれを指摘する（clang-tidy 22 で確認）。
+- ルールは `cuno lint`（clang-tidy）の中だけで確かめる。ビルドのフラグは変えない。コンパイラの警告を使うルール（`no-unsafe-buffers`・`no-global-constructors`・`no-double-promotion`・`no-narrowing`）も、clang-tidy にその警告を渡して確かめるので、MSVC や GCC でビルドするパッケージでも効く。
   - 理由: lint の設定がビルドの結果を変えると、同じ `Cuno.toml` のビルドがコンパイラごとに違う結果になる。`warnings` と `warnings-as-errors` は `[build]` の設定のまま。
   - コンパイラの警告を使うルールを書いたときは、clang-tidy が読む `compile_commands.json` から、すべての警告を消すフラグ（`-w`、`/w`、`/W0`）を除く。ビルドは除かない。
     - 理由: その後に `-Wunsafe-buffer-usage` などを足しても、警告は出ず、ルールは何も確かめないまま通る。

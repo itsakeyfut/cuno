@@ -57,8 +57,8 @@ const STRICT: &[&str] = &[
 const NO_OP_CHECK: &str = "objc-dealloc-in-category";
 
 /// The clang-tidy checks that check `rule` (`docs/en/specs/dev-tools.md`,
-/// "rules"). `no-unsafe-buffers` is clang's warning, which clang-tidy
-/// reports once given `-Wunsafe-buffer-usage` ([`extra_args`]).
+/// "rules"). A `clang-diagnostic-*` check is a compiler warning, which
+/// clang-tidy reports only once given its `-W` flag ([`rule_warnings`]).
 pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
     match rule {
         LintRule::NoOwningRawPointers => &["cppcoreguidelines-owning-memory"],
@@ -81,17 +81,23 @@ pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
             "clang-analyzer-security.insecureAPI.strcpy",
         ],
         LintRule::NoUnsafeBuffers => &["clang-diagnostic-unsafe-buffer-usage"],
-        LintRule::NoGlobalConstructors => &[
-            "clang-diagnostic-global-constructors",
-            "clang-diagnostic-exit-time-destructors",
-        ],
+        // Not `-Wexit-time-destructors`, which also reports a function's
+        // local static: that is how an engine chooses its own order of
+        // initialisation (`dev-tools.md`, "rules").
+        LintRule::NoGlobalConstructors => &["clang-diagnostic-global-constructors"],
         LintRule::NoDoublePromotion => &["clang-diagnostic-double-promotion"],
         LintRule::NoNeedlessCopies => &[
             "performance-unnecessary-value-param",
             "performance-for-range-copy",
             "performance-unnecessary-copy-initialization",
         ],
-        LintRule::NoNarrowing => &["bugprone-narrowing-conversions"],
+        // The check misses conversions to unsigned types (`int` to
+        // `uint8_t`), which clang's warnings report.
+        LintRule::NoNarrowing => &[
+            "bugprone-narrowing-conversions",
+            "clang-diagnostic-implicit-int-conversion",
+            "clang-diagnostic-shorten-64-to-32",
+        ],
     }
 }
 
@@ -102,8 +108,9 @@ pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
 pub fn rule_warnings(rule: LintRule) -> &'static [&'static str] {
     match rule {
         LintRule::NoUnsafeBuffers => &["-Wunsafe-buffer-usage"],
-        LintRule::NoGlobalConstructors => &["-Wglobal-constructors", "-Wexit-time-destructors"],
+        LintRule::NoGlobalConstructors => &["-Wglobal-constructors"],
         LintRule::NoDoublePromotion => &["-Wdouble-promotion"],
+        LintRule::NoNarrowing => &["-Wimplicit-int-conversion", "-Wshorten-64-to-32"],
         LintRule::NoOwningRawPointers
         | LintRule::NoMalloc
         | LintRule::SmartPointerFactories
@@ -112,8 +119,7 @@ pub fn rule_warnings(rule: LintRule) -> &'static [&'static str] {
         | LintRule::NoPointerArithmetic
         | LintRule::ModernSyntax
         | LintRule::NoUnsafeFunctions
-        | LintRule::NoNeedlessCopies
-        | LintRule::NoNarrowing => &[],
+        | LintRule::NoNeedlessCopies => &[],
     }
 }
 
@@ -1080,10 +1086,7 @@ Diagnostics:
             (
                 "no-global-constructors",
                 true,
-                &[
-                    "clang-diagnostic-global-constructors",
-                    "clang-diagnostic-exit-time-destructors",
-                ],
+                &["clang-diagnostic-global-constructors"],
             ),
             (
                 "no-double-promotion",
@@ -1099,7 +1102,15 @@ Diagnostics:
                     "performance-unnecessary-copy-initialization",
                 ],
             ),
-            ("no-narrowing", false, &["bugprone-narrowing-conversions"]),
+            (
+                "no-narrowing",
+                false,
+                &[
+                    "bugprone-narrowing-conversions",
+                    "clang-diagnostic-implicit-int-conversion",
+                    "clang-diagnostic-shorten-64-to-32",
+                ],
+            ),
         ];
         assert_eq!(LintRule::ALL.len(), table.len());
         for (name, cxx_only, checks) in table {
@@ -1155,7 +1166,7 @@ Diagnostics:
     /// often the rule stands (`dev-tools.md`, "rules").
     ///
     /// Mutations, each failing this test:
-    /// - drop `-Wexit-time-destructors` from `no-global-constructors`
+    /// - drop `-Wshorten-64-to-32` from `no-narrowing`
     /// - return no warning for `no-double-promotion`
     /// - give a warning to a rule with no `clang-diagnostic-*` check
     /// - push a warning each time its rule stands
@@ -1171,20 +1182,20 @@ Diagnostics:
             assert_eq!(warnings, diagnostics, "{rule:?}");
         }
         let both = lint(
-            "[lint]\npreset = \"none\"\nrules = [\"no-global-constructors\", \"no-double-promotion\", \"no-global-constructors\"]\n",
+            "[lint]\npreset = \"none\"\nrules = [\"no-narrowing\", \"no-double-promotion\", \"no-narrowing\"]\n",
         );
         assert_eq!(
             extra_args(&both, HostOs::Windows),
             [
-                "-Wglobal-constructors",
-                "-Wexit-time-destructors",
+                "-Wimplicit-int-conversion",
+                "-Wshorten-64-to-32",
                 "-Wdouble-promotion"
             ]
         );
         let file = clang_tidy_file(&both, HostOs::Linux);
         assert!(
             file.contains(
-                "ExtraArgs: ['-Wglobal-constructors', '-Wexit-time-destructors', '-Wdouble-promotion']\n"
+                "ExtraArgs: ['-Wimplicit-int-conversion', '-Wshorten-64-to-32', '-Wdouble-promotion']\n"
             ),
             "{file}"
         );
