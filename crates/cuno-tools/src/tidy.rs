@@ -58,7 +58,7 @@ const NO_OP_CHECK: &str = "objc-dealloc-in-category";
 
 /// The clang-tidy checks that check `rule` (`docs/en/specs/dev-tools.md`,
 /// "rules"). A `clang-diagnostic-*` check is a compiler warning, which
-/// clang-tidy reports only once given its `-W` flag ([`rule_warnings`]).
+/// clang-tidy reports only once given its `-W` flag ([`rule_warning_flags`]).
 pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
     match rule {
         LintRule::NoOwningRawPointers => &["cppcoreguidelines-owning-memory"],
@@ -105,7 +105,7 @@ pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
 /// `clang-diagnostic-*` checks have something to report. A rule with any
 /// also needs the warning-silencing flags kept out of what clang-tidy reads
 /// (`docs/en/specs/dev-tools.md`, "rules").
-pub fn rule_warnings(rule: LintRule) -> &'static [&'static str] {
+pub fn rule_warning_flags(rule: LintRule) -> &'static [&'static str] {
     match rule {
         LintRule::NoUnsafeBuffers => &["-Wunsafe-buffer-usage"],
         LintRule::NoGlobalConstructors => &["-Wglobal-constructors"],
@@ -136,7 +136,7 @@ pub fn extra_args(lint: &Lint, host: HostOs) -> Vec<&'static str> {
         args.extend(["-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"]);
     }
     for rule in &lint.rules {
-        for warning in rule_warnings(*rule) {
+        for warning in rule_warning_flags(*rule) {
             // A rule may stand twice, from the workspace and from the member.
             if !args.contains(warning) {
                 args.push(warning);
@@ -1182,16 +1182,30 @@ Diagnostics:
     /// - return no warning for `no-double-promotion`
     /// - give a warning to a rule with no `clang-diagnostic-*` check
     /// - push a warning each time its rule stands
+    /// - add the no-op check only for `no-unsafe-buffers`, or also for a
+    ///   rule with a check that is not a warning
     #[test]
-    fn a_rule_that_is_a_warning_gives_clang_tidy_that_warning() {
+    fn a_rule_checked_by_a_compiler_warning_passes_it_to_clang_tidy() {
         for rule in LintRule::ALL.iter().map(|(r, _)| *r) {
             let diagnostics: Vec<&str> = (rule_checks(rule).iter())
                 .filter_map(|c| c.strip_prefix("clang-diagnostic-"))
                 .collect();
-            let warnings: Vec<&str> = (rule_warnings(rule).iter())
+            let warnings: Vec<&str> = (rule_warning_flags(rule).iter())
                 .map(|w| w.strip_prefix("-W").unwrap_or(w))
                 .collect();
             assert_eq!(warnings, diagnostics, "{rule:?}");
+            // Alone under `preset = "none"`, a rule that is only compiler
+            // warnings keeps clang-tidy running with the no-op check.
+            let alone = clang_tidy_config(&lint(&format!(
+                "[lint]\npreset = \"none\"\nrules = [\"{}\"]\n",
+                rule.as_str()
+            )));
+            let only_warnings = diagnostics.len() == rule_checks(rule).len();
+            assert_eq!(
+                judge(&alone, NO_OP_CHECK),
+                (only_warnings, false),
+                "{rule:?}"
+            );
         }
         let both = lint(
             "[lint]\npreset = \"none\"\nrules = [\"no-narrowing\", \"no-double-promotion\", \"no-narrowing\"]\n",
