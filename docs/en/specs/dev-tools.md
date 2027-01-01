@@ -230,7 +230,7 @@ Check names are clang-tidy group names.
 | `performance-*` | Unnecessary copies, etc. |
 | Part of `modernize-*` | Uncontroversial ones such as `use-nullptr`, `use-override`, `make-unique`, `use-emplace` |
 | `readability-isolate-declaration` | One declaration per line (countermeasure for `int* a, b;`; a premise of the cuno default style) |
-| `modernize-*` checks that depend on the standard version | `use-starts-ends-with`, `use-std-numbers` and `use-integer-sign-comparison` act from C++20, and `use-std-print` from C++23. They report only when the standard version a source is compiled with provides the means to replace the older way of writing |
+| `modernize-*` checks that depend on the standard version | `use-starts-ends-with`, `use-std-numbers` and `use-integer-sign-comparison` act from C++20, and `use-std-print` from C++23. For the standard library's types, they report only when the standard version a source is compiled with provides the means to replace the older way of writing (for one's own types, see the paragraph below) |
 
 Excluded:
 
@@ -311,13 +311,13 @@ The checks that depend on the standard version are in `recommended`.
   - `google-readability-casting` does not report casts to `void` (`(void)x`), casts inside `extern "C"`, or casts written in a macro either. `no-c-arrays` does not report arrays inside `extern "C"` either.
 - `no-unsafe-functions` uses two checks because `bugprone-unsafe-functions` reports `gets` and the like but not `strcpy` and `strcat` (seen with clang-tidy 18 and 22).
 - `no-global-constructors`, `no-double-promotion`, `no-needless-copies` and `no-narrowing` are rules for game and engine code.
-  - Reason: the constructors of global variables run before `main`, in an order that is not defined across files, and their destructors run at exit. An engine decides the order of initialization and shutdown itself. Games compute in `float`, so an implicit conversion to `double`, as in `v * 1.5`, slows the computation down without anyone noticing.
-  - A global variable initialized with `constexpr`, and one initialized with `constinit` whose destructor does nothing, do not get a `no-global-constructors` finding. Even with `constinit`, a type whose destructor runs code (such as `std::string`) gets one.
+  - Reason: the constructors of global variables run before `main`, in an order that is not defined across files, and their destructors run at exit. An engine decides the order of initialization and shutdown itself. Games compute in `float`, so an implicit conversion to `double`, as in `v * 1.5`, slows the computation down without anyone noticing. In code that runs every frame, needless copies of parameters and loop variables also spend time unnoticed, and a conversion to a `uint8_t` or `uint16_t` that packs a colour or an index silently cuts the value.
+  - A global variable initialized with `constexpr`, and one initialized with `constinit` whose type has a trivial destructor (made by the compiler, doing nothing), do not get a `no-global-constructors` finding. Even with `constinit`, a global variable of a type whose destructor runs code (such as `std::string`) gets one.
   - A `static` variable inside a function does not get a finding.
     - Reason: it is made when its function is first called, so the engine can decide the order things are made in. It is also the usual way to avoid problems with the order of initialization.
   - `no-needless-copies` reports only types whose copy runs code (such as `std::string` and `std::vector`). A type that is copied as a plain copy of its memory, such as a matrix holding only an array of `float`, is not reported however large it is, because clang-tidy's checks decide so (seen with clang-tidy 22).
   - `no-narrowing` may report a conversion to a signed type, such as `int` to `short`, twice: from `bugprone-narrowing-conversions` and from clang's warning.
-    - Reason: `bugprone-narrowing-conversions` does not report a conversion to an unsigned type, such as `int` to `uint8_t`. clang's warnings report it (seen with clang-tidy 22).
+    - Reason: `bugprone-narrowing-conversions` does not report a conversion to an unsigned type, such as `int` to `uint8_t`. `-Wimplicit-int-conversion` reports it, and a conversion from 64 to 32 bits, such as `long long` to `unsigned`, is reported by `-Wshorten-64-to-32` (seen with clang-tidy 22).
 - Rules are checked only inside `cuno lint` (clang-tidy). Build flags are not changed. The rules that use compiler warnings (`no-unsafe-buffers`, `no-global-constructors`, `no-double-promotion`, `no-narrowing`) too are checked by giving clang-tidy those warnings, so they work for a package built with MSVC or GCC.
   - Reason: if a lint setting changed the result of a build, the same `Cuno.toml` would build differently per compiler. `warnings` and `warnings-as-errors` stay settings of `[build]`.
   - When a rule that uses compiler warnings is written, the flags that silence every warning (`-w`, `/w`, `/W0`) are removed from the `compile_commands.json` that clang-tidy reads. They are not removed from the build.
@@ -352,7 +352,7 @@ headers = ["iostream", "thread", "SDL3/SDL_opengl.h"]
   - Reason: in some standard libraries, `std::rand` is the global `::rand` underneath (seen with MSVC's standard library and clang-tidy 22), so matching only `std::rand` would leave a use unreported.
 - A value cannot contain control characters, `,`, `;` or `'` (they are separators in clang-tidy's configuration). A name not of the form above, or a value containing these characters, is an error (exit code 3) that shows its line.
 - In a package that writes `functions`, every `bugprone-unsafe-functions` finding is an error. The findings for unsafe standard functions such as `gets`, which were warnings under `recommended`, become errors too.
-  - Reason: in clang-tidy, the findings of one check are either all warnings or all errors. Suppressing the findings for standard functions would make those warnings disappear without anyone noticing.
+  - Reason: in clang-tidy, the findings of one check are either all warnings or all errors. Setting `bugprone-unsafe-functions` not to report the standard functions would make the warnings for `gets` and the like, shown under `recommended`, disappear without anyone noticing.
 - clang-tidy 21 or later is required. Writing `functions` with an older clang-tidy is an error (exit code 3).
   - Reason: the setting that adds functions exists from clang-tidy 20, and matching member functions from 21 (LLVM release notes). An older clang-tidy silently ignores settings it does not know, so the forbidding would pass while checking nothing.
 

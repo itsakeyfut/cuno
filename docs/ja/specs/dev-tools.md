@@ -230,7 +230,7 @@ headers = []           # ヘッダの名前（例: ["iostream", "thread"]）
 | `performance-*` | 不要なコピー等 |
 | `modernize-*` の一部 | `use-nullptr`、`use-override`、`make-unique`、`use-emplace` など、意見が分かれないもの |
 | `readability-isolate-declaration` | 1 行に 1 宣言（`int* a, b;` 対策。cuno 既定スタイルの前提） |
-| 規格のバージョンで働く `modernize-*` | `use-starts-ends-with`・`use-std-numbers`・`use-integer-sign-comparison` は C++20 から、`use-std-print` は C++23 から働く。ソースをコンパイルする規格のバージョンが、古い書き方を置き換える手段を持つときだけ報告する |
+| 規格のバージョンで働く `modernize-*` | `use-starts-ends-with`・`use-std-numbers`・`use-integer-sign-comparison` は C++20 から、`use-std-print` は C++23 から働く。標準ライブラリの型には、ソースをコンパイルする規格のバージョンが、古い書き方を置き換える手段を持つときだけ報告する（自分の型については下の段落） |
 
 除外:
 
@@ -311,13 +311,13 @@ C のプロジェクトでは、C++ 専用のチェックは自動的に対象�
   - `google-readability-casting` も、`void` へのキャスト（`(void)x`）、`extern "C"` の中、マクロで書いたキャストは報告しない。`no-c-arrays` も `extern "C"` の中の配列は報告しない。
 - `no-unsafe-functions` に 2 つのチェックを使うのは、`bugprone-unsafe-functions` が `gets` などを報告し、`strcpy` と `strcat` を報告しないため（clang-tidy 18 と 22 で確認）。
 - `no-global-constructors`・`no-double-promotion`・`no-needless-copies`・`no-narrowing` は、ゲームとエンジンのコード向けのルール。
-  - 理由: グローバル変数のコンストラクタは `main` の前に、ファイルをまたいで決まらない順で走り、デストラクタは終了時に走る。エンジンは、初期化と終了の順を自分で決める。ゲームは `float` で計算するので、`v * 1.5` のような暗黙の `double` への変換は、気づかないまま計算を遅くする。
-  - `constexpr` で初期化されるグローバル変数と、`constinit` で初期化され、何もしないデストラクタを持つグローバル変数は、`no-global-constructors` の指摘を受けない。`constinit` でも、デストラクタがコードを実行する型（`std::string` など）は指摘を受ける。
+  - 理由: グローバル変数のコンストラクタは `main` の前に、ファイルをまたいで決まらない順で走り、デストラクタは終了時に走る。エンジンは、初期化と終了の順を自分で決める。ゲームは `float` で計算するので、`v * 1.5` のような暗黙の `double` への変換は、気づかないまま計算を遅くする。毎フレーム走るコードでは、引数やループ変数の無駄なコピーも気づかないまま時間を使い、色や添字を詰めた `uint8_t` や `uint16_t` への変換では、値が黙って切り捨てられる。
+  - `constexpr` で初期化されるグローバル変数と、`constinit` で初期化され、型のデストラクタが自明な（コンパイラが作り、何もしない）グローバル変数は、`no-global-constructors` の指摘を受けない。`constinit` でも、デストラクタがコードを実行する型（`std::string` など）のグローバル変数は指摘を受ける。
   - 関数の中の `static` 変数は指摘を受けない。
     - 理由: 関数が初めて呼ばれたときに作られるので、作られる順番をエンジンが決められる。初期化の順番の問題を避けるための、普通の書き方でもある。
   - `no-needless-copies` が指摘するのは、コピーにコードが走る型（`std::string`・`std::vector` など）だけ。`float` の配列だけを持つ行列のように、メモリの写しだけでコピーできる型は、大きくても指摘しない。clang-tidy のチェックがそう決めているため（clang-tidy 22 で確認）。
   - `no-narrowing` は、`int` から `short` のように符号付きの型への変換を、`bugprone-narrowing-conversions` と clang の警告の 2 つから指摘することがある。
-    - 理由: `bugprone-narrowing-conversions` は、`int` から `uint8_t` のような符号なしの型への変換を指摘しない。clang の警告がそれを指摘する（clang-tidy 22 で確認）。
+    - 理由: `bugprone-narrowing-conversions` は、`int` から `uint8_t` のような符号なしの型への変換を指摘しない。`-Wimplicit-int-conversion` がそれを指摘し、`long long` から `unsigned` のような 64 ビットから 32 ビットへの変換は `-Wshorten-64-to-32` が指摘する（clang-tidy 22 で確認）。
 - ルールは `cuno lint`（clang-tidy）の中だけで確かめる。ビルドのフラグは変えない。コンパイラの警告を使うルール（`no-unsafe-buffers`・`no-global-constructors`・`no-double-promotion`・`no-narrowing`）も、clang-tidy にその警告を渡して確かめるので、MSVC や GCC でビルドするパッケージでも効く。
   - 理由: lint の設定がビルドの結果を変えると、同じ `Cuno.toml` のビルドがコンパイラごとに違う結果になる。`warnings` と `warnings-as-errors` は `[build]` の設定のまま。
   - コンパイラの警告を使うルールを書いたときは、clang-tidy が読む `compile_commands.json` から、すべての警告を消すフラグ（`-w`、`/w`、`/W0`）を除く。ビルドは除かない。
@@ -352,7 +352,7 @@ headers = ["iostream", "thread", "SDL3/SDL_opengl.h"]
   - 理由: 標準ライブラリによっては、`std::rand` の中身はグローバルの `::rand` で（MSVC の標準ライブラリと clang-tidy 22 で確認）、`std::rand` だけに一致させると、使っていても報告されない。
 - 値には、制御文字と `,`・`;`・`'` を書けない（clang-tidy の設定の区切りになるため）。名前が上の形でないとき、または値にこれらの文字を含むときはエラー（終了コード 3）で、その行を示す。
 - `functions` を書いたパッケージでは、`bugprone-unsafe-functions` の指摘はすべてエラーになる。`recommended` では警告だった、`gets` などの安全でない標準関数の指摘もエラーになる。
-  - 理由: clang-tidy では、1 つのチェックの指摘は、すべて警告かすべてエラーのどちらかになる。標準関数の指摘を出さないようにすると、気づかないまま警告が消える。
+  - 理由: clang-tidy では、1 つのチェックの指摘は、すべて警告かすべてエラーのどちらかになる。`bugprone-unsafe-functions` に標準関数を報告させない設定にすると、`recommended` で出ていた `gets` などの警告が、気づかないまま消える。
 - clang-tidy 21 以上が要る。それより古い clang-tidy で `functions` を書いていれば、エラー（終了コード 3）。
   - 理由: 関数を足す設定は clang-tidy 20 から、メンバー関数に一致させるのは 21 から（LLVM のリリースノート）。古い clang-tidy は知らない設定を黙って無視するので、禁止が何も確かめないまま通る。
 
