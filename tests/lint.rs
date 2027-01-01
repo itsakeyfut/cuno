@@ -301,6 +301,85 @@ fn rules_fail_lint_on_every_compiler() {
     }
 }
 
+/// The rules for game and engine code fail `cuno lint` on every compiler
+/// here: a global `std::string` (`no-global-constructors`), `float` times a
+/// `double` literal (`no-double-promotion`), a `std::vector` taken by value
+/// (`no-needless-copies`) and `int` put into a `short` (`no-narrowing`). A
+/// `constexpr` global is not a global constructor, and a flag that turns
+/// warnings off does not hide `no-double-promotion` alone
+/// (`dev-tools.md`, "rules").
+///
+/// Mutations, each failing this test:
+/// - leave `-Wglobal-constructors` out of clang-tidy's arguments
+/// - choose the copy without `-w` and `/w` by `no-unsafe-buffers` alone
+/// - put a rule's checks in `warn`
+#[test]
+fn game_rules_fail_lint_on_every_compiler() {
+    for name in compilers() {
+        let project = |rules: &str, flags: &str, source: &str| {
+            Project::new()
+                .file(
+                    "Cuno.toml",
+                    &format!("{MANIFEST}[lint]\npreset = \"none\"\nrules = [{rules}]\n{flags}"),
+                )
+                .file("src/main.cpp", source)
+        };
+        let source = "#include <string>\n\
+             #include <vector>\n\
+             std::string title = \"game\";\n\
+             float scale(float v) { return v * 1.5; }\n\
+             int count(std::vector<int> v) { return static_cast<int>(v.size()); }\n\
+             short narrow(int v) { short s = v; return s; }\n\
+             int main() { return count({1}) + narrow(0) - 1 + static_cast<int>(scale(0.0f)) + static_cast<int>(title.size()) - 4; }\n";
+        let run = project(
+            "\"no-global-constructors\", \"no-double-promotion\", \"no-needless-copies\", \"no-narrowing\"",
+            "",
+            source,
+        )
+        .cuno(&["lint", "--compiler", name]);
+        assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
+        for check in [
+            "clang-diagnostic-global-constructors",
+            "clang-diagnostic-exit-time-destructors",
+            "clang-diagnostic-double-promotion",
+            "performance-unnecessary-value-param",
+            "bugprone-narrowing-conversions",
+        ] {
+            assert!(run.stderr.contains(check), "{name} {check}: {}", run.stderr);
+        }
+        // A constant global runs no code at start-up.
+        let constant = project(
+            "\"no-global-constructors\"",
+            "",
+            "struct Size { int w; constexpr Size(int v) : w(v) {} };\n\
+             constexpr Size screen{640};\n\
+             int main() { return screen.w - 640; }\n",
+        )
+        .cuno(&["lint", "--compiler", name]);
+        assert_eq!(constant.code, Some(0), "{name}: {}", constant.stderr);
+        // A flag that turns every warning off stays in the build alone.
+        let off = if matches!(name, "msvc" | "clang-cl") {
+            "/w"
+        } else {
+            "-w"
+        };
+        let silenced = project(
+            "\"no-double-promotion\"",
+            &format!("\n[build.{name}]\nflags = [\"{off}\"]\n"),
+            "float scale(float v) { return v * 1.5; }\nint main() { return static_cast<int>(scale(0.0f)); }\n",
+        )
+        .cuno(&["lint", "--compiler", name]);
+        assert_eq!(silenced.code, Some(1), "{name}: {}", silenced.stderr);
+        assert!(
+            silenced
+                .stderr
+                .contains("clang-diagnostic-double-promotion"),
+            "{name}: {}",
+            silenced.stderr
+        );
+    }
+}
+
 /// `--fix` fixes the source and does not count what it fixed.
 ///
 /// Mutation: skip `--fix`, or count a fixed finding as an error; this test

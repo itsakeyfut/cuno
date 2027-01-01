@@ -81,6 +81,39 @@ pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
             "clang-analyzer-security.insecureAPI.strcpy",
         ],
         LintRule::NoUnsafeBuffers => &["clang-diagnostic-unsafe-buffer-usage"],
+        LintRule::NoGlobalConstructors => &[
+            "clang-diagnostic-global-constructors",
+            "clang-diagnostic-exit-time-destructors",
+        ],
+        LintRule::NoDoublePromotion => &["clang-diagnostic-double-promotion"],
+        LintRule::NoNeedlessCopies => &[
+            "performance-unnecessary-value-param",
+            "performance-for-range-copy",
+            "performance-unnecessary-copy-initialization",
+        ],
+        LintRule::NoNarrowing => &["bugprone-narrowing-conversions"],
+    }
+}
+
+/// The compiler warnings clang-tidy is given for `rule`, so that its
+/// `clang-diagnostic-*` checks have something to report. A rule with any
+/// also needs the warning-silencing flags kept out of what clang-tidy reads
+/// (`docs/en/specs/dev-tools.md`, "rules").
+pub fn rule_warnings(rule: LintRule) -> &'static [&'static str] {
+    match rule {
+        LintRule::NoUnsafeBuffers => &["-Wunsafe-buffer-usage"],
+        LintRule::NoGlobalConstructors => &["-Wglobal-constructors", "-Wexit-time-destructors"],
+        LintRule::NoDoublePromotion => &["-Wdouble-promotion"],
+        LintRule::NoOwningRawPointers
+        | LintRule::NoMalloc
+        | LintRule::SmartPointerFactories
+        | LintRule::NoCCasts
+        | LintRule::NoCArrays
+        | LintRule::NoPointerArithmetic
+        | LintRule::ModernSyntax
+        | LintRule::NoUnsafeFunctions
+        | LintRule::NoNeedlessCopies
+        | LintRule::NoNarrowing => &[],
     }
 }
 
@@ -97,20 +130,13 @@ pub fn extra_args(lint: &Lint, host: HostOs) -> Vec<&'static str> {
         args.extend(["-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"]);
     }
     for rule in &lint.rules {
-        match rule {
-            LintRule::NoUnsafeBuffers => args.push("-Wunsafe-buffer-usage"),
-            LintRule::NoOwningRawPointers
-            | LintRule::NoMalloc
-            | LintRule::SmartPointerFactories
-            | LintRule::NoCCasts
-            | LintRule::NoCArrays
-            | LintRule::NoPointerArithmetic
-            | LintRule::ModernSyntax
-            | LintRule::NoUnsafeFunctions => {}
+        for warning in rule_warnings(*rule) {
+            // A rule may stand twice, from the workspace and from the member.
+            if !args.contains(warning) {
+                args.push(warning);
+            }
         }
     }
-    // A rule may stand twice, from the workspace and from the member.
-    args.dedup();
     args
 }
 
@@ -1010,7 +1036,7 @@ Diagnostics:
         }
         // The spec's table, row by row: the name a user writes, whether it
         // is C++ alone, and the checks.
-        let table: [(&str, bool, &[&str]); 9] = [
+        let table: [(&str, bool, &[&str]); 13] = [
             (
                 "no-owning-raw-pointers",
                 true,
@@ -1051,6 +1077,29 @@ Diagnostics:
                 false,
                 &["clang-diagnostic-unsafe-buffer-usage"],
             ),
+            (
+                "no-global-constructors",
+                true,
+                &[
+                    "clang-diagnostic-global-constructors",
+                    "clang-diagnostic-exit-time-destructors",
+                ],
+            ),
+            (
+                "no-double-promotion",
+                false,
+                &["clang-diagnostic-double-promotion"],
+            ),
+            (
+                "no-needless-copies",
+                true,
+                &[
+                    "performance-unnecessary-value-param",
+                    "performance-for-range-copy",
+                    "performance-unnecessary-copy-initialization",
+                ],
+            ),
+            ("no-narrowing", false, &["bugprone-narrowing-conversions"]),
         ];
         assert_eq!(LintRule::ALL.len(), table.len());
         for (name, cxx_only, checks) in table {
@@ -1098,6 +1147,47 @@ Diagnostics:
             "[lint]\npreset = \"none\"\nrules = [\"no-unsafe-buffers\", \"no-c-casts\"]\n",
         ));
         assert_eq!(judge(&c, NO_OP_CHECK), (false, false));
+    }
+
+    /// A rule that is a compiler warning gives clang-tidy that warning, and
+    /// only such a rule does: each `clang-diagnostic-*` check of a rule has
+    /// its `-W` argument, in the written `.clang-tidy` too, once however
+    /// often the rule stands (`dev-tools.md`, "rules").
+    ///
+    /// Mutations, each failing this test:
+    /// - drop `-Wexit-time-destructors` from `no-global-constructors`
+    /// - return no warning for `no-double-promotion`
+    /// - give a warning to a rule with no `clang-diagnostic-*` check
+    /// - push a warning each time its rule stands
+    #[test]
+    fn a_rule_that_is_a_warning_gives_clang_tidy_that_warning() {
+        for rule in LintRule::ALL.iter().map(|(r, _)| *r) {
+            let diagnostics: Vec<&str> = (rule_checks(rule).iter())
+                .filter_map(|c| c.strip_prefix("clang-diagnostic-"))
+                .collect();
+            let warnings: Vec<&str> = (rule_warnings(rule).iter())
+                .map(|w| w.strip_prefix("-W").unwrap_or(w))
+                .collect();
+            assert_eq!(warnings, diagnostics, "{rule:?}");
+        }
+        let both = lint(
+            "[lint]\npreset = \"none\"\nrules = [\"no-global-constructors\", \"no-double-promotion\", \"no-global-constructors\"]\n",
+        );
+        assert_eq!(
+            extra_args(&both, HostOs::Windows),
+            [
+                "-Wglobal-constructors",
+                "-Wexit-time-destructors",
+                "-Wdouble-promotion"
+            ]
+        );
+        let file = clang_tidy_file(&both, HostOs::Linux);
+        assert!(
+            file.contains(
+                "ExtraArgs: ['-Wglobal-constructors', '-Wexit-time-destructors', '-Wdouble-promotion']\n"
+            ),
+            "{file}"
+        );
     }
 
     /// Between wildcards the narrower wins, whichever list it is in. A

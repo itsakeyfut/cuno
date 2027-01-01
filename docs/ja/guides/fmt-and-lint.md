@@ -154,8 +154,8 @@ FunctionCase = "lower_case"
 rules = ["no-c-casts", "no-unsafe-buffers", "no-unsafe-functions"]
 ```
 
-- 書けるルールは、所有する生ポインタ、`malloc`、C の形のキャスト、C の配列、ポインタの演算、生のバッファへの添字、安全でない標準関数を使わないことや、`make_unique`・`nullptr`・`override`・`using` を使うことです。名前と、それぞれが使う clang-tidy のチェックは [開発ツールの仕様](../specs/dev-tools.md#rules) にあります。
-- ルールは `cuno lint` の中だけで確かめ、ビルドのフラグは変えません。`no-unsafe-buffers` も clang の警告を clang-tidy に渡して確かめるので、MSVC や GCC でビルドするパッケージでも効きます。
+- 書けるルールは、所有する生ポインタ、`malloc`、C の形のキャスト、C の配列、ポインタの演算、生のバッファへの添字、安全でない標準関数を使わないことや、`make_unique`・`nullptr`・`override`・`using` を使うことです。ゲームとエンジンのコード向けに、起動時にコードが走るグローバル変数（`no-global-constructors`）、`float` から `double` への暗黙の変換（`no-double-promotion`）、無駄なコピー（`no-needless-copies`）、値が切り捨てられうる暗黙の変換（`no-narrowing`）を禁止するルールもあります。名前と、それぞれが使う clang-tidy のチェックは [開発ツールの仕様](../specs/dev-tools.md#rules) にあります。
+- ルールは `cuno lint` の中だけで確かめ、ビルドのフラグは変えません。`no-unsafe-buffers` のようにコンパイラの警告を使うルールも、その警告を clang-tidy に渡して確かめるので、MSVC や GCC でビルドするパッケージでも効きます。
 - C++ だけのルールは、C のパッケージには書けません（エラーになります）。ワークスペースや `[base]` から受け継いだものは、C のパッケージでは外れます。
 - 確かめられるのは書き方で、設計ではありません。`extern "C"` の中のキャストと配列も報告されません。
 

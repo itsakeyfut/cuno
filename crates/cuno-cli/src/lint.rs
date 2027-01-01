@@ -291,10 +291,7 @@ fn analyse(
     // A rule that is a compiler warning cannot be seen under a flag that
     // turns warnings off, so clang-tidy reads a copy of compile_commands.json
     // without those flags (`docs/en/specs/dev-tools.md`, "rules").
-    let needs_warnings = manifest
-        .lint
-        .rules
-        .contains(&cuno_manifest::LintRule::NoUnsafeBuffers);
+    let needs_warnings = (manifest.lint.rules.iter()).any(|r| !tidy::rule_warnings(*r).is_empty());
     let written = written.and_then(|()| match needs_warnings {
         false => Ok(None),
         true => {
