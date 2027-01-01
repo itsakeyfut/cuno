@@ -1041,13 +1041,17 @@ fn code_dir_is_package(root: &Path, case: NameCase) -> Result<(), BuildError> {
 }
 
 /// `path` relative to `root` with `/` separators, as messages show it.
+/// A path not under `root` as spelled is the path as written, with `/` for
+/// `\\`, never its prefix and root joined as names.
 pub(crate) fn shown(root: &Path, path: &Path) -> String {
-    let relative = path.strip_prefix(root).unwrap_or(path);
-    relative
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
+    match path.strip_prefix(root) {
+        Ok(relative) => relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        Err(_) => path.to_string_lossy().replace('\\', "/"),
+    }
 }
 
 #[cfg(test)]
@@ -3011,6 +3015,20 @@ path = \"src/sub/deep/main.cpp\"
                 "the entry file of `t` is in another package: nested/linked.cpp (nested has its own Cuno.toml)"
             );
         }
+    }
+
+    /// A path not under the root as spelled is shown as written, its prefix
+    /// and root kept, never joined with `/` as names (#1231).
+    ///
+    /// Mutation: join every component with `/` again; this test fails.
+    #[test]
+    fn a_path_outside_the_root_is_shown_as_written() {
+        let (root, path, expected) = if cfg!(windows) {
+            (r"D:\p", r"C:\elsewhere\x.c", "C:/elsewhere/x.c")
+        } else {
+            ("/p", "/elsewhere/x.c", "/elsewhere/x.c")
+        };
+        assert_eq!(shown(Path::new(root), Path::new(path)), expected);
     }
 
     /// `src/` or `tests/` holding its own `Cuno.toml` is refused by the build

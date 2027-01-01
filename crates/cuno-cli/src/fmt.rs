@@ -79,7 +79,7 @@ pub fn fmt(
         for link in &links {
             shell.warning(format!(
                 "`{}` is a link; cuno fmt leaves it",
-                relative(&base, link)
+                relative(&base, link, host.name_case())
             ));
         }
         if !check {
@@ -120,7 +120,10 @@ pub fn fmt(
             // of its own (`commands.md`, "Format").
             shell.quoting(
                 false,
-                format!("could not format `{}`", relative(&base, &failure.file)),
+                format!(
+                    "could not format `{}`",
+                    relative(&base, &failure.file, host.name_case())
+                ),
                 &failure.reason,
             );
         }
@@ -129,7 +132,10 @@ pub fn fmt(
     }
     if check {
         for file in &changed {
-            shell.error(format!("`{}` is not formatted", relative(&base, file)));
+            shell.error(format!(
+                "`{}` is not formatted",
+                relative(&base, file, host.name_case())
+            ));
         }
         if !changed.is_empty() {
             shell.help("run cuno fmt to format them");

@@ -278,7 +278,7 @@ fn analyse(
         if fix && link {
             shell.warning(format!(
                 "`{}` is a link; cuno lint --fix leaves it",
-                relative(root, &path)
+                relative(root, &path, case)
             ));
             continue;
         }
@@ -341,7 +341,7 @@ fn analyse(
     for (source, target, which) in &linted.not_fixed {
         shell.warning(format!(
             "`{}` is not fixed: a fix would change `{}`, {which}",
-            relative(root, source),
+            relative(root, source, case),
             cuno_core::paths::lexical(&root.join(target)).display()
         ));
     }
@@ -350,7 +350,7 @@ fn analyse(
         // its own (`commands.md`, "Format").
         shell.quoting(
             false,
-            format!("could not lint `{}`", relative(root, source)),
+            format!("could not lint `{}`", relative(root, source, case)),
             why,
         );
     }
