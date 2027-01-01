@@ -977,18 +977,24 @@ fn manifest_name(dir: &Path, case: NameCase) -> Option<String> {
 /// while each is inside the root or `src/`, which may lead out of the
 /// project, compared as the host's file systems compare: the places
 /// `checked_bin_path` accepted `path` in (`docs/en/specs/manifest.md`,
-/// "File layout").
+/// "File layout"). It stops at `src/` as at the root: a linked `src/` is
+/// the project's own wherever it leads, and `code_dir_is_package` judges
+/// `src/` itself. An entry file that is itself a link is judged by the
+/// directory it sits in, as fmt and lint read it there, so the build and
+/// they cannot disagree about it.
 fn another_package(
     (root, src): (&Place, &Place),
     path: &Path,
     case: NameCase,
 ) -> Option<(PathBuf, String)> {
-    paths::leads_to(path)
+    let dir = path.parent().unwrap_or(path);
+    paths::leads_to(dir)
+        .join(path.file_name().unwrap_or_default())
         .ancestors()
         .skip(1)
         .take_while(|dir| {
             let place = Place::of(dir, case);
-            !place.same(root) && (place.within(root) || place.within(src))
+            !place.same(root) && !place.same(src) && (place.within(root) || place.within(src))
         })
         .find_map(|dir| manifest_name(dir, case).map(|m| (dir.to_owned(), m)))
 }
@@ -2899,6 +2905,112 @@ path = \"src/sub/deep/main.cpp\"
         let target = cuno_manifest::OutputDir::for_tests(root.join("target"));
         let sources = classify(&root, &m, &target, HostOs::Windows).unwrap();
         assert_eq!(sources.bins.len(), 1);
+        assert!(sources.body.is_empty(), "{:?}", sources.body);
+        code_files(&root, &m, &target, HostOs::Windows).unwrap();
+    }
+
+    /// A `src/` that is a junction into a directory of a nested package is
+    /// the project's own: an entry file written under it is accepted, as
+    /// the entry files found there are (`project-layout.md`, "Entry files
+    /// and package body"; the review of #1230).
+    ///
+    /// Mutation: walk on past `src/` where it leads; this test fails.
+    #[cfg(windows)]
+    #[test]
+    fn an_entry_file_under_a_src_linked_into_another_package_is_accepted() {
+        let (_d, root, _) = project(
+            "c++",
+            "",
+            &["vendor/lib/Cuno.toml", "vendor/lib/src/main.cpp"],
+        );
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("src"))
+            .arg(root.join("vendor").join("lib").join("src"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let text = "[package]\nname = \"t\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\n\n[[bin]]\nname = \"t\"\npath = \"src/main.cpp\"\n";
+        let m = cuno_manifest::parse_manifest(text, &root.join("Cuno.toml"), &root)
+            .unwrap()
+            .value;
+        let target = cuno_manifest::OutputDir::for_tests(root.join("target"));
+        classify(&root, &m, &target, HostOs::Windows).unwrap();
+        code_files(&root, &m, &target, HostOs::Windows).unwrap();
+    }
+
+    /// An entry file that does not exist yet in a nested package is in that
+    /// package, for the build and for fmt and lint alike (#1230). Runs on
+    /// every host.
+    ///
+    /// Mutation: have `another_package` answer `None` for an entry file that
+    /// does not exist; this test fails.
+    #[test]
+    fn a_missing_entry_file_in_another_package_is_an_error() {
+        let (_d, root, _) = project("c++", "", &["nested/Cuno.toml"]);
+        let text = "[package]\nname = \"t\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\n\n[[bin]]\nname = \"t\"\npath = \"nested/missing.cpp\"\n";
+        let m = cuno_manifest::parse_manifest(text, &root.join("Cuno.toml"), &root)
+            .unwrap()
+            .value;
+        let target = cuno_manifest::OutputDir::for_tests(root.join("target"));
+        for err in [
+            classify(&root, &m, &target, HostOs::Linux).unwrap_err(),
+            code_files(&root, &m, &target, HostOs::Linux).unwrap_err(),
+        ] {
+            assert_eq!(
+                err.to_string(),
+                "the entry file of `t` is in another package: nested/missing.cpp (nested has its own Cuno.toml)"
+            );
+        }
+    }
+
+    /// On Linux and macOS, a symbolic link into a nested package's directory
+    /// is walked where it leads; an entry file that is itself a link, in a
+    /// nested package, is judged by the directory it sits in, by the build
+    /// and by fmt and lint alike (#1230).
+    ///
+    /// Mutations:
+    /// - walk the path as written
+    /// - follow the entry file's own link too
+    ///
+    /// Each makes this test fail on Linux.
+    #[cfg(unix)]
+    #[test]
+    fn links_are_walked_where_they_lead_on_unix() {
+        use std::os::unix::fs::symlink;
+        let (_d, root, _) = project(
+            "c++",
+            "",
+            &["nested/Cuno.toml", "nested/deep/main.cpp", "tools/x.cpp"],
+        );
+        symlink(root.join("nested/deep"), root.join("alias")).unwrap();
+        symlink(root.join("tools/x.cpp"), root.join("nested/linked.cpp")).unwrap();
+        let target = cuno_manifest::OutputDir::for_tests(root.join("target"));
+        let manifest = |entry: &str| {
+            let text = format!(
+                "[package]\nname = \"t\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\n\n[[bin]]\nname = \"t\"\npath = \"{entry}\"\n"
+            );
+            cuno_manifest::parse_manifest(&text, &root.join("Cuno.toml"), &root)
+                .unwrap()
+                .value
+        };
+        let into = manifest("alias/main.cpp");
+        assert_eq!(
+            classify(&root, &into, &target, HostOs::Linux)
+                .unwrap_err()
+                .to_string(),
+            "the entry file of `t` is in another package: alias/main.cpp (nested has its own Cuno.toml)"
+        );
+        let out = manifest("nested/linked.cpp");
+        for err in [
+            classify(&root, &out, &target, HostOs::Linux).unwrap_err(),
+            code_files(&root, &out, &target, HostOs::Linux).unwrap_err(),
+        ] {
+            assert_eq!(
+                err.to_string(),
+                "the entry file of `t` is in another package: nested/linked.cpp (nested has its own Cuno.toml)"
+            );
+        }
     }
 
     /// `src/` or `tests/` holding its own `Cuno.toml` is refused by the build
