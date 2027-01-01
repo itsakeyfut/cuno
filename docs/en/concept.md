@@ -63,13 +63,15 @@ The target is professional C/C++ development, starting with games. cuno is meant
 
 ### Priorities
 
-1. **First class: game development.** Features and design are decided first by what they mean for people making games.
+1. **First class: game development.** Features and design are decided first by what they mean for people making games. At the center are people who build game engines, and people who make games in code alone, without an engine.
 2. **Second class: general C/C++ development.** Features are added so cuno works for C/C++ beyond games. Support aimed at a particular domain is, as a rule, not provided.
 3. **After that: developing programming languages, and OS and embedded development (freestanding).** The goal is that a language like Rust, and an OS like Linux or Barrelfish, can be built with cuno.
 
 Reason: we see new things, such as browser and database engines, increasingly written in Rust. The games industry, on the other hand, shows no sign of leaving C/C++. cuno exists to improve the experience of people who keep writing C/C++, and we believe many of them make games.
 
-For games built on an engine (Unreal Engine, Godot and others), cuno runs without getting in the engine's way, and improves the experience of writing C++. Building and packaging stay with the engine; cuno does not replace them.
+Games built on an existing engine (Unreal Engine, Unity, Godot and others) have their building and distribution handled by the engine, so they are not what cuno centers on. When cuno is used inside an engine's project, it does not replace the engine's building and packaging either.
+
+Reason: for people who build game engines, and for people who make games without one, nothing else takes on everything from building C++ to distribution, and that is where we believe cuno is most useful.
 
 ## Design principles
 
@@ -176,7 +178,7 @@ The order and the completion criteria are in the [roadmap](roadmap.md).
 | When | What |
 |---|---|
 | Next | Build speed (builds that are as fast as Ninja and put not reporting success with stale code first) |
-| Games first | Coexistence with game engines (Godot), game templates and recipes |
+| Games first | Game templates and recipes, hot reload, shaders, distribution |
 | General C/C++ development | Migrating from CMake, cross-compilation (Android / WebAssembly), installing compilers automatically |
 | Language and OS development | Using LLVM, assembly sources, builds for environments with no standard library and no OS (freestanding) |
 | Future | A formatter of cuno's own |

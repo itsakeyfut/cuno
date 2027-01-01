@@ -44,7 +44,7 @@ The specification of each feature in [specs/](specs/README.md) is the source of 
 - From M6 onward, items with strong dependencies come first (e.g. dependency management requires library support).
 - Making existing libraries such as SDL3 usable (M7) takes priority over Linux / macOS support (M8).
   - Reason: to establish practical usefulness for game development first.
-- After M10, game development comes first and general C/C++ development second ([concept.md](concept.md#priorities)). Build speed (M11), safety (M12) and game development (M13: coexistence with game engines, and making games easy to start) come before the general features (M14), and developing programming languages (M15) and OS and embedded development (M16) come after that.
+- After M10, game development comes first and general C/C++ development second ([concept.md](concept.md#priorities)). Build speed (M11), safety (M12) and game development (M13: starting, making and shipping games) come before the general features (M14), and developing programming languages (M15) and OS and embedded development (M16) come after that.
 - GCC support (M5) is not urgent, but is placed before dependency management (M6).
   - Reason: adding a third compiler family early lets us check at an early stage that the compiler abstraction is not biased toward MSVC / Clang.
 
@@ -204,33 +204,29 @@ Make C/C++ programs run safely using the checks the toolchain already has (turni
 
 ## M13: Game development
 
-Make cuno usable inside a game engine's project, and let a game without an engine start from a cuno template.
+Let people who build game engines, and people who make games in code alone without an engine, start, make and ship a game with cuno ([concept.md](concept.md#priorities)).
 
-On 2026-12-31, coexistence with game engines (the former M13) and making games easy to start (the former M14) were merged into one. Both had few issues, and both serve game development. The later milestones' numbers and versions each moved up by one.
+On 2026-12-31, coexistence with game engines (the former M13) and making games easy to start (the former M14) were merged into one. Both had few issues, and both serve game development. The later milestones' numbers and versions each moved up by one. On 2027-01-01, the people cuno centers on were decided, and M13 was rebuilt for them. Godot's GDExtension, which is for use inside an existing engine, moved to [Future considerations](#future-considerations), as Unreal Engine did.
 
-### Coexistence with game engines
+### Starting a game
 
-Make cuno usable without getting in the engine's way. The engine's own build and packaging are left to the engine.
-
-- Godot: build GDExtension shared libraries with cuno (godot-cpp, the layout Godot reads)
-- Reason: most games are made on top of an engine. cuno does not replace the engine; it improves the experience of writing C++ inside it
-- Unreal Engine was taken out of M13 on 2026-12-31 and moved to [Future considerations](#future-considerations)
-
-### Making games easy to start
-
-- Game templates (`cuno new <name> --template sdl3` and so on; also raylib and Godot's GDExtension)
+- Game templates (`cuno new <name> --template sdl3`, raylib)
 - Recipes for libraries commonly used in games (continuing "[Recipe candidates](#recipe-candidates)" below)
-- Swapping game code without restarting (hot reload), and shader builds
 
-### Making and shipping a game
+### Making a game
 
-- A command that makes a distributable (the executable, DLLs, assets and licenses gathered into one). Its name is decided at design time (`package` is reserved for publishing packages)
-- Windows resources (icon, version information, manifest), written in `.rc` and built into the executable (MSVC's rc.exe, clang's llvm-rc, GCC's windres)
+- Swapping game code without restarting (hot reload)
+- Shader builds
 - A recipe for the Tracy profiler, and a setting that turns profiling on with one line in a profile
-- Builds for the browser (WebAssembly with Emscripten). Only this target is moved earlier from M14's cross-compilation
-- Reason: so that a game can be taken all the way to the people who play it with cuno. Today cuno goes as far as copying DLLs and rules' outputs next to the executable, and gathering them into something to hand out is manual work
 
-**Completion criteria**: a Godot GDExtension can be built with cuno alone and loaded by Godot. A game started from a `cuno new` template can be built, run and debugged without extra configuration, gathered into a distributable with one cuno command, and built for and run in the browser.
+### Shipping a game
+
+- The command `cuno dist`, which makes a distributable (the executable, DLLs, assets and licenses gathered into one)
+- Windows resources (icon, version information, manifest), written in `.rc` and built into the executable (MSVC's rc.exe, clang's llvm-rc, GCC's windres)
+- Builds for the browser (WebAssembly with Emscripten). Only this target is moved earlier from M14's cross-compilation
+- Reason: for a game made without an engine, nothing takes on distribution. Today cuno goes as far as copying DLLs and rules' outputs next to the executable, and gathering them into something to hand out is manual work
+
+**Completion criteria**: a game started from a `cuno new` template can be built, run and debugged without extra configuration, gathered into a distributable with one cuno command, and built for and run in the browser.
 
 ## M14: General C/C++ development
 
@@ -243,7 +239,7 @@ Features that make cuno usable for C/C++ development outside games.
 - Lint rules a team sets (style-guide presets, the best practices of each C/C++ edition, forbidding functions and constructs)
 - `cuno install` (what it installs is decided once the use is clear)
 - Automatic compiler installation (`cuno toolchain install`)
-- Cross-compilation (`--target` and `[target.<target>]`; Android and so on; WebAssembly is moved to M13). Moved earlier if exporting from Godot turns out to need it
+- Cross-compilation (`--target` and `[target.<target>]`; Android and so on; WebAssembly is moved to M13).
 
 **Completion criteria**: decided when the work starts.
 
@@ -308,6 +304,8 @@ What a bundled recipe has to meet is in [dependencies.md](specs/dependencies.md#
 
 ## Future considerations
 
+- Features for use inside an existing game engine (building Godot GDExtension shared libraries, and their template)
+  - Reason: cuno centers on people who build game engines and people who make games in code alone (2027-01-01, [concept.md](concept.md#priorities)). For people who make games inside an engine, the engine takes on building and distribution
 - Coexistence with Unreal Engine (formatting, static analysis and editor completion over UnrealBuildTool's compile commands, and building ThirdParty libraries with the settings Unreal Engine requires). To be considered once it is clear where C++ remains in Unreal Engine 6
   - Reason: in Unreal Engine 6, gameplay programming is reported to move from C++ to Verse, with C++ remaining in the engine's lower layers (as of 2026-12-31, not confirmed against Epic's own announcement). The C++ cuno meant to help with was that gameplay C++
 - A custom formatter (replacing clang-format)
