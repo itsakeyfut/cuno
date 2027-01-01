@@ -258,6 +258,14 @@ pub fn relative(path: &Path, dir: &Path, case: NameCase) -> Option<PathBuf> {
     Place::of(path, case).relative(&Place::of(dir, case))
 }
 
+/// Where `path` leads, as [`Place::of`] resolves it: the longest existing
+/// part with links, junctions and short names followed, the rest as
+/// written. For walking the directories a path is in; whether two paths
+/// are one place is asked of [`Place`].
+pub fn leads_to(path: &Path) -> PathBuf {
+    resolve(path).0
+}
+
 /// `path` resolved as [`Place::of`] describes, and how many of its leading
 /// components the file system spelled.
 fn resolve(path: &Path) -> (PathBuf, usize) {
