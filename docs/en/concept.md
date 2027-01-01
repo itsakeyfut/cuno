@@ -71,7 +71,7 @@ Reason: we see new things, such as browser and database engines, increasingly wr
 
 Games built on an existing engine (Unreal Engine, Unity, Godot and others) have their building and distribution handled by the engine, so they are not what cuno centers on. When cuno is used inside an engine's project, it does not replace the engine's building and packaging either.
 
-Reason: for people who build game engines, and for people who make games without one, nothing else takes on everything from building C++ to distribution, and that is where we believe cuno is most useful.
+Reason: for people who build game engines, and for people who make games without one, nothing else takes on building C++ and the tools for developing it together, and that is where we believe cuno is most useful.
 
 ## Design principles
 
@@ -158,6 +158,7 @@ The order in which settings are read, and which layer wins, is gathered on one p
 - **No coexistence with existing CMake projects.** cuno replaces CMake.
 - **No promise of safety beyond what the tools verify.** cuno makes the checks that compilers, sanitizers and static analysis tools have easy to use from `Cuno.toml`, and aims to make CI fail when a check fails. How much they can catch is written in [Safety checks](guides/safety.md).
 - **Directory layout and coding rules stay defaults.** Whether to enforce them is the team's choice, made in `Cuno.toml` (principle 3).
+- **No command that makes a distributable.** cuno is a tool for making games and engines. Gathering what was made into a form to hand out is left to the people who make it, and to the engines.
 - **Not a do-anything general build system.** cuno focuses on C/C++ development. Lua build scripts offer an escape hatch for complex work, but the aim is that most projects never need it. The escape hatch, too, is never silently wrong, as principle 9 says.
 
 ## How cuno differs from existing tools
@@ -178,8 +179,8 @@ The order and the completion criteria are in the [roadmap](roadmap.md).
 | When | What |
 |---|---|
 | Next | Build speed (builds that are as fast as Ninja and put not reporting success with stale code first) |
-| Games first | Game templates and recipes, hot reload, shaders, distribution |
-| General C/C++ development | Migrating from CMake, cross-compilation (Android / WebAssembly), installing compilers automatically |
+| Games first | Lint rules a team sets, recipes for games, hot reload, shaders, builds for the browser, Godot's GDExtension |
+| General C/C++ development | Migrating from CMake, cross-compilation (Android and others), installing compilers automatically |
 | Language and OS development | Using LLVM, assembly sources, builds for environments with no standard library and no OS (freestanding) |
 | Future | A formatter of cuno's own |
 
