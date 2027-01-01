@@ -204,9 +204,9 @@ Make C/C++ programs run safely using the checks the toolchain already has (turni
 
 ## M13: Game development
 
-Let people who build game engines, and people who make games in code alone without an engine, start, make and ship a game with cuno ([concept.md](concept.md#priorities)).
+Let people who build game engines, and people who make games in code alone without an engine, start and make a game with cuno, and build it in a form that can be shipped ([concept.md](concept.md#priorities)).
 
-On 2026-12-31, coexistence with game engines (the former M13) and making games easy to start (the former M14) were merged into one. Both had few issues, and both serve game development. The later milestones' numbers and versions each moved up by one. On 2027-01-01, the people cuno centers on were decided, and M13 was rebuilt for them. Godot's GDExtension, which is for use inside an existing engine, moved to [Future considerations](#future-considerations), as Unreal Engine did.
+On 2026-12-31, coexistence with game engines (the former M13) and making games easy to start (the former M14) were merged into one. Both had few issues, and both serve game development. The later milestones' numbers and versions each moved up by one. On 2027-01-01, the people cuno centers on were decided, and M13 was rebuilt for them. Godot's GDExtension, which is for use inside an existing engine, moved to [Future considerations](#future-considerations), as Unreal Engine did. On the same day, it was decided that the command `cuno dist`, which would make a distributable, will not be made ([concept.md](concept.md#what-cuno-does-not-do)).
 
 ### Starting a game
 
@@ -221,12 +221,10 @@ On 2026-12-31, coexistence with game engines (the former M13) and making games e
 
 ### Shipping a game
 
-- The command `cuno dist`, which makes a distributable (the executable, DLLs, assets and licenses gathered into one)
 - Windows resources (icon, version information, manifest), written in `.rc` and built into the executable (MSVC's rc.exe, clang's llvm-rc, GCC's windres)
 - Builds for the browser (WebAssembly with Emscripten). Only this target is moved earlier from M14's cross-compilation
-- Reason: for a game made without an engine, nothing takes on distribution. Today cuno goes as far as copying DLLs and rules' outputs next to the executable, and gathering them into something to hand out is manual work
 
-**Completion criteria**: a game started from a `cuno new` template can be built, run and debugged without extra configuration, gathered into a distributable with one cuno command, and built for and run in the browser.
+**Completion criteria**: a game started from a `cuno new` template can be built, run and debugged without extra configuration, and built for and run in the browser.
 
 ## M14: General C/C++ development
 
