@@ -972,17 +972,19 @@ fn manifest_name(dir: &Path, case: NameCase) -> Option<String> {
 /// The directory below the project holding its own `Cuno.toml` that
 /// `path` lies in (another package), the nearest first, if there is one
 /// (`docs/en/specs/project-layout.md`, "Entry files and package body").
-/// The walk goes up `path`'s written ancestors while each is inside the
-/// root or `src/`, which may lead out of the project, compared as the
-/// host's file systems compare: the places `checked_bin_path` accepted
-/// `path` in, so a path spelling the root in another case is walked too
-/// (`docs/en/specs/manifest.md`, "File layout").
+/// The walk goes up the directories of where `path` leads, links followed,
+/// since a path is the place it leads to (the same section); it goes on
+/// while each is inside the root or `src/`, which may lead out of the
+/// project, compared as the host's file systems compare: the places
+/// `checked_bin_path` accepted `path` in (`docs/en/specs/manifest.md`,
+/// "File layout").
 fn another_package(
     (root, src): (&Place, &Place),
     path: &Path,
     case: NameCase,
 ) -> Option<(PathBuf, String)> {
-    path.ancestors()
+    paths::leads_to(path)
+        .ancestors()
         .skip(1)
         .take_while(|dir| {
             let place = Place::of(dir, case);
@@ -2833,15 +2835,55 @@ path = \"src/sub/deep/main.cpp\"
         }
     }
 
-    /// The error shows the entry file's path as written: through a junction
-    /// in the nested package that leads back to `src/`, it names the
-    /// package the walk found, not `src/` (the review of #1227).
+    /// An entry file written through a junction into a nested package's
+    /// directory is refused, as the path it leads to is: a path is the place
+    /// it leads to (`project-layout.md`, "Entry files and package body";
+    /// #1230). The error shows the path as written.
     ///
-    /// Mutation: show the path relative to where it leads, dropping the
-    /// written spelling in `shown_below`; this test fails.
+    /// Mutation: walk the ancestors of the path as written instead of where
+    /// it leads; this test fails.
     #[cfg(windows)]
     #[test]
-    fn the_error_shows_an_entry_file_s_path_as_written() {
+    fn an_entry_file_through_a_link_into_another_package_is_an_error() {
+        let (_d, root, _) = project("c++", "", &["nested/Cuno.toml", "nested/deep/main.cpp"]);
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("alias"))
+            .arg(root.join("nested").join("deep"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let text = "[package]\nname = \"t\"\nversion = \"0.1.0\"\ncxx-std = \"c++20\"\n\n[[bin]]\nname = \"t\"\npath = \"alias/main.cpp\"\n";
+        let m = cuno_manifest::parse_manifest(text, &root.join("Cuno.toml"), &root)
+            .unwrap()
+            .value;
+        let target = cuno_manifest::OutputDir::for_tests(root.join("target"));
+        let errors = [
+            classify(&root, &m, &target, HostOs::Windows).unwrap_err(),
+            code_files(&root, &m, &target, HostOs::Windows).unwrap_err(),
+        ];
+        for err in errors {
+            assert_eq!(
+                err.to_string(),
+                "the entry file of `t` is in another package: alias/main.cpp (nested has its own Cuno.toml)"
+            );
+            assert_eq!(
+                cuno_core::CunoError::exit_class(&err),
+                cuno_core::ExitClass::Setup
+            );
+        }
+    }
+
+    /// An entry file written through a junction inside a nested package that
+    /// leads back to this package's `src/` leads to this package's own file,
+    /// and is accepted (`project-layout.md`, "Entry files and package
+    /// body"; #1230).
+    ///
+    /// Mutation: walk the ancestors of the path as written as well as where
+    /// it leads; this test fails.
+    #[cfg(windows)]
+    #[test]
+    fn an_entry_file_leading_to_this_package_s_own_file_is_accepted() {
         let (_d, root, _) = project("c++", "", &["nested/Cuno.toml", "src/ok.cpp"]);
         let made = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
@@ -2855,11 +2897,8 @@ path = \"src/sub/deep/main.cpp\"
             .unwrap()
             .value;
         let target = cuno_manifest::OutputDir::for_tests(root.join("target"));
-        let err = classify(&root, &m, &target, HostOs::Windows).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "the entry file of `t` is in another package: nested/back/ok.cpp (nested has its own Cuno.toml)"
-        );
+        let sources = classify(&root, &m, &target, HostOs::Windows).unwrap();
+        assert_eq!(sources.bins.len(), 1);
     }
 
     /// `src/` or `tests/` holding its own `Cuno.toml` is refused by the build
