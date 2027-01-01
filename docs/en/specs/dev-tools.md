@@ -125,10 +125,16 @@ exclude = []           # files not to format (e.g. ["third_party/**"])
 
 [lint]
 preset = "recommended" # base set of checks (none / recommended / strict)
+guides = []            # style guides to layer on (core-guidelines / google / cert / hicpp / llvm)
+rules = []             # coding rules to enforce
 allow = []             # checks to disable
 warn = []              # checks to report as warnings
 deny = []              # checks to report as errors
 exclude = []           # files not to analyze
+
+[lint.forbid]          # functions and headers the team forbids
+functions = {}         # function names and their replacements (e.g. { "std::rand" = "engine::random", "malloc" = "" })
+headers = []           # header names (e.g. ["iostream", "thread"])
 
 [lint.check-options.readability-identifier-naming]  # options of a check (clang-tidy's CheckOptions)
 # ClassCase = "CamelCase"
@@ -194,7 +200,9 @@ The confusion of `int* a, b;` (`b` does not become a pointer) is prevented by ha
 | Key | Default | Description |
 |---|---|---|
 | `preset` | `"recommended"` | Base set of checks |
+| `guides` | `[]` | Style guides layered on the preset ("guides" below) |
 | `rules` | `[]` | Coding rules to enforce ("rules" below) |
+| `forbid` | `{}` | Functions and headers the team forbids ("forbid" below) |
 | `allow` | `[]` | Checks to disable |
 | `warn` | `[]` | Checks to report as warnings |
 | `deny` | `[]` | Checks to report as errors |
@@ -205,7 +213,7 @@ Values of `preset`:
 
 | Value | Meaning |
 |---|---|
-| `none` | No checks. Only the checks specified in `warn` / `deny` are run |
+| `none` | No checks. Only the checks specified in `guides`, `rules`, `forbid`, `warn` and `deny` are run |
 | `recommended` | Checks with few false positives, such as bug-prone code (bugprone), performance (performance), and modernization (part of modernize). The default |
 | `strict` | In addition to `recommended`, stricter checks such as readability (readability) and the C++ Core Guidelines family |
 
@@ -222,6 +230,7 @@ Check names are clang-tidy group names.
 | `performance-*` | Unnecessary copies, etc. |
 | Part of `modernize-*` | Uncontroversial ones such as `use-nullptr`, `use-override`, `make-unique`, `use-emplace` |
 | `readability-isolate-declaration` | One declaration per line (countermeasure for `int* a, b;`; a premise of the cuno default style) |
+| `modernize-*` checks that depend on the standard version | `use-starts-ends-with`, `use-std-format`, `use-std-numbers` and `use-integer-sign-comparison` act from C++20, and `use-std-print` from C++23. They report only when the standard version a source is compiled with provides the means to replace the older way of writing |
 
 Excluded:
 
@@ -251,6 +260,34 @@ In C projects, C++-only checks are automatically excluded. clang-tidy itself doe
 
 When the exclusion lists are adjusted, the change is written back into this specification.
 
+The checks that depend on the standard version are in `recommended`.
+
+- Reason: these are ways of writing that the standard added to replace older ones, not matters of taste. They are warnings, so the exit code does not change.
+- Which standard version they report under is decided by clang-tidy itself, from the standard version in each source's compile command. cuno does not look at the standard version (with C++17 neither `use-starts-ends-with` nor `use-std-print` reports anything, with C++20 only the former does, and with C++23 both do. `use-nullptr`, already included, also reports `NULL` and `0` in C from C23. Seen with clang-tidy 22).
+- The checks chosen are those that act from that standard version and whose fix is the standard way of writing added in that standard. `use-ranges`, `use-constraints` and `use-designated-initializers` stay in `strict`, because tastes differ on how to write them.
+
+#### guides
+
+`guides` names the style guides to layer on the preset. A guide's checks are warnings, like the preset's checks; to stop CI on them, write their names or a wildcard in `deny`.
+
+| Guide | Meaning | Checks |
+|---|---|---|
+| `core-guidelines` | C++ Core Guidelines | `cppcoreguidelines-*` |
+| `google` | Google C++ Style Guide | `google-*` |
+| `cert` | SEI CERT C / C++ Coding Standard | `cert-*` |
+| `hicpp` | High Integrity C++ | `hicpp-*` |
+| `llvm` | LLVM Coding Standards | `llvm-*` |
+
+- A guide's checks are treated with the same precedence as the preset's checks. Wildcards and names in `allow` / `warn` / `deny` take precedence over a guide's checks. The exclusions of the chosen preset ("Excluded" above; those of `strict` only under `strict`) apply to a guide's checks too.
+- A guide does not change `[fmt] style`. To match the formatting of `google` or `llvm`, write it in `[fmt] style` as well.
+  - Reason: formatting is decided in `[fmt]` and analysis in `[lint]`, so that each thing is decided in one place.
+- A check in a guide that cannot coexist with cuno's own conventions is removed from the guide and written in this specification with its reason.
+- An unknown name is an error (exit code 3), showing its line and the guides that can be written. Writing the same name twice is the same as writing it once.
+- In the `[lint]` of a C package (`c-std` and no `cxx-std`), only `cert` can be written. Any other guide is an error (exit code 3).
+  - Reason: the other guides' checks are for C++, and on C files they would pass while checking nothing.
+  - A guide other than `cert` inherited from `[workspace.lint]` or a `[base]` file is not an error and is not applied to a C package, as with `rules`. An inherited `cert` is applied.
+- `guides` in `[workspace.lint]` is added to each member's `guides`.
+
 #### rules
 
 `rules` names the coding rules a team enforces. cuno turns on the clang-tidy checks that check them and makes their findings errors (as `deny` does; exit code `1`), so that rules can be chosen by intent without knowing the checks' names.
@@ -266,15 +303,22 @@ When the exclusion lists are adjusted, the change is written back into this spec
 | `modern-syntax` | Use `nullptr`, `override` and `using` | `modernize-use-nullptr`, `modernize-use-override`, `modernize-use-using` | C++ |
 | `no-unsafe-functions` | No unsafe standard functions (`strcpy`, `strcat`, `gets` and the like) | `bugprone-unsafe-functions`, `clang-analyzer-security.insecureAPI.strcpy` | C and C++ |
 | `no-unsafe-buffers` | No subscripts or pointer arithmetic on raw buffers | clang's warning `-Wunsafe-buffer-usage` (`clang-diagnostic-unsafe-buffer-usage`) | C and C++ |
+| `no-global-constructors` | No global variables that run code at start-up or exit (those with a constructor or a destructor) | clang's warnings `-Wglobal-constructors`, `-Wexit-time-destructors` | C++ |
+| `no-double-promotion` | No implicit promotion of `float` to `double` | clang's warning `-Wdouble-promotion` | C and C++ |
+| `no-needless-copies` | No copies of parameters, loop variables or local variables where a reference would do | `performance-unnecessary-value-param`, `performance-for-range-copy`, `performance-unnecessary-copy-initialization` | C++ |
+| `no-narrowing` | No implicit conversions that may truncate a value | `bugprone-narrowing-conversions` | C and C++ |
 
 - `no-c-casts` uses `google-readability-casting`. It does not use `cppcoreguidelines-pro-type-cstyle-cast`.
   - Reason: `cppcoreguidelines-pro-type-cstyle-cast` does not report numeric casts (`(int)d`). With both checks, the same cast gets two overlapping fixes, and `--fix` applies neither (seen with clang-tidy 22).
   - `google-readability-casting` does not report casts to `void` (`(void)x`), casts inside `extern "C"`, or casts written in a macro either. `no-c-arrays` does not report arrays inside `extern "C"` either.
 - `no-unsafe-functions` uses two checks because `bugprone-unsafe-functions` reports `gets` and the like but not `strcpy` and `strcat` (seen with clang-tidy 18 and 22).
-- Rules are checked only inside `cuno lint` (clang-tidy). Build flags are not changed. `no-unsafe-buffers` too is checked by giving clang-tidy `-Wunsafe-buffer-usage`, so it works for a package built with MSVC or GCC.
+- `no-global-constructors` and `no-double-promotion` are rules for game and engine code.
+  - Reason: the constructors of global variables run before `main`, in an order that is not defined across files, and their destructors run at exit. An engine decides the order of initialization and shutdown itself. Games compute in `float`, so an implicit conversion to `double`, as in `v * 1.5`, slows the computation down without anyone noticing.
+  - A global variable initialized to a constant with `constexpr` or `constinit` does not get a `no-global-constructors` finding.
+- Rules are checked only inside `cuno lint` (clang-tidy). Build flags are not changed. The rules that use compiler warnings (`no-unsafe-buffers`, `no-global-constructors`, `no-double-promotion`) too are checked by giving clang-tidy those warnings, so they work for a package built with MSVC or GCC.
   - Reason: if a lint setting changed the result of a build, the same `Cuno.toml` would build differently per compiler. `warnings` and `warnings-as-errors` stay settings of `[build]`.
-  - When `no-unsafe-buffers` is written, the flags that silence every warning (`-w`, `/w`, `/W0`) are removed from the `compile_commands.json` that clang-tidy reads. They are not removed from the build.
-    - Reason: with those flags, adding `-Wunsafe-buffer-usage` after them reports nothing, and the rule would pass while checking nothing.
+  - When a rule that uses compiler warnings is written, the flags that silence every warning (`-w`, `/w`, `/W0`) are removed from the `compile_commands.json` that clang-tidy reads. They are not removed from the build.
+    - Reason: with those flags, adding `-Wunsafe-buffer-usage` or the like after them reports nothing, and the rule would pass while checking nothing.
   - With `preset = "none"`, when the only checks that run are compiler warnings such as `no-unsafe-buffers`, `objc-dealloc-in-category` runs as well, because clang-tidy does not run with compiler warnings alone. This check looks only at Objective-C, so it reports nothing in C and C++.
   - As for every other check, a rule's findings are shown only for the package's files (those not matched by `exclude`).
 - An unknown name is an error (exit code 3), showing its line and the rules that can be written.
@@ -286,6 +330,44 @@ When the exclusion lists are adjusted, the change is written back into this spec
 - A rule's checks are treated as if named in `deny` ("Precedence rules" below). Naming the same check in `allow` does not turn it off: the rule wins.
 - `rules` in `[workspace.lint]` is added to each member's `rules`, as `deny` is.
 - What is checked is how code is written, not its design. For example, whether a type owns its resources through RAII cannot be checked. `no-owning-raw-pointers` reports the result of `new` put in a raw pointer that is not a `gsl::owner`.
+
+#### forbid
+
+`[lint.forbid]` lists the functions and headers a team forbids. Using one is reported as an error (as `deny` does; exit code `1`).
+
+```toml
+[lint.forbid]
+functions = { "std::rand" = "engine::random", "malloc" = "" }
+headers = ["iostream", "thread", "SDL3/SDL_opengl.h"]
+```
+
+`functions`:
+
+- A key is a function name, and its value is what to use instead (`""` if there is nothing). The finding is reported by clang-tidy's `bugprone-unsafe-functions` (``function 'rand' is forbidden by Cuno.toml; 'engine::random' should be used instead``; with no replacement, ``...; it should not be used``).
+- A name is identifiers joined by `::` (a leading `::` may be written). Template arguments and parameter types cannot be written. Every overload with that name is reported. A member function can be written too, as in `engine::Allocator::raw`.
+- A name matches only the function with that name. However, a name starting with `std::` and a name without `::` match both the global function and the `std::` function (both `"std::rand"` and `"rand"` match `::rand` and `::std::rand`).
+  - Reason: in some standard libraries, `std::rand` is the global `::rand` underneath (seen with MSVC's standard library and clang-tidy 22), so matching only `std::rand` would leave a use unreported.
+- A value cannot contain control characters, `,`, `;` or `'` (they are separators in clang-tidy's configuration). A name not of the form above, or a value containing these characters, is an error (exit code 3) that shows its line.
+- In a package that writes `functions`, every `bugprone-unsafe-functions` finding is an error. The findings for unsafe standard functions such as `gets`, which were warnings under `recommended`, become errors too.
+  - Reason: in clang-tidy, the findings of one check are either all warnings or all errors. Suppressing the findings for standard functions would make those warnings disappear without anyone noticing.
+- clang-tidy 21 or later is required. Writing `functions` with an older clang-tidy is an error (exit code 3).
+  - Reason: the setting that adds functions exists from clang-tidy 20, and matching member functions from 21 (LLVM release notes). An older clang-tidy silently ignores settings it does not know, so the forbidding would pass while checking nothing.
+
+`headers`:
+
+- Among the headers included with `#include <...>`, headers of the standard library and of dependencies (those passed as system headers) are written by the name used in `#include`. `*` matches several headers (`"SDL3/*"`). The finding is reported by clang-tidy's `portability-restrict-system-includes` (``system include iostream not allowed``).
+- The package's own headers (including those in `include-dirs`) and headers included with `""` cannot be forbidden, because clang-tidy checks only the inclusion of system headers (seen with clang-tidy 22).
+- A name cannot be empty and may contain only letters, digits, `/`, `.`, `_`, `-`, `+` and `*`. Anything else is an error (exit code 3) that shows its line.
+- Only `#include` lines written in the package's files are reported. Headers included from within a dependency's headers are not.
+
+Common to both:
+
+- Forbid findings are treated with the same precedence as a name in `deny`, as rules are. Naming their checks (`bugprone-unsafe-functions`, `portability-restrict-system-includes`) in `allow` does not turn them off.
+- In a package whose `check-options` sets `CustomFunctions` of `bugprone-unsafe-functions` or `Includes` of `portability-restrict-system-includes`, writing the corresponding `functions` or `headers` is an error (exit code 3).
+  - Reason: which of the two settings is used would not be visible from `Cuno.toml`.
+- `[workspace.lint.forbid]` is added to each member's `[lint.forbid]`. When the same function is given different replacements, the member's is used.
+- The same settings are written to the generated `.clang-tidy`, so clang-tidy in an editor reports the same findings.
+- It can be written in a C package too (both checks examine C files).
 
 #### allow / warn / deny
 
@@ -336,16 +418,18 @@ Whether an option name or value is right, and whether the check has that option,
 | Situation | Exit code |
 |---|---|
 | No findings, or only warnings (preset checks / `warn`) | `0` |
-| There are findings for `deny` checks | `1` |
+| There are findings for `deny` checks, `rules` rules or `forbid` bans | `1` |
 | A compile error in clang-tidy itself (`clang-diagnostic-error`; a mismatch with the standard library (STL1000) is caught by the check before analysis with exit code 3, so it does not reach here) | `1` |
 
-Checks included in the preset are treated as **warnings** unless written in `deny`.
+Checks included in the preset and the guides are treated as **warnings** unless written in `deny` or used by `rules` or `forbid`.
 
 ## Tool versions
 
 The minimum version of clang-format / clang-tidy is **17**. clang-tidy reads the MSVC standard headers, so on Windows it must also, like Clang, be accepted by the MSVC standard library in use ([Toolchain specification](toolchain.md#minimum-compiler-versions)). clang-format does not read the standard library, so its only condition is the fixed 17.
 
 - Reason: this prevents formatting results from changing across versions and `fmt --check` results from diverging between local machines and CI.
+
+`cuno lint` for a package that writes `[lint.forbid] functions` requires clang-tidy 21 or later ("forbid" above).
 
 Checked by `cuno doctor`.
 

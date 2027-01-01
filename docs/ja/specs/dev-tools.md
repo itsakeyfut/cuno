@@ -125,10 +125,16 @@ exclude = []           # 整形しないファイル（例: ["third_party/**"]�
 
 [lint]
 preset = "recommended" # チェックの基本セット（none / recommended / strict）
+guides = []            # 重ねるスタイルガイド（core-guidelines / google / cert / hicpp / llvm）
+rules = []             # 守らせるコーディングルール
 allow = []             # 無効にするチェック
 warn = []              # 警告にするチェック
 deny = []              # エラーにするチェック
 exclude = []           # 解析しないファイル
+
+[lint.forbid]          # チームが禁止する関数とヘッダ
+functions = {}         # 関数の名前と置き換え先（例: { "std::rand" = "engine::random", "malloc" = "" }）
+headers = []           # ヘッダの名前（例: ["iostream", "thread"]）
 
 [lint.check-options.readability-identifier-naming]  # チェックのオプション（clang-tidy の CheckOptions）
 # ClassCase = "CamelCase"
@@ -194,7 +200,9 @@ exclude = []           # 解析しないファイル
 | 項目 | 既定値 | 説明 |
 |---|---|---|
 | `preset` | `"recommended"` | チェックの基本セット |
+| `guides` | `[]` | preset に重ねるスタイルガイド（下の「guides」） |
 | `rules` | `[]` | 守らせるコーディングルール（下の「rules」） |
+| `forbid` | `{}` | チームが禁止する関数とヘッダ（下の「forbid」） |
 | `allow` | `[]` | 無効にするチェック |
 | `warn` | `[]` | 警告にするチェック |
 | `deny` | `[]` | エラーにするチェック |
@@ -205,7 +213,7 @@ exclude = []           # 解析しないファイル
 
 | 値 | 意味 |
 |---|---|
-| `none` | チェックなし。`warn` / `deny` で指定したものだけをチェックする |
+| `none` | チェックなし。`guides`・`rules`・`forbid`・`warn`・`deny` で指定したものだけをチェックする |
 | `recommended` | バグの可能性（bugprone）、性能（performance）、モダン化（modernize の一部）など、誤検知が少ないもの。既定値 |
 | `strict` | `recommended` に加え、可読性（readability）や C++ Core Guidelines 系など厳しめのもの |
 
@@ -222,6 +230,7 @@ exclude = []           # 解析しないファイル
 | `performance-*` | 不要なコピー等 |
 | `modernize-*` の一部 | `use-nullptr`、`use-override`、`make-unique`、`use-emplace` など、意見が分かれないもの |
 | `readability-isolate-declaration` | 1 行に 1 宣言（`int* a, b;` 対策。cuno 既定スタイルの前提） |
+| 規格のバージョンで働く `modernize-*` | `use-starts-ends-with`・`use-std-format`・`use-std-numbers`・`use-integer-sign-comparison` は C++20 から、`use-std-print` は C++23 から働く。ソースをコンパイルする規格のバージョンが、古い書き方を置き換える手段を持つときだけ報告する |
 
 除外:
 
@@ -251,6 +260,34 @@ C のプロジェクトでは、C++ 専用のチェックは自動的に対象�
 
 除外リストを調整したときは、この仕様に書き戻す。
 
+規格のバージョンで働くチェックを `recommended` に入れる。
+
+- 理由: その規格で古い書き方を置き換えるためにできた書き方で、好みの問題ではない。警告なので、終了コードは変わらない。
+- どの規格のバージョンで報告するかは、clang-tidy が、ソースごとのコンパイルコマンドの規格のバージョンを見て自分で決める。cuno は規格のバージョンを見ない（C++17 では `use-starts-ends-with` も `use-std-print` も報告せず、C++20 では前者だけ、C++23 では両方を報告する。すでに含めている `use-nullptr` も、C では C23 から `NULL` と `0` を報告する。clang-tidy 22 で確認）。
+- 選んだのは、その規格のバージョンから働き、直し方がその規格で足された標準の書き方になるもの。`use-ranges`・`use-constraints`・`use-designated-initializers` は、書き方の好みが分かれるので、`strict` のまま。
+
+#### guides
+
+`guides` には、preset に重ねるスタイルガイドを名前で書く。ガイドのチェックは preset のチェックと同じく警告で、CI を止めるには、そのチェックの名前かワイルドカードを `deny` に書く。
+
+| ガイド | 意味 | チェック |
+|---|---|---|
+| `core-guidelines` | C++ Core Guidelines | `cppcoreguidelines-*` |
+| `google` | Google C++ Style Guide | `google-*` |
+| `cert` | SEI CERT C / C++ Coding Standard | `cert-*` |
+| `hicpp` | High Integrity C++ | `hicpp-*` |
+| `llvm` | LLVM Coding Standards | `llvm-*` |
+
+- ガイドのチェックは、preset のチェックと同じ優先度で扱う。`allow` / `warn` / `deny` のワイルドカードと名前が、ガイドのチェックより優先される。選んだ preset の除外（上の「除外」。`strict` の除外は `strict` のときだけ）は、ガイドのチェックにも働く。
+- ガイドは `[fmt] style` を変えない。`google` や `llvm` の整形にそろえるときは、`[fmt] style` にも書く。
+  - 理由: 整形は `[fmt]`、解析は `[lint]` と、1 つのことを 1 か所で決めるため。
+- ガイドの中で cuno の決まりと両立しないチェックは、ガイドから除き、その理由とともにこの仕様に書く。
+- 知らない名前はエラー（終了コード 3）で、その行と、書けるガイドの一覧を示す。同じ名前を 2 度書いても、1 度と同じ。
+- C のパッケージ（`cxx-std` がなく `c-std` だけ）の `[lint]` には、`cert` だけを書ける。ほかのガイドはエラー（終了コード 3）。
+  - 理由: ほかのガイドのチェックは C++ のもので、C のファイルでは何も確かめないまま通る。
+  - `[workspace.lint]` や `[base]` のファイルから受け継いだ `cert` 以外のガイドは、`rules` と同じくエラーにせず、C のパッケージには当てない。受け継いだ `cert` は当てる。
+- `[workspace.lint]` の `guides` は、メンバーの `guides` に足される。
+
 #### rules
 
 `rules` には、チームが守らせるコーディングルールを名前で書く。cuno は、それを確かめる clang-tidy のチェックを有効にし、指摘をエラー（`deny` と同じ。終了コード `1`）にする。チェックの名前を知らなくても、意図で選べるようにするため。
@@ -266,15 +303,22 @@ C のプロジェクトでは、C++ 専用のチェックは自動的に対象�
 | `modern-syntax` | `nullptr`・`override`・`using` を使う | `modernize-use-nullptr`、`modernize-use-override`、`modernize-use-using` | C++ |
 | `no-unsafe-functions` | 安全でない標準関数（`strcpy`・`strcat`・`gets` など）を使わない | `bugprone-unsafe-functions`、`clang-analyzer-security.insecureAPI.strcpy` | C と C++ |
 | `no-unsafe-buffers` | 生のバッファへの添字やポインタの演算を使わない | clang の警告 `-Wunsafe-buffer-usage`（`clang-diagnostic-unsafe-buffer-usage`） | C と C++ |
+| `no-global-constructors` | 起動時や終了時にコードが走るグローバル変数（コンストラクタかデストラクタを持つもの）を使わない | clang の警告 `-Wglobal-constructors`、`-Wexit-time-destructors` | C++ |
+| `no-double-promotion` | `float` を暗黙に `double` にしない | clang の警告 `-Wdouble-promotion` | C と C++ |
+| `no-needless-copies` | 参照で済む引数・ループ変数・ローカル変数をコピーしない | `performance-unnecessary-value-param`、`performance-for-range-copy`、`performance-unnecessary-copy-initialization` | C++ |
+| `no-narrowing` | 値が切り捨てられうる暗黙の変換をしない | `bugprone-narrowing-conversions` | C と C++ |
 
 - `no-c-casts` は `google-readability-casting` を使う。`cppcoreguidelines-pro-type-cstyle-cast` は使わない。
   - 理由: `cppcoreguidelines-pro-type-cstyle-cast` は数値のキャスト（`(int)d`）を報告しない。両方を使うと、同じキャストに 2 つの直し方が重なり、`--fix` がどちらも直さない（clang-tidy 22 で確認）。
   - `google-readability-casting` も、`void` へのキャスト（`(void)x`）、`extern "C"` の中、マクロで書いたキャストは報告しない。`no-c-arrays` も `extern "C"` の中の配列は報告しない。
 - `no-unsafe-functions` に 2 つのチェックを使うのは、`bugprone-unsafe-functions` が `gets` などを報告し、`strcpy` と `strcat` を報告しないため（clang-tidy 18 と 22 で確認）。
-- ルールは `cuno lint`（clang-tidy）の中だけで確かめる。ビルドのフラグは変えない。`no-unsafe-buffers` も、clang-tidy に `-Wunsafe-buffer-usage` を渡して確かめるので、MSVC や GCC でビルドするパッケージでも効く。
+- `no-global-constructors` と `no-double-promotion` は、ゲームとエンジンのコード向けのルール。
+  - 理由: グローバル変数のコンストラクタは `main` の前に、ファイルをまたいで決まらない順で走り、デストラクタは終了時に走る。エンジンは、初期化と終了の順を自分で決める。ゲームは `float` で計算するので、`v * 1.5` のような暗黙の `double` への変換は、気づかないまま計算を遅くする。
+  - `constexpr` や `constinit` で定数に初期化されるグローバル変数は、`no-global-constructors` の指摘を受けない。
+- ルールは `cuno lint`（clang-tidy）の中だけで確かめる。ビルドのフラグは変えない。コンパイラの警告を使うルール（`no-unsafe-buffers`・`no-global-constructors`・`no-double-promotion`）も、clang-tidy にその警告を渡して確かめるので、MSVC や GCC でビルドするパッケージでも効く。
   - 理由: lint の設定がビルドの結果を変えると、同じ `Cuno.toml` のビルドがコンパイラごとに違う結果になる。`warnings` と `warnings-as-errors` は `[build]` の設定のまま。
-  - `no-unsafe-buffers` を書いたときは、clang-tidy が読む `compile_commands.json` から、すべての警告を消すフラグ（`-w`、`/w`、`/W0`）を除く。ビルドは除かない。
-    - 理由: その後に `-Wunsafe-buffer-usage` を足しても、警告は出ず、ルールは何も確かめないまま通る。
+  - コンパイラの警告を使うルールを書いたときは、clang-tidy が読む `compile_commands.json` から、すべての警告を消すフラグ（`-w`、`/w`、`/W0`）を除く。ビルドは除かない。
+    - 理由: その後に `-Wunsafe-buffer-usage` などを足しても、警告は出ず、ルールは何も確かめないまま通る。
   - `preset = "none"` で、動くチェックが `no-unsafe-buffers` のようなコンパイラの警告だけのときは、`objc-dealloc-in-category` も動かす。clang-tidy は、コンパイラの警告だけでは動かないため。このチェックは Objective-C だけを調べるので、C と C++ では何も報告しない。
   - ルールの指摘も、ほかのチェックと同じく、パッケージのファイル（`exclude` に当てはまらないもの）のものだけを示す。
 - 知らない名前はエラー（終了コード 3）で、その行と、書けるルールの一覧を示す。
@@ -286,6 +330,44 @@ C のプロジェクトでは、C++ 専用のチェックは自動的に対象�
 - ルールのチェックは、`deny` に名前で書いたのと同じ優先度で扱う（下の「優先規則」）。`allow` に同じ名前を書いても、ルールのほうが勝つ。
 - `[workspace.lint]` の `rules` は、`deny` と同じくメンバーの `rules` に足される。
 - 確かめられるのは書き方で、設計ではない。たとえば、型が資源を RAII で持つかどうかは確かめられない。`no-owning-raw-pointers` は、`new` の結果を `gsl::owner` でない生ポインタに入れることを指摘する。
+
+#### forbid
+
+`[lint.forbid]` には、チームが禁止する関数とヘッダを書く。使っていれば、その指摘はエラー（`deny` と同じ。終了コード `1`）。
+
+```toml
+[lint.forbid]
+functions = { "std::rand" = "engine::random", "malloc" = "" }
+headers = ["iostream", "thread", "SDL3/SDL_opengl.h"]
+```
+
+`functions`:
+
+- キーは関数の名前、値は代わりに使うもの（なければ `""`）。指摘は clang-tidy の `bugprone-unsafe-functions` が出す（``function 'rand' is forbidden by Cuno.toml; 'engine::random' should be used instead``。代わりがなければ ``...; it should not be used``）。
+- 名前は、識別子を `::` でつないだもの（先頭の `::` は書ける）。テンプレートの引数や引数の型は書けない。同じ名前のオーバーロードは、すべて指摘する。メンバー関数も `engine::Allocator::raw` のように書ける。
+- 名前は、その名前の関数にだけ一致する。ただし、`std::` で始まる名前と `::` を含まない名前は、グローバルの関数と `std::` の関数の両方に一致する（`"std::rand"` も `"rand"` も、`::rand` と `::std::rand` に一致する）。
+  - 理由: 標準ライブラリによっては、`std::rand` の中身はグローバルの `::rand` で（MSVC の標準ライブラリと clang-tidy 22 で確認）、`std::rand` だけに一致させると、使っていても報告されない。
+- 値には、制御文字と `,`・`;`・`'` を書けない（clang-tidy の設定の区切りになるため）。名前が上の形でないとき、または値にこれらの文字を含むときはエラー（終了コード 3）で、その行を示す。
+- `functions` を書いたパッケージでは、`bugprone-unsafe-functions` の指摘はすべてエラーになる。`recommended` では警告だった、`gets` などの安全でない標準関数の指摘もエラーになる。
+  - 理由: clang-tidy では、1 つのチェックの指摘は、すべて警告かすべてエラーのどちらかになる。標準関数の指摘を出さないようにすると、気づかないまま警告が消える。
+- clang-tidy 21 以上が要る。それより古い clang-tidy で `functions` を書いていれば、エラー（終了コード 3）。
+  - 理由: 関数を足す設定は clang-tidy 20 から、メンバー関数に一致させるのは 21 から（LLVM のリリースノート）。古い clang-tidy は知らない設定を黙って無視するので、禁止が何も確かめないまま通る。
+
+`headers`:
+
+- `#include <...>` で読み込むヘッダのうち、標準ライブラリと依存ライブラリ（システムヘッダとして渡すもの）のヘッダを、`#include` に書く名前で書く。`*` で複数のヘッダに一致させられる（`"SDL3/*"`）。指摘は clang-tidy の `portability-restrict-system-includes` が出す（``system include iostream not allowed``）。
+- パッケージ自身のヘッダ（`include-dirs` のものを含む）と、`""` で読み込むヘッダは禁止できない。clang-tidy がシステムヘッダの読み込みだけを調べるため（clang-tidy 22 で確認）。
+- 名前は空にできず、使えるのは英数字と `/` `.` `_` `-` `+` `*` だけ。違えばエラー（終了コード 3）で、その行を示す。
+- 指摘するのは、パッケージのファイルに書いた `#include` だけ。依存ライブラリのヘッダが中で読み込むものは指摘しない。
+
+共通:
+
+- 禁止の指摘は、ルールと同じく `deny` に名前で書いたのと同じ優先度で扱う。`allow` にそのチェック（`bugprone-unsafe-functions`、`portability-restrict-system-includes`）を書いても外れない。
+- `check-options` に、`bugprone-unsafe-functions` の `CustomFunctions`、または `portability-restrict-system-includes` の `Includes` を書いたパッケージで、対応する `functions` か `headers` を書くとエラー（終了コード 3）。
+  - 理由: どちらの設定が使われるかが、`Cuno.toml` から見えないため。
+- `[workspace.lint.forbid]` は、メンバーの `[lint.forbid]` に足される。同じ関数に違う代わりを書いたときは、メンバーのものを使う。
+- 生成する `.clang-tidy` にも同じ設定を書くので、エディタの clang-tidy も同じ指摘を出す。
+- C のパッケージでも書ける（どちらのチェックも C のファイルを調べる）。
 
 #### allow / warn / deny
 
@@ -336,16 +418,18 @@ LineThreshold = 80
 | 状況 | 終了コード |
 |---|---|
 | 指摘なし、または警告（preset のチェック・`warn`）のみ | `0` |
-| `deny` のチェックに該当する指摘がある | `1` |
+| `deny` のチェック、`rules` のルール、`forbid` の禁止に該当する指摘がある | `1` |
 | clang-tidy 自身のコンパイルエラー（`clang-diagnostic-error`。標準ライブラリとの不一致（STL1000）は解析の前の確認で終了コード 3 になるので、ここには来ない） | `1` |
 
-preset に含まれるチェックは、`deny` に書かない限り**警告**扱い。
+preset とガイドに含まれるチェックは、`deny` に書くか、`rules` か `forbid` がそのチェックを使わない限り**警告**扱い。
 
 ## ツールのバージョン
 
 clang-format / clang-tidy の最低バージョンは **17**。clang-tidy は MSVC の標準ヘッダを読むので、Windows ではさらに Clang と同じく、使用する MSVC 標準ライブラリが受け付けることを条件とする（[ツールチェーンの仕様](toolchain.md#コンパイラの最低バージョン)）。clang-format は標準ライブラリを読まないので、固定の 17 だけを条件とする。
 
 - 理由: バージョンによって整形結果が変わり、手元と CI で `fmt --check` の結果が食い違うのを防ぐため。
+
+`[lint.forbid] functions` を書いたパッケージの `cuno lint` には、clang-tidy 21 以上が要る（上の「forbid」）。
 
 `cuno doctor` で確認する。
 
