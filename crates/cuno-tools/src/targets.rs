@@ -54,17 +54,23 @@ pub fn select(
 
 /// `path` from the project `root`, with `/` between its names, as `exclude`
 /// patterns are written and messages show it. A `root` spelled with `.` or
-/// `..` is matched as written and then normalized, and one spelled in
-/// another case is matched as the host's file systems compare names
-/// (`case`; `docs/en/specs/manifest.md`, "File layout"). A path not under
-/// `root` is the path as written, with `/` between its names.
+/// `..` is matched as written and then normalized, and one spelled another
+/// way (in another case, or through a link to it) is found as the ancestor
+/// of `path` that is the same place as `root`, as the host's file systems
+/// compare names (`case`; `docs/en/specs/manifest.md`, "File layout"). The
+/// rest of the path is kept as written: a link below the root is matched
+/// and shown as the path the project uses, not as where it leads. A path
+/// not under `root` is the path as written, with `/` between its names.
 pub fn relative(root: &Path, path: &Path, case: NameCase) -> String {
     let from_root = path
         .strip_prefix(root)
         .or_else(|_| path.strip_prefix(paths::lexical(root)))
         .map(Path::to_path_buf)
         .ok()
-        .or_else(|| paths::relative(path, root, case));
+        .or_else(|| {
+            let ancestor = path.ancestors().find(|a| paths::same(a, root, case))?;
+            path.strip_prefix(ancestor).ok().map(Path::to_path_buf)
+        });
     match from_root {
         Some(from_root) => slashed(&from_root),
         None => as_written(path),
@@ -98,8 +104,8 @@ mod tests {
     /// leaves out a file the user excluded (#1231). Skipped where the other
     /// spelling does not open.
     ///
-    /// Mutation: drop the `paths::relative` step from `relative`; this test
-    /// fails.
+    /// Mutation: drop the fallback that finds the root among the path's
+    /// ancestors; this test fails.
     #[test]
     fn a_path_spelling_the_root_in_another_case_is_relative_and_excluded() {
         let dir = tempfile::tempdir().unwrap();
@@ -120,6 +126,41 @@ mod tests {
             NameCase::Insensitive,
         );
         assert_eq!(targets, Targets::default());
+    }
+
+    /// A junction below the root is matched by `exclude` as the path the
+    /// project uses, whichever way the root is spelled: the rest of the path
+    /// is kept as written, not resolved (the review of #1231).
+    ///
+    /// Mutation: resolve the whole path with `paths::relative` in the
+    /// fallback; this test fails.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_below_the_root_is_excluded_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        std::fs::create_dir_all(root.join("shared")).unwrap();
+        std::fs::write(root.join("shared").join("m.c"), "").unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("jd"))
+            .arg(root.join("shared"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let other = PathBuf::from(root.to_string_lossy().to_uppercase());
+        for spelled in [&root, &other] {
+            let path = spelled.join("jd").join("m.c");
+            assert_eq!(relative(&root, &path, NameCase::Insensitive), "jd/m.c");
+            let targets = select(
+                &root,
+                vec![path],
+                &[glob("jd/*")],
+                None,
+                NameCase::Insensitive,
+            );
+            assert_eq!(targets, Targets::default(), "{}", spelled.display());
+        }
     }
 
     /// A path not under the root is shown as written, its prefix and root
