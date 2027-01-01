@@ -436,12 +436,15 @@ pub fn lint(
             // A compile error is shown wherever it is, since the source
             // could not be analysed. Other findings in another file are not
             // the package's, though they may explain why clang-tidy failed.
-            // A warning promoted by `WarningsAsErrors` (a rule's or a
-            // `deny`'s `clang-diagnostic-*`) was analysed, and is the
-            // package's only where the package is.
+            // A compiler warning made an error, by `WarningsAsErrors` (a
+            // rule's or a `deny`'s `clang-diagnostic-*`) or by the build's
+            // own `-Werror` or `/WX`, was analysed, and is the package's
+            // only where the package is (`dev-tools.md`, "rules").
             let compile_error = finding.error
-                && finding.check.contains("clang-diagnostic-")
-                && !finding.check.contains("-warnings-as-errors");
+                && finding
+                    .check
+                    .split(',')
+                    .any(|c| c == "clang-diagnostic-error");
             if !compile_error && !ours(&path) {
                 explained |= finding.error;
                 continue;
@@ -781,12 +784,14 @@ Suppressed 4 warnings (4 in non-user code).
     }
 
     /// A compile error is shown and counted in any file, the package's or
-    /// not. Another file's deny finding is not shown, but explains why
+    /// not. Another file's deny finding, or a warning the build's `-Werror`
+    /// made an error, is not shown, but explains why
     /// clang-tidy failed. An indented excerpt that looks like a finding, or
     /// like a tally, is part of the finding above it.
     ///
     /// Mutations:
     /// - drop a foreign compile error
+    /// - show a foreign warning that `-Werror` made an error
     /// - let a dropped finding explain a failure
     /// - take an indented line for a finding
     /// - drop an indented line ending in "generated."
@@ -818,16 +823,23 @@ Suppressed 4 warnings (4 in non-user code).
         assert_eq!((linted.warnings, linted.errors), (1, 1));
         assert!(linted.failed.is_empty(), "{:?}", linted.failed);
 
-        let linted = analyse(
-            &Answers {
-                stdout: "/p/vendor/v.h:1:1: error: theirs [bugprone-y,-warnings-as-errors]\n",
-                success: false,
-            },
-            &["src/a.cpp"],
-        );
-        assert!(linted.shown.is_empty());
-        assert_eq!(linted.errors, 0);
-        assert!(linted.failed.is_empty(), "{:?}", linted.failed);
+        // A deny finding, and a compiler warning the build's `-Werror` made
+        // an error, in another file.
+        for theirs in [
+            "/p/vendor/v.h:1:1: error: theirs [bugprone-y,-warnings-as-errors]\n",
+            "/p/vendor/v.h:1:1: error: theirs [clang-diagnostic-double-promotion]\n",
+        ] {
+            let linted = analyse(
+                &Answers {
+                    stdout: theirs,
+                    success: false,
+                },
+                &["src/a.cpp"],
+            );
+            assert!(linted.shown.is_empty(), "{theirs}");
+            assert_eq!(linted.errors, 0, "{theirs}");
+            assert!(linted.failed.is_empty(), "{:?}", linted.failed);
+        }
     }
 
     /// The files the exported fixes would change are every replacement's

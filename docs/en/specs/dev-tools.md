@@ -325,7 +325,7 @@ The checks that depend on the standard version are in `recommended`.
   - When a rule that uses compiler warnings is written, the flags that silence every warning (`-w`, `/w`, `/W0`) are removed from the `compile_commands.json` that clang-tidy reads. They are not removed from the build.
     - Reason: with those flags, adding `-Wunsafe-buffer-usage` or the like after them reports nothing, and the rule would pass while checking nothing.
   - With `preset = "none"`, when the only checks that run are compiler warnings such as `no-unsafe-buffers`, `objc-dealloc-in-category` runs as well, because clang-tidy does not run with compiler warnings alone. This check looks only at Objective-C, so it reports nothing in C and C++.
-  - As for every other check, a rule's findings are shown only for the package's files (those not matched by `exclude`).
+  - As for every other check, a rule's findings are shown only for the package's files (those not matched by `exclude`). So is a compiler warning made an error by the build flags of `warnings-as-errors = true` (`-Werror`, `/WX`). Only a compile error that kept the source from being analysed (`clang-diagnostic-error`) is shown in other files too.
 - An unknown name is an error (exit code 3), showing its line and the rules that can be written.
 - A C++-only rule in the `[lint]` of a C package (`c-std` and no `cxx-std`) is an error (exit code 3).
   - Reason: clang-tidy does not run C++ checks on C files, so the rule would pass while checking nothing.
