@@ -32,12 +32,12 @@ pub fn select(
 ) -> Targets {
     let mut targets = Targets::default();
     for path in code {
-        let shown = relative(root, &path);
+        let shown = relative(root, &path, case);
         if exclude.iter().any(|glob| glob.matches(&shown, case)) {
             continue;
         }
         if let Some(workspace) = workspace {
-            let shown = relative(&workspace.root, &path);
+            let shown = relative(&workspace.root, &path, case);
             if (workspace.patterns.iter()).any(|glob| glob.matches(&shown, case)) {
                 continue;
             }
@@ -54,17 +54,35 @@ pub fn select(
 
 /// `path` from the project `root`, with `/` between its names, as `exclude`
 /// patterns are written and messages show it. A `root` spelled with `.` or
-/// `..` is matched as written and then normalized.
-pub fn relative(root: &Path, path: &Path) -> String {
+/// `..` is matched as written and then normalized, and one spelled in
+/// another case is matched as the host's file systems compare names
+/// (`case`; `docs/en/specs/manifest.md`, "File layout"). A path not under
+/// `root` is the path as written, with `/` between its names.
+pub fn relative(root: &Path, path: &Path, case: NameCase) -> String {
     let from_root = path
         .strip_prefix(root)
         .or_else(|_| path.strip_prefix(paths::lexical(root)))
-        .unwrap_or(path);
-    from_root
-        .components()
+        .map(Path::to_path_buf)
+        .ok()
+        .or_else(|| paths::relative(path, root, case));
+    match from_root {
+        Some(from_root) => slashed(&from_root),
+        None => as_written(path),
+    }
+}
+
+/// `path`'s names, each as spelled, joined with `/`: for a relative path.
+fn slashed(path: &Path) -> String {
+    path.components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// `path` as written with `/` for `\`, its prefix and root kept as they are
+/// (`C:/Users/...`), rather than joined with `/` as names.
+fn as_written(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 #[cfg(test)]
@@ -73,6 +91,52 @@ mod tests {
 
     fn glob(pattern: &str) -> Glob {
         Glob::parse(pattern).unwrap()
+    }
+
+    /// A path that spells the root in another case is relative to the root
+    /// where the file system ignores case, and `exclude` matches it, so fmt
+    /// leaves out a file the user excluded (#1231). Skipped where the other
+    /// spelling does not open.
+    ///
+    /// Mutation: drop the `paths::relative` step from `relative`; this test
+    /// fails.
+    #[test]
+    fn a_path_spelling_the_root_in_another_case_is_relative_and_excluded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        std::fs::create_dir_all(root.join("tools")).unwrap();
+        std::fs::write(root.join("tools").join("m.c"), "").unwrap();
+        let other = PathBuf::from(root.to_string_lossy().to_uppercase());
+        if other == root || !other.join("tools").join("m.c").is_file() {
+            return;
+        }
+        let path = other.join("tools").join("m.c");
+        assert_eq!(relative(&root, &path, NameCase::Insensitive), "tools/m.c");
+        let targets = select(
+            &root,
+            vec![path],
+            &[glob("tools/*")],
+            None,
+            NameCase::Insensitive,
+        );
+        assert_eq!(targets, Targets::default());
+    }
+
+    /// A path not under the root is shown as written, its prefix and root
+    /// kept, never joined with `/` as names (#1231).
+    ///
+    /// Mutation: join every component with `/` again; this test fails.
+    #[test]
+    fn a_path_outside_the_root_is_shown_as_written() {
+        let (root, path, shown) = if cfg!(windows) {
+            (r"D:\p", r"C:\elsewhere\x.c", "C:/elsewhere/x.c")
+        } else {
+            ("/p", "/elsewhere/x.c", "/elsewhere/x.c")
+        };
+        assert_eq!(
+            relative(Path::new(root), Path::new(path), NameCase::host()),
+            shown
+        );
     }
 
     /// A pattern matches the path from the root, whatever the case on
@@ -104,7 +168,10 @@ mod tests {
         );
         assert_eq!(targets.files, [code[0].clone(), code[2].clone()]);
         assert!(targets.links.is_empty());
-        assert_eq!(relative(&spelled, &code[2]), "tests/t.cpp");
+        assert_eq!(
+            relative(&spelled, &code[2], NameCase::Insensitive),
+            "tests/t.cpp"
+        );
     }
 
     /// A file link is set apart from the files, not dropped.
