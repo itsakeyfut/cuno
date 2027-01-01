@@ -537,8 +537,17 @@ CUNO_TEST_WIDE_FROM(u, unsigned long long)
 #define CUNO_TEST_COUNTER_LOUD
 #endif
 /* `call` registers test `id` with the runtime (cuno_test_register); it is
- * called at the program's start. */
-#if defined(__cplusplus)
+ * called at the program's start. In C++ that is a global initialised by a
+ * call, which clang's -Wglobal-constructors reports at the user's test, so
+ * the warning is turned off around it: [lint] rules no-global-constructors
+ * would otherwise fail every file with a test in it (dev-tools.md, "rules"). */
+#if defined(__cplusplus) && defined(__clang__)
+#define CUNO_TEST_REGISTER(id, call)                                                           \
+    _Pragma("clang diagnostic push")                                                           \
+    _Pragma("clang diagnostic ignored \"-Wglobal-constructors\"")                              \
+    static const int CUNO_TEST_CAT(cuno_test_registered_, id) = (call, 0);                     \
+    _Pragma("clang diagnostic pop")
+#elif defined(__cplusplus)
 #define CUNO_TEST_REGISTER(id, call)                                                           \
     static const int CUNO_TEST_CAT(cuno_test_registered_, id) = (call, 0);
 #elif defined(_MSC_VER) && !defined(__clang__)

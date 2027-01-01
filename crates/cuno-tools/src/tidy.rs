@@ -57,8 +57,8 @@ const STRICT: &[&str] = &[
 const NO_OP_CHECK: &str = "objc-dealloc-in-category";
 
 /// The clang-tidy checks that check `rule` (`docs/en/specs/dev-tools.md`,
-/// "rules"). `no-unsafe-buffers` is clang's warning, which clang-tidy
-/// reports once given `-Wunsafe-buffer-usage` ([`extra_args`]).
+/// "rules"). A `clang-diagnostic-*` check is a compiler warning, which
+/// clang-tidy reports only once given its `-W` flag ([`rule_warning_flags`]).
 pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
     match rule {
         LintRule::NoOwningRawPointers => &["cppcoreguidelines-owning-memory"],
@@ -81,6 +81,45 @@ pub fn rule_checks(rule: LintRule) -> &'static [&'static str] {
             "clang-analyzer-security.insecureAPI.strcpy",
         ],
         LintRule::NoUnsafeBuffers => &["clang-diagnostic-unsafe-buffer-usage"],
+        // Not `-Wexit-time-destructors`, which also reports a function's
+        // local static: that is how an engine chooses its own order of
+        // initialisation (`dev-tools.md`, "rules").
+        LintRule::NoGlobalConstructors => &["clang-diagnostic-global-constructors"],
+        LintRule::NoDoublePromotion => &["clang-diagnostic-double-promotion"],
+        LintRule::NoNeedlessCopies => &[
+            "performance-unnecessary-value-param",
+            "performance-for-range-copy",
+            "performance-unnecessary-copy-initialization",
+        ],
+        // The check misses conversions to unsigned types (`int` to
+        // `uint8_t`), which clang's warnings report.
+        LintRule::NoNarrowing => &[
+            "bugprone-narrowing-conversions",
+            "clang-diagnostic-implicit-int-conversion",
+            "clang-diagnostic-shorten-64-to-32",
+        ],
+    }
+}
+
+/// The compiler warnings clang-tidy is given for `rule`, so that its
+/// `clang-diagnostic-*` checks have something to report. A rule with any
+/// also needs the warning-silencing flags kept out of what clang-tidy reads
+/// (`docs/en/specs/dev-tools.md`, "rules").
+pub fn rule_warning_flags(rule: LintRule) -> &'static [&'static str] {
+    match rule {
+        LintRule::NoUnsafeBuffers => &["-Wunsafe-buffer-usage"],
+        LintRule::NoGlobalConstructors => &["-Wglobal-constructors"],
+        LintRule::NoDoublePromotion => &["-Wdouble-promotion"],
+        LintRule::NoNarrowing => &["-Wimplicit-int-conversion", "-Wshorten-64-to-32"],
+        LintRule::NoOwningRawPointers
+        | LintRule::NoMalloc
+        | LintRule::SmartPointerFactories
+        | LintRule::NoCCasts
+        | LintRule::NoCArrays
+        | LintRule::NoPointerArithmetic
+        | LintRule::ModernSyntax
+        | LintRule::NoUnsafeFunctions
+        | LintRule::NoNeedlessCopies => &[],
     }
 }
 
@@ -97,20 +136,13 @@ pub fn extra_args(lint: &Lint, host: HostOs) -> Vec<&'static str> {
         args.extend(["-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"]);
     }
     for rule in &lint.rules {
-        match rule {
-            LintRule::NoUnsafeBuffers => args.push("-Wunsafe-buffer-usage"),
-            LintRule::NoOwningRawPointers
-            | LintRule::NoMalloc
-            | LintRule::SmartPointerFactories
-            | LintRule::NoCCasts
-            | LintRule::NoCArrays
-            | LintRule::NoPointerArithmetic
-            | LintRule::ModernSyntax
-            | LintRule::NoUnsafeFunctions => {}
+        for warning in rule_warning_flags(*rule) {
+            // A rule may stand twice, from the workspace and from the member.
+            if !args.contains(warning) {
+                args.push(warning);
+            }
         }
     }
-    // A rule may stand twice, from the workspace and from the member.
-    args.dedup();
     args
 }
 
@@ -404,12 +436,15 @@ pub fn lint(
             // A compile error is shown wherever it is, since the source
             // could not be analysed. Other findings in another file are not
             // the package's, though they may explain why clang-tidy failed.
-            // A warning promoted by `WarningsAsErrors` (a rule's or a
-            // `deny`'s `clang-diagnostic-*`) was analysed, and is the
-            // package's only where the package is.
+            // A compiler warning made an error, by `WarningsAsErrors` (a
+            // rule's or a `deny`'s `clang-diagnostic-*`) or by the build's
+            // own `-Werror` or `/WX`, was analysed, and is the package's
+            // only where the package is (`dev-tools.md`, "rules").
             let compile_error = finding.error
-                && finding.check.contains("clang-diagnostic-")
-                && !finding.check.contains("-warnings-as-errors");
+                && finding
+                    .check
+                    .split(',')
+                    .any(|c| c == "clang-diagnostic-error");
             if !compile_error && !ours(&path) {
                 explained |= finding.error;
                 continue;
@@ -749,12 +784,14 @@ Suppressed 4 warnings (4 in non-user code).
     }
 
     /// A compile error is shown and counted in any file, the package's or
-    /// not. Another file's deny finding is not shown, but explains why
+    /// not. Another file's deny finding, or a warning the build's `-Werror`
+    /// made an error, is not shown, but explains why
     /// clang-tidy failed. An indented excerpt that looks like a finding, or
     /// like a tally, is part of the finding above it.
     ///
     /// Mutations:
     /// - drop a foreign compile error
+    /// - show a foreign warning that `-Werror` made an error
     /// - let a dropped finding explain a failure
     /// - take an indented line for a finding
     /// - drop an indented line ending in "generated."
@@ -786,16 +823,23 @@ Suppressed 4 warnings (4 in non-user code).
         assert_eq!((linted.warnings, linted.errors), (1, 1));
         assert!(linted.failed.is_empty(), "{:?}", linted.failed);
 
-        let linted = analyse(
-            &Answers {
-                stdout: "/p/vendor/v.h:1:1: error: theirs [bugprone-y,-warnings-as-errors]\n",
-                success: false,
-            },
-            &["src/a.cpp"],
-        );
-        assert!(linted.shown.is_empty());
-        assert_eq!(linted.errors, 0);
-        assert!(linted.failed.is_empty(), "{:?}", linted.failed);
+        // A deny finding, and a compiler warning the build's `-Werror` made
+        // an error, in another file.
+        for theirs in [
+            "/p/vendor/v.h:1:1: error: theirs [bugprone-y,-warnings-as-errors]\n",
+            "/p/vendor/v.h:1:1: error: theirs [clang-diagnostic-double-promotion]\n",
+        ] {
+            let linted = analyse(
+                &Answers {
+                    stdout: theirs,
+                    success: false,
+                },
+                &["src/a.cpp"],
+            );
+            assert!(linted.shown.is_empty(), "{theirs}");
+            assert_eq!(linted.errors, 0, "{theirs}");
+            assert!(linted.failed.is_empty(), "{:?}", linted.failed);
+        }
     }
 
     /// The files the exported fixes would change are every replacement's
@@ -1010,7 +1054,7 @@ Diagnostics:
         }
         // The spec's table, row by row: the name a user writes, whether it
         // is C++ alone, and the checks.
-        let table: [(&str, bool, &[&str]); 9] = [
+        let table: [(&str, bool, &[&str]); 13] = [
             (
                 "no-owning-raw-pointers",
                 true,
@@ -1050,6 +1094,34 @@ Diagnostics:
                 "no-unsafe-buffers",
                 false,
                 &["clang-diagnostic-unsafe-buffer-usage"],
+            ),
+            (
+                "no-global-constructors",
+                true,
+                &["clang-diagnostic-global-constructors"],
+            ),
+            (
+                "no-double-promotion",
+                false,
+                &["clang-diagnostic-double-promotion"],
+            ),
+            (
+                "no-needless-copies",
+                true,
+                &[
+                    "performance-unnecessary-value-param",
+                    "performance-for-range-copy",
+                    "performance-unnecessary-copy-initialization",
+                ],
+            ),
+            (
+                "no-narrowing",
+                false,
+                &[
+                    "bugprone-narrowing-conversions",
+                    "clang-diagnostic-implicit-int-conversion",
+                    "clang-diagnostic-shorten-64-to-32",
+                ],
             ),
         ];
         assert_eq!(LintRule::ALL.len(), table.len());
@@ -1098,6 +1170,61 @@ Diagnostics:
             "[lint]\npreset = \"none\"\nrules = [\"no-unsafe-buffers\", \"no-c-casts\"]\n",
         ));
         assert_eq!(judge(&c, NO_OP_CHECK), (false, false));
+    }
+
+    /// A rule that is a compiler warning gives clang-tidy that warning, and
+    /// only such a rule does: each `clang-diagnostic-*` check of a rule has
+    /// its `-W` argument, in the written `.clang-tidy` too, once however
+    /// often the rule stands (`dev-tools.md`, "rules").
+    ///
+    /// Mutations, each failing this test:
+    /// - drop `-Wshorten-64-to-32` from `no-narrowing`
+    /// - return no warning for `no-double-promotion`
+    /// - give a warning to a rule with no `clang-diagnostic-*` check
+    /// - push a warning each time its rule stands
+    /// - add the no-op check only for `no-unsafe-buffers`, or also for a
+    ///   rule with a check that is not a warning
+    #[test]
+    fn a_rule_checked_by_a_compiler_warning_passes_it_to_clang_tidy() {
+        for rule in LintRule::ALL.iter().map(|(r, _)| *r) {
+            let diagnostics: Vec<&str> = (rule_checks(rule).iter())
+                .filter_map(|c| c.strip_prefix("clang-diagnostic-"))
+                .collect();
+            let warnings: Vec<&str> = (rule_warning_flags(rule).iter())
+                .map(|w| w.strip_prefix("-W").unwrap_or(w))
+                .collect();
+            assert_eq!(warnings, diagnostics, "{rule:?}");
+            // Alone under `preset = "none"`, a rule that is only compiler
+            // warnings keeps clang-tidy running with the no-op check.
+            let alone = clang_tidy_config(&lint(&format!(
+                "[lint]\npreset = \"none\"\nrules = [\"{}\"]\n",
+                rule.as_str()
+            )));
+            let only_warnings = diagnostics.len() == rule_checks(rule).len();
+            assert_eq!(
+                judge(&alone, NO_OP_CHECK),
+                (only_warnings, false),
+                "{rule:?}"
+            );
+        }
+        let both = lint(
+            "[lint]\npreset = \"none\"\nrules = [\"no-narrowing\", \"no-double-promotion\", \"no-narrowing\"]\n",
+        );
+        assert_eq!(
+            extra_args(&both, HostOs::Windows),
+            [
+                "-Wimplicit-int-conversion",
+                "-Wshorten-64-to-32",
+                "-Wdouble-promotion"
+            ]
+        );
+        let file = clang_tidy_file(&both, HostOs::Linux);
+        assert!(
+            file.contains(
+                "ExtraArgs: ['-Wimplicit-int-conversion', '-Wshorten-64-to-32', '-Wdouble-promotion']\n"
+            ),
+            "{file}"
+        );
     }
 
     /// Between wildcards the narrower wins, whichever list it is in. A

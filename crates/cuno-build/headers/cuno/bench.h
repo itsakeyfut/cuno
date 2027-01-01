@@ -75,7 +75,15 @@ extern const volatile void *volatile cuno_bench_sink_pointer;
 #define CUNO_BENCH_COUNTER_QUIET
 #define CUNO_BENCH_COUNTER_LOUD
 #endif
-#if defined(__cplusplus)
+/* As in test.h, the global initialised by the registration is kept out of
+ * clang's -Wglobal-constructors (dev-tools.md, "rules"). */
+#if defined(__cplusplus) && defined(__clang__)
+#define CUNO_BENCH_REGISTER(id, call)                                                          \
+    _Pragma("clang diagnostic push")                                                           \
+    _Pragma("clang diagnostic ignored \"-Wglobal-constructors\"")                              \
+    static const int CUNO_BENCH_CAT(cuno_bench_registered_, id) = (call, 0);                   \
+    _Pragma("clang diagnostic pop")
+#elif defined(__cplusplus)
 #define CUNO_BENCH_REGISTER(id, call)                                                          \
     static const int CUNO_BENCH_CAT(cuno_bench_registered_, id) = (call, 0);
 #elif defined(_MSC_VER) && !defined(__clang__)

@@ -885,6 +885,14 @@ choices!(
         NoUnsafeFunctions = "no-unsafe-functions",
         /// No subscripts or pointer arithmetic on raw buffers.
         NoUnsafeBuffers = "no-unsafe-buffers",
+        /// No global objects whose constructors or destructors run code.
+        NoGlobalConstructors = "no-global-constructors",
+        /// No implicit `float` to `double` promotion.
+        NoDoublePromotion = "no-double-promotion",
+        /// No copies where a reference does.
+        NoNeedlessCopies = "no-needless-copies",
+        /// No implicit conversion that may lose a value.
+        NoNarrowing = "no-narrowing",
     }
 );
 
@@ -899,8 +907,13 @@ impl LintRule {
             | LintRule::NoCCasts
             | LintRule::NoCArrays
             | LintRule::NoPointerArithmetic
-            | LintRule::ModernSyntax => true,
-            LintRule::NoUnsafeFunctions | LintRule::NoUnsafeBuffers => false,
+            | LintRule::ModernSyntax
+            | LintRule::NoGlobalConstructors
+            | LintRule::NoNeedlessCopies => true,
+            LintRule::NoUnsafeFunctions
+            | LintRule::NoUnsafeBuffers
+            | LintRule::NoDoublePromotion
+            | LintRule::NoNarrowing => false,
         }
     }
 }

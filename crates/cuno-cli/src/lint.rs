@@ -291,10 +291,8 @@ fn analyse(
     // A rule that is a compiler warning cannot be seen under a flag that
     // turns warnings off, so clang-tidy reads a copy of compile_commands.json
     // without those flags (`docs/en/specs/dev-tools.md`, "rules").
-    let needs_warnings = manifest
-        .lint
-        .rules
-        .contains(&cuno_manifest::LintRule::NoUnsafeBuffers);
+    let needs_warnings =
+        (manifest.lint.rules.iter()).any(|r| !tidy::rule_warning_flags(*r).is_empty());
     let written = written.and_then(|()| match needs_warnings {
         false => Ok(None),
         true => {
@@ -400,7 +398,7 @@ impl CunoError for ScratchError {
 mod tests {
     use super::*;
 
-    /// The copy clang-tidy reads for `no-unsafe-buffers` loses the flags that
+    /// The copy clang-tidy reads for a rule that is a warning loses the flags that
     /// turn every warning off, from every command, and keeps every other
     /// argument and field; text that is not a compile database is kept as
     /// it is (`docs/en/specs/dev-tools.md`, "rules").

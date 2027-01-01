@@ -154,8 +154,8 @@ A team's coding rules can be written in `[lint] rules` by the name of their inte
 rules = ["no-c-casts", "no-unsafe-buffers", "no-unsafe-functions"]
 ```
 
-- The rules that can be written forbid owning raw pointers, `malloc`, C-style casts, C arrays, pointer arithmetic, subscripts on raw buffers and unsafe standard functions, or require `make_unique`, `nullptr`, `override` and `using`. Their names, and the clang-tidy checks each one uses, are in the [Development tools specification](../specs/dev-tools.md#rules).
-- Rules are checked only inside `cuno lint`, and build flags are not changed. `no-unsafe-buffers` too is checked by giving clang's warning to clang-tidy, so it works for a package built with MSVC or GCC.
+- The rules that can be written forbid owning raw pointers, `malloc`, C-style casts, C arrays, pointer arithmetic, subscripts on raw buffers and unsafe standard functions, or require `make_unique`, `nullptr`, `override` and `using`. For game and engine code, there are also rules that forbid global variables that run code at start-up (`no-global-constructors`), implicit conversion from `float` to `double` (`no-double-promotion`), needless copies (`no-needless-copies`) and implicit conversions that may lose a value (`no-narrowing`). Their names, and the clang-tidy checks each one uses, are in the [Development tools specification](../specs/dev-tools.md#rules).
+- Rules are checked only inside `cuno lint`, and build flags are not changed. Rules that use a compiler warning, such as `no-unsafe-buffers`, are checked by giving that warning to clang-tidy too, so they work for a package built with MSVC or GCC.
 - A C++-only rule cannot be written in a C package (it is an error). One inherited from the workspace or from `[base]` is dropped in a C package.
 - What is checked is how code is written, not its design. Casts and arrays inside `extern "C"` are not reported either.
 
