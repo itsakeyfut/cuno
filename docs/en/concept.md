@@ -179,8 +179,8 @@ The order and the completion criteria are in the [roadmap](roadmap.md).
 | When | What |
 |---|---|
 | Next | Build speed (builds that are as fast as Ninja and put not reporting success with stale code first) |
-| Games first | Game templates and recipes, hot reload, shaders, a profiler |
-| General C/C++ development | Migrating from CMake, cross-compilation (Android / WebAssembly), installing compilers automatically |
+| Games first | Lint rules a team sets, recipes for games, hot reload, shaders, builds for the browser, Godot's GDExtension |
+| General C/C++ development | Migrating from CMake, cross-compilation (Android and others), installing compilers automatically |
 | Language and OS development | Using LLVM, assembly sources, builds for environments with no standard library and no OS (freestanding) |
 | Future | A formatter of cuno's own |
 
